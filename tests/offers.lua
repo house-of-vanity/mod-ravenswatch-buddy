@@ -20,10 +20,11 @@ package.loaded.rsmm = {
 }
 package.loaded.inventory = {
     progress = function() return "ready" end,
-    definition = function(p) return ({"Damage_Attack","Reduce_Primary_CD"})[p] end,
+    prototype = function(p) return ({"Damage_Attack","Reduce_Primary_CD"})[p], "pool" end,
+    label = tostring,
 }
 local offers = require "offers"
-local row = {}
+local row = {selection_kind = "shop", selection_serial = 1, rerolls = 2}
 offers.sample(screen, 1, 2)
 offers.sample(screen, 1, 2)
 offers.attach(row)
@@ -32,8 +33,41 @@ offers.clear()
 offers.attach(row)
 assert(row.stock_probe == nil)
 screen = "SelectionMenu"
+row.selection_kind, row.selection_serial = "item_or_reward", 2
+package.loaded.inventory.progress = function() return "pending" end
 offers.sample(screen, 2, 2)
+package.loaded.inventory.progress = function() return "ready" end
+offers.attach(row)
+assert(row.stock_labels == "1|2")
+row.rerolls = 1
+offers.attach(row)
+assert(not row.stock_probe)
 unknown = true
 offers.sample(screen, 2, 1)
 offers.attach(row)
+assert(row.stock_labels == "1|3")
 assert(scans == 3 and row.stock_probe == "Damage_Attack|?")
+
+unknown = false
+offers.sample(screen, 2, 1)
+offers.attach(row)
+assert(row.stock_labels == "1|2")
+assert(scans == 4 and row.stock_probe == "Damage_Attack|Reduce_Primary_CD")
+row.selection_serial = 3
+offers.attach(row)
+assert(not row.stock_probe)
+unknown = true
+for _ = 1, 8 do offers.sample(screen, 3, 1) end
+assert(scans == 7)
+
+package.loaded.rsmm.ui.open = function() return {} end
+assert(offers.sample(screen, 4, 1) == "menu_missing")
+unknown = false
+assert(offers.sample(screen, 4, 1, 123456) == "Damage_Attack|Reduce_Primary_CD")
+package.loaded.rsmm.game.cached = function() return 0 end
+assert(offers.sample(screen, 5, 1) == "menu_flag_off")
+assert(offers.sample(screen, 6, 1, 123456) == "Damage_Attack|Reduce_Primary_CD")
+row.selection_serial = 6
+row.selection_kind = "talent"
+offers.attach(row)
+assert(not row.stock_probe)

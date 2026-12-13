@@ -58,20 +58,11 @@ impl Panel {
             && (row.get("skill_menu").and_then(|v| v.as_u64()) == Some(1)
                 || row.get("selection_kind").and_then(|v| v.as_str()) == Some("talent"));
         if skills.contains(&"Virtuoso") && talent {
-            let mut targets: Vec<_> = [
-                "Sniper",
-                "Spinning Solo",
-                "Quintuplets",
-                "Extra Measure",
-                "Music of the Spheres",
-                "Ghost Notes",
-                "Chorus",
-                "Grand Finale",
-                "Perfect Harmony",
-            ]
-            .into_iter()
-            .filter(|n| !skills.contains(n))
-            .collect();
+            let rank = coach::hero_rank(row, "PIPER");
+            let mut targets: Vec<_> = coach::TARGETS
+                .into_iter()
+                .filter(|n| coach::eligible(n, &skills, rank))
+                .collect();
             targets.sort_by_key(|n| std::cmp::Reverse(coach::priority(n, &skills).0));
             if !targets.is_empty() {
                 return Some(Self {
@@ -211,8 +202,21 @@ impl Renderer {
         img
     }
 
-    pub fn preview(&self, snapshot: &Snapshot, path: &Path) -> Result<()> {
-        let panel = Panel::from(snapshot).ok_or("Preview requires a fresh snapshot")?;
+    pub fn preview(&self, snapshot: &Snapshot, path: &Path, choices: &[String]) -> Result<()> {
+        let mut panel = Panel::from(snapshot).ok_or("Preview requires a fresh snapshot")?;
+        if !choices.is_empty()
+            && let Snapshot::Fresh(row) = snapshot
+        {
+            let picks = crate::items::rank(row, choices)?;
+            panel.highlight = true;
+            if let Some(best) = crate::items::winner(&picks) {
+                panel.title = format!("Preview  ·  {}", crate::items::name(best.id));
+                panel.detail = best.reason.to_owned();
+            } else {
+                panel.title = "Preview  ·  Top choices tied".into();
+                panel.detail = "No clear preference for this build".into();
+            }
+        }
         let mut out = std::fs::File::create_new(path)?;
         self.draw(&panel)
             .write_to(&mut out, image::ImageFormat::Png)?;
@@ -226,6 +230,62 @@ pub use x11::run;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_rank_verified_open_chests() {
+        let mut row = serde_json::json!({
+            "selection_screen":"SelectionMenu","item_menu":1,"selection_kind":"item_or_reward",
+            "stock_sources":"owner_resource|owner_resource|owner_resource","rerolls":2,
+        });
+        let title = |v: &serde_json::Value| {
+            Panel::from(&Snapshot::Fresh(v.as_object().unwrap().clone()))
+                .unwrap()
+                .title
+        };
+        for (ids, expected) in [
+            (
+                "Defense_To_Damage|Increase_Damage_To_Boss_And_Ignore_Resistance|Healing_Effect",
+                "Pick 2  ·  Voodoo Doll",
+            ),
+            (
+                "Gain_Shield_From_Orbs|Increase_Shield|Spawn_Consumables",
+                "Pick 2  ·  Fairy Dust",
+            ),
+            (
+                "Reduce_All_DS_Price|Damage_Per_Vitality|Dash_Crit_Chance",
+                "Pick 1  ·  Dreamcatcher",
+            ),
+            (
+                "Healing_Effect|Armor_Per_Object|Collection_To_Damage",
+                "Pick 3  ·  Cryptic Prophecy",
+            ),
+        ] {
+            row["stock_probe"] = serde_json::json!(ids);
+            assert_eq!(title(&row), expected);
+        }
+        for (key, value) in [
+            (
+                "stock_sources",
+                serde_json::json!("owner_resource|unknown|owner_resource"),
+            ),
+            (
+                "stock_probe",
+                serde_json::json!("Healing_Effect|?|Armor_Per_Object"),
+            ),
+            (
+                "stock_probe",
+                serde_json::json!("Healing_Effect|Healing_Effect|Armor_Per_Object"),
+            ),
+            ("selection_blocked", serde_json::json!(true)),
+            ("shop", serde_json::json!(1)),
+            ("item_menu", serde_json::json!(0)),
+            ("selection_screen", serde_json::json!("SandmanMenu")),
+        ] {
+            let mut other = row.clone();
+            other[key] = value;
+            assert!(!title(&other).starts_with("Pick "), "{key}");
+        }
+    }
+
     #[test]
     fn hide_inactive_and_stale() {
         for s in [

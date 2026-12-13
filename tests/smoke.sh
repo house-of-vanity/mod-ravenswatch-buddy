@@ -29,3 +29,7 @@ printf 's\toverlay.rows\t[{"choice_1_event":"skill_proposed","choice_1_skill_nam
 "$bin" inspect --state "$state" >"$tmp/replay"
 grep -q '"choice_1_skill_name":"Sniper"' "$tmp/replay"
 grep -q '"choice_2_object_name":"Test"' "$tmp/replay"
+
+"$bin" rank-items tests/chest.json 'Adder Stone' 'Flaming Pearl' 'Ace of Spades Card' >"$tmp/replay"
+grep -q '^Ace of Spades Card' <(head -1 "$tmp/replay")
+if "$bin" rank-items tests/chest.json 'Adder Stone' '?' >/dev/null 2>&1; then exit 1; fi

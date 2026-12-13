@@ -98,3 +98,21 @@ assert(row.selection_kind == "shop" and not row.selection_context)
 handlers["run:end"]()
 timers.publish()
 assert(not row.grant_1_id and not row.selection_screen)
+local inventory = require "inventory"
+R.debug.strings = function(_, opts)
+    assert(opts.log == false)
+    return {{text="unrelated"}, {text="testitem"}}
+end
+assert(inventory.prototype(321) == "TestItem")
+assert(inventory.label(321) == inventory.label(321))
+assert(inventory.label(321) ~= inventory.label(456))
+R.debug.strings = function() return {{text="TestItem suffix"}} end
+assert(not inventory.prototype(321))
+
+local first, second = inventory.label(321), inventory.label(456)
+inventory.reset()
+assert(inventory.label(456) == second)
+local third = inventory.label(789)
+assert(third ~= first and third ~= second)
+inventory.reset()
+assert(inventory.label(321) == first and inventory.label(789) == third)

@@ -1,4 +1,4 @@
--- Internal identifiers from rsmm items catalog --json on familiaris.
+-- Internal identifiers from rsmm items catalog --json.
 return {
     "AP_For_Dream_Shards_Stack",
     "All_Abilities_Gain_Charge",

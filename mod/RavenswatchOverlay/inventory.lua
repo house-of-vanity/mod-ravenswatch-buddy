@@ -1,7 +1,39 @@
 local R = require "rsmm"
 local ids = require "item_ids"
+local identity = require "identity"
 local M = {}
 local names, next_id, pool_size, definitions, grants
+local known, labels, sequence = {}, {}, 0
+for _, id in ipairs(ids) do known[id:lower()] = id end
+
+-- Keep labels across run and pool resets until Lua unloads.
+-- Reused addresses may refer to different items. Never use labels as catalog IDs.
+function M.label(def)
+    if not def or def == 0 then return "?" end
+    if not labels[def] then
+        sequence = sequence + 1
+        labels[def] = tostring(sequence)
+    end
+    return labels[def]
+end
+
+-- Accept only an unambiguous exact catalog name. Never log arbitrary strings.
+function M.prototype(def)
+    local direct = M.definition(def)
+    if direct then return direct, "pool" end
+    local candidate, method = identity.lookup(def, definitions, names, known)
+    if method then return candidate, method end
+    if not R.debug.strings then return nil, "unavailable" end
+    local ok, fields = pcall(R.debug.strings, def, { max_off = 0x100, max_len = 96, log = false })
+    if not ok or not fields then return nil, "unreadable" end
+    local found
+    for _, field in ipairs(fields) do
+        local id = known[field.text:lower()]
+        if id and found and found ~= id then return nil, "ambiguous" end
+        found = id or found
+    end
+    return found, found and "name" or "unknown"
+end
 
 function M.reset()
     names, next_id, pool_size = {}, 1, nil
@@ -47,7 +79,7 @@ if R.debug and R.debug.observe then
         function(_, hero, def, count, duplicate)
             if hero == nil or hero ~= R.entity.hero() then return end
             local key = definitions[def]
-            local entry = { key = key, count = count % 65536, flag = duplicate % 256 }
+            local entry = { key = key, label = M.label(def), count = count % 65536, flag = duplicate % 256 }
             grants[#grants + 1] = entry
             if #grants > 8 then table.remove(grants, 1) end
             R.log("[buddy] grant", names[key] or "unknown", entry.count, entry.flag)
@@ -56,6 +88,8 @@ if R.debug and R.debug.observe then
     R.log("[buddy] grant observer", grant_armed)
 end
 
+function M.catalog_id(lo, hi) return names[guid(lo, hi)] end
+function M.resource(entity) return identity.resource(entity, known) end
 function M.definition(def) return names[definitions[def]] end
 function M.progress() return next_id > #ids and "ready" or "pending" end
 
@@ -66,6 +100,7 @@ function M.attach(snapshot, events)
     for i, entry in ipairs(grants) do
         local prefix = "grant_" .. i .. "_"
         snapshot[prefix .. "id"] = names[entry.key] or "unknown"
+        snapshot[prefix .. "label"] = entry.label
         snapshot[prefix .. "count"] = entry.count
         snapshot[prefix .. "flag"] = entry.flag
     end

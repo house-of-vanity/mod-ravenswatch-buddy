@@ -36,6 +36,24 @@ end
 R.on("run:start", reset)
 R.on("run:end", reset)
 
+local function sample_screen(current, opening_ptr)
+    if not current or (current.class ~= "SelectionMenu" and current.class ~= "SandmanMenu") then return end
+    local ok, result = pcall(function()
+        return offers.sample(current.class, current.serial, R.reroll.get(), opening_ptr)
+    end)
+    if not ok then
+        offers.clear()
+        if not current.probe_error then R.log("[buddy] probe failed", tostring(result)) end
+        current.probe_error = true
+    end
+    local status = not ok and "error" or (result and "sampled" or "waiting")
+    if result == "menu_missing" or result == "menu_flag_off" then status = result end
+    if current.probe_status ~= status then
+        R.log("[buddy] probe status", current.serial, status)
+        current.probe_status = status
+    end
+end
+
 local function observe(event, fields)
     R.on(event, function(ev)
         if event == "gameplay:POWER_UP_COLLECT_REQUEST" then
@@ -47,9 +65,13 @@ local function observe(event, fields)
         screens.event(event, ev, serial)
         local current = screens.current()
         if current ~= before then offers.clear() end
+        if event == "ui:open" and current and current.serial == serial then
+            sample_screen(current, ev.ptr)
+        end
         local owner = event == "ui:close" and before or current
         local entry = { event = event, seq = ev.seq, serial = serial, time = os.time(),
             screen_serial = owner and owner.serial, screen_class = owner and owner.class }
+        if event == "sandman_buy" then offers.clear() end
         if event:find("SKILL") or event == "skill_selected" or event == "sandman_buy" then
             last_count = nil
         end
@@ -106,6 +128,14 @@ for _, event in ipairs(R.events.known("gameplay")) do
         observe("gameplay:" .. event, {})
     end
 end
+if R.interact and R.interact.on and R.interact.name then
+    R.interact.on("local_success", function(ev)
+        local ok, name = pcall(R.interact.name, ev)
+        local source = ok and type(name) == "string" and name:match("^[%w_./%-]+$")
+        R.log("[buddy] interaction", ev.seq or 0, source or "unresolved")
+        screens.interaction(source)
+    end)
+end
 R.log("[buddy] choice listeners ready")
 
 local function refresh_held()
@@ -134,13 +164,9 @@ local function refresh_held()
     R.log("[buddy] held", count, held)
 end
 
+R.schedule.every_main(0.5, collector.refresh_records)
 R.schedule.every_main(0.5, function()
-    collector.refresh_records()
-    local current = screens.current()
-    if current then
-        local ok = pcall(offers.sample, current.class, current.serial, R.reroll.get())
-        if not ok then offers.clear() end
-    end
+    sample_screen(screens.current())
 end)
 R.schedule.every_main(2, refresh_held)
 R.schedule.every_main(1, inventory.refresh)

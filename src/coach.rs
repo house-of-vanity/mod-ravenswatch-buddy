@@ -1,5 +1,17 @@
 use serde_json::{Map, Value};
 
+pub const TARGETS: [&str; 9] = [
+    "Sniper",
+    "Spinning Solo",
+    "Quintuplets",
+    "Extra Measure",
+    "Music of the Spheres",
+    "Ghost Notes",
+    "Chorus",
+    "Grand Finale",
+    "Perfect Harmony",
+];
+
 pub type Row = Map<String, Value>;
 
 pub fn talent(id: &str) -> Option<&'static str> {
@@ -27,6 +39,75 @@ pub fn talent(id: &str) -> Option<&'static str> {
         "TraitExplosivePets" => "Explosive Rats",
         "Ultimate1Dash" => "Jig",
         _ => return None,
+    })
+}
+
+// Hero rank is persistent. Run level and rolled slots never prove an unlock.
+fn unlock_rank(name: &str) -> Option<u64> {
+    Some(match name {
+        "Sniper" | "Grand Finale" | "Quintuplets" | "Extra Measure" | "Explosive Blast"
+        | "Sforzando" | "Giant Rats" | "Explosive Rats" | "Kiss the Bride" | "Panache" => 1,
+        "Perfect Harmony" | "Secret Weapon" => 2,
+        "Low Notes" | "Acoustic Pulses" => 3,
+        "Spinning Solo" | "Stimulant Vibes" => 4,
+        "Virtuoso" | "Music of the Spheres" | "Ice Rose" => 5,
+        "Chorus" | "Invasive Blast" => 7,
+        "Ghost Notes" | "Leeching Charm" => 8,
+        _ => return None,
+    })
+}
+
+pub fn eligible(name: &str, owned: &[&str], rank: Option<u64>) -> bool {
+    let minimum = rank.unwrap_or_else(|| {
+        owned
+            .iter()
+            .filter_map(|n| unlock_rank(n))
+            .max()
+            .unwrap_or(1)
+    });
+    !owned.contains(&name) && unlock_rank(name).is_some_and(|r| r <= minimum)
+}
+
+pub fn hero_rank(row: &Row, hero: &str) -> Option<u64> {
+    row.get("hero_rank")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            std::env::var(format!("RW_BUDDY_{hero}_RANK"))
+                .ok()?
+                .parse()
+                .ok()
+        })
+        .filter(|r| (1..=10).contains(r))
+        .or_else(|| row.get(&format!("profile_rank_{hero}"))?.as_u64())
+}
+
+fn romeo_start(row: &Row) -> Option<Advice> {
+    let mut slots = Vec::new();
+    for i in 1..=4 {
+        let id = row
+            .get(&format!("candidate_{i}"))?
+            .as_str()?
+            .replace(' ', "");
+        slots.push(match id.strip_prefix("SkillController")? {
+            "SpecialQuestDreamShard" => "Kiss the Bride",
+            "AttackPanache" => "Panache",
+            "DefenseQuest" => "Secret Weapon",
+            "PowerChilled" => "Ice Rose",
+            _ => return None,
+        });
+    }
+    slots.sort_unstable();
+    slots.dedup();
+    if slots.len() != 4 {
+        return None;
+    }
+    let rank = hero_rank(row, "ROMEO");
+    let pick = ["Kiss the Bride", "Panache", "Secret Weapon", "Ice Rose"]
+        .into_iter()
+        .find(|n| slots.contains(n) && eligible(n, &[], rank))?;
+    Some(Advice {
+        title: format!("Romeo · {pick}"),
+        detail: "Hit with Special to build crit chance and earn shards".into(),
     })
 }
 
@@ -117,7 +198,13 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
 
 // Evaluate only the currently open offer. Analytics arrive at confirmation.
 pub fn recommend(row: &Row) -> Option<Advice> {
-    if row.get("skill_menu")?.as_u64()? != 1 || row.get("offer_count")?.as_u64()? != 2 {
+    if row.get("skill_menu")?.as_u64()? != 1 {
+        return None;
+    }
+    if row.contains_key("candidate_1") {
+        return romeo_start(row);
+    }
+    if row.get("offer_count")?.as_u64()? != 2 {
         return None;
     }
     let owned = owned(row);
@@ -129,6 +216,10 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     if a == b {
         return None;
     }
+    let rank = hero_rank(row, "PIPER");
+    if rank.is_some() && (!eligible(a, &owned, rank) || !eligible(b, &owned, rank)) {
+        return None;
+    }
     let first = score(row, &owned, a, row.get("offer_tier_1")?.as_u64()?)?;
     let second = score(row, &owned, b, row.get("offer_tier_2")?.as_u64()?)?;
     let (slot, best, (points, reason)) = if first.0 >= second.0 {
@@ -137,7 +228,11 @@ pub fn recommend(row: &Row) -> Option<Advice> {
         (2, b, second)
     };
     let inferred = row.get("offer_source").and_then(Value::as_str) == Some("tier_inference");
-    if points < 50 && row.get("rerolls").and_then(Value::as_u64).unwrap_or(0) > 0 {
+
+    let better_target = TARGETS.iter().any(|&n| {
+        n != a && n != b && eligible(n, &owned, rank) && u16::from(priority(n, &owned).0) > points
+    });
+    if better_target && points < 50 && row.get("rerolls").and_then(Value::as_u64).unwrap_or(0) > 0 {
         return Some(Advice {
             title: if inferred {
                 format!("Possible pair · Consider {best}")
@@ -177,6 +272,24 @@ pub fn recommend(row: &Row) -> Option<Advice> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn rank_is_independent_of_run_level() {
+        let row = json!({"skill_menu":1,"level":9,"candidate_1":"Skill Controller Power Chilled",
+            "candidate_2":"Skill Controller Attack Panache","candidate_3":"Skill Controller Defense Quest",
+            "candidate_4":"Skill Controller Special Quest Dream Shard"});
+        assert!(
+            recommend(row.as_object().unwrap())
+                .unwrap()
+                .title
+                .contains("Kiss the Bride")
+        );
+        assert!(!eligible("Ice Rose", &[], Some(2)));
+        assert!(eligible("Secret Weapon", &[], Some(2)));
+        assert!(!eligible("Ice Rose", &[], None));
+        assert!(eligible("Ice Rose", &[], Some(5)));
+        assert!(!eligible("Ghost Notes", &["Virtuoso"], None));
+        assert!(eligible("Ghost Notes", &["Virtuoso"], Some(9)));
+    }
     #[test]
     fn reroll_replaces_and_close_clears() {
         let mut row = json!({"skill_menu":1,"offer_count":2,"held_talents":"Skill Controller Primary Evasion | Skill Controller Attack Move Speed","active_items":"Reduce_Secondary_CD|Reroll_To_Dream_Shards","offer_1":"Skill Controller Basic Big Shots","offer_2":"Skill Controller Trait Pets Within Special","offer_tier_1":0,"offer_tier_2":0,"rerolls":1});

@@ -1,9 +1,11 @@
 mod advisor;
+mod audit;
 mod coach;
 mod history;
 mod hud;
 mod inventory;
 mod item_coach;
+mod items;
 mod screens;
 mod telemetry;
 use clap::{Parser, Subcommand};
@@ -45,11 +47,16 @@ enum Command {
         output: PathBuf,
         #[arg(long)]
         font: Option<PathBuf>,
+        /// Preview a supplied item list independently of live detection.
+        #[arg(long,num_args=2..=6)]
+        items: Vec<String>,
         #[arg(long, default_value_t = 1920)]
         width: u16,
     },
     /// Read saved item stacks and registered power-ups from a profile.
     Inventory { profile: PathBuf },
+    /// Read persistent hero ranks from a saved profile.
+    Ranks { profile: PathBuf },
     /// Recognize Virtuoso talents in a 16:9 Gamescope PNG.
     Advise { frame: PathBuf },
     /// Rank a pair of talents or suggest build targets offline.
@@ -59,6 +66,14 @@ enum Command {
         #[arg(long, num_args = 2)]
         choices: Option<Vec<String>>,
     },
+    /// Compare known items against a fresh snapshot, offline.
+    RankItems {
+        snapshot: PathBuf,
+        #[arg(required=true,num_args=2..=6)]
+        choices: Vec<String>,
+    },
+    /// Compare pre-selection probes with confirmed rewards in a recording.
+    Audit { input: PathBuf },
     /// Print the current telemetry status and any fresh hero data.
     Inspect {
         #[arg(long)]
@@ -191,10 +206,30 @@ fn run() -> Result<()> {
             output,
             font,
             width,
+            items,
         } => {
             let snapshot = serde_json::from_reader(File::open(input)?)?;
-            hud::Renderer::new(width, font.as_deref())?.preview(&snapshot, &output)?;
+            hud::Renderer::new(width, font.as_deref())?.preview(&snapshot, &output, &items)?;
         }
+        Command::Audit { input } => {
+            audit::run(BufReader::new(File::open(input)?), io::stdout().lock())?
+        }
+        Command::RankItems { snapshot, choices } => {
+            let Snapshot::Fresh(row) = serde_json::from_reader(File::open(snapshot)?)? else {
+                return Err("Expected a fresh snapshot".into());
+            };
+            let picks = items::rank(&row, &choices)?;
+            if items::winner(&picks).is_none() {
+                println!("Top choices tied")
+            }
+            for p in picks {
+                println!("{}  ·  {}", items::name(p.id), p.reason)
+            }
+        }
+        Command::Ranks { profile } => println!(
+            "{}",
+            serde_json::to_string_pretty(&inventory::ranks(&profile)?)?
+        ),
         Command::Inventory { profile } => inventory::inspect(&profile)?,
         Command::Rank { owned, choices } => advisor::rank(
             &owned.iter().map(String::as_str).collect::<Vec<_>>(),

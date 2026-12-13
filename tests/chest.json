@@ -1,0 +1,7 @@
+{"status":"fresh","data":{
+  "level":4,"hp":92,"max_hp":128,"shards":997,"rerolls":2,"revives":2,
+  "selection_kind":"item_or_reward","selection_screen":"SelectionMenu",
+  "selection_serial":106,"skill_menu":0,"item_menu":1,"talent_count":4,
+  "power_cooldown_multiplier":0.75,
+  "held_talents":"Skill Controller Attack Ghost Notes | Skill Controller Attack Move Speed | Skill Controller Primary Evasion | Skill Controller Special Sends Attacks"
+}}

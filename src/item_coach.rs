@@ -1,4 +1,4 @@
-use crate::coach::{Advice, Row, owned};
+use crate::coach::{Advice, Row};
 use serde_json::Value;
 
 fn reward_room(row: &Row) -> bool {
@@ -21,6 +21,28 @@ fn reward_room(row: &Row) -> bool {
     false
 }
 
+fn chest_pick(row: &Row) -> Option<Advice> {
+    let text = |key| row.get(key).and_then(Value::as_str);
+    if text("selection_screen") != Some("SelectionMenu")
+        || text("selection_kind") != Some("item_or_reward")
+        || row.get("item_menu")?.as_u64()? != 1
+        || text("stock_sources") != Some("owner_resource|owner_resource|owner_resource")
+    {
+        return None;
+    }
+    let ids: Vec<_> = text("stock_probe")?.split('|').map(str::to_owned).collect();
+    if ids.len() != 3 || ids.iter().any(|id| id.starts_with("Power_Up_")) {
+        return None;
+    }
+    let ranked = crate::items::rank(row, &ids).ok()?;
+    let best = crate::items::winner(&ranked)?;
+    let slot = ids.iter().position(|id| id == best.id)? + 1;
+    Some(Advice {
+        title: format!("Pick {slot}  ·  {}", crate::items::name(best.id)),
+        detail: best.reason.into(),
+    })
+}
+
 pub fn recommend(row: &Row) -> Option<Advice> {
     let n = |key: &str| row.get(key).and_then(Value::as_u64);
     let shop =
@@ -30,51 +52,10 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     if n("skill_menu") == Some(1) || !(shop || item) || (!shop && reward_room(row)) {
         return None;
     }
-    let skills = owned(row);
-    if !skills.contains(&"Virtuoso") {
-        let detail = if n("revives").is_some_and(|v| v <= 1) {
-            "Look for Fairy Dust or Dragon Hide"
-        } else if n("rerolls").is_some_and(|v| v > 0) {
-            "Look for Leprechaun Coin if you plan to reroll"
-        } else {
-            "Look for Dreamcatcher before spending shards"
-        };
-        return Some(Advice {
-            title: if shop { "Shop targets" } else { "Item targets" }.into(),
-            detail: detail.into(),
-        });
+    if !shop && let Some(pick) = chest_pick(row) {
+        return Some(pick);
     }
-    let dash = skills.contains(&"Spinning Solo") || skills.contains(&"Music of the Spheres");
-    let attack = skills.contains(&"Ghost Notes") || skills.contains(&"Chorus");
-    let defense = n("revives").is_some_and(|v| v <= 1);
-    let common = if defense {
-        "Mermaid Tears"
-    } else if dash {
-        "Eternal Rose"
-    } else if n("rerolls").unwrap_or(0) > 0 {
-        "Leprechaun Coin"
-    } else {
-        "Dreamcatcher"
-    };
-    let rare = if defense {
-        "Fairy Dust"
-    } else if attack {
-        "Ace of Spades Card"
-    } else {
-        "King of Clubs Card"
-    };
-    let epic = if dash
-        && row
-            .get("power_cooldown_multiplier")
-            .and_then(Value::as_f64)
-            .is_some_and(|v| v < 1.)
-    {
-        "Charmstone"
-    } else if skills.contains(&"Chorus") {
-        "Raven Beak"
-    } else {
-        "Raven Claw"
-    };
+    let [common, rare, epic] = crate::items::targets(row)?;
     let label = if shop { "Shop targets" } else { "Item targets" };
     Some(Advice {
         title: format!("{label}  ·  Common: {common}"),

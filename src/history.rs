@@ -1,16 +1,11 @@
 use crate::{Result, Snapshot, coach, events};
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     io::{BufRead, Write},
 };
 
 pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
-    let catalog: HashMap<String, Value> = serde_json::from_str(include_str!("../data/items.json"))?;
-    let names: HashMap<_, _> = catalog
-        .values()
-        .filter_map(|v| Some((v["id"].as_str()?, v["name"].as_str()?)))
-        .collect();
     let mut seen = HashSet::new();
     let mut feathers = None;
     for event in events(input) {
@@ -75,9 +70,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             )) {
                 continue;
             }
-            let name = coach::talent(id)
-                .or_else(|| names.get(id).copied())
-                .unwrap_or(id);
+            let name = coach::talent(id).unwrap_or_else(|| crate::items::name(id));
             let label = match action {
                 "Camp" => name
                     .trim_start_matches("Refugee_Scenario_")

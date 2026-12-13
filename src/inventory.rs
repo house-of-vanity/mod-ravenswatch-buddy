@@ -2,12 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
 
 #[derive(Deserialize, Serialize)]
-struct Item {
-    id: String,
-    name: Option<String>,
-    rarity: String,
+pub(crate) struct Item {
+    pub(crate) id: String,
+    pub(crate) name: Option<String>,
+    pub(crate) rarity: String,
 }
-type Catalog = HashMap<String, Item>;
+pub(crate) type Catalog = HashMap<String, Item>;
 
 #[derive(Serialize)]
 struct Stack<'a> {
@@ -264,5 +264,59 @@ mod tests {
         assert_eq!(registrations(&bytes, &catalog, 31).unwrap()[0].id, "B");
         bytes.pop();
         assert!(registrations(&bytes, &catalog, 31).is_none());
+    }
+}
+
+pub type Ranks = std::collections::BTreeMap<String, u8>;
+
+pub fn ranks(path: &Path) -> super::Result<Ranks> {
+    let buf = std::fs::read(path)?;
+    let class = class_index(&buf, "oCDtHeroProfileData").ok_or("Missing hero profile class")?;
+    let heroes: HashMap<String, String> =
+        serde_json::from_str(include_str!("../data/heroes.json"))?;
+    let mut ranks = Ranks::new();
+    for r in buf.windows(32) {
+        if word(r) != Some(0xaabb1111) || word(&r[4..]) != Some(class) {
+            continue;
+        }
+        let id = u128::from_be_bytes(r[8..24].try_into()?);
+        let Some(name) = heroes.get(&format!("{id:032x}")) else {
+            continue;
+        };
+        let progress = f32::from_le_bytes(r[28..32].try_into()?);
+        // Profile progress is zero-based, with fractional progress into the rank.
+        if !(0.0..10.0).contains(&progress)
+            || ranks.insert(name.clone(), progress as u8 + 1).is_some()
+        {
+            return Err("Invalid or duplicate hero progress".into());
+        }
+    }
+    if ranks.is_empty() {
+        return Err("No known hero records".into());
+    }
+    Ok(ranks)
+}
+
+#[cfg(test)]
+mod rank_tests {
+    #[test]
+    fn read_fractional_rank() {
+        let name = b"oCDtHeroProfileData";
+        let mut bytes = vec![0; 16];
+        for n in [0xaabb1111u32, 1, name.len() as u32] {
+            bytes.extend(n.to_le_bytes());
+        }
+        bytes.extend(name);
+        bytes.extend([0; 16]);
+        bytes.extend(0xaabb1111u32.to_le_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(0xb826bc241a33fc4597ba6805b7b81d12u128.to_be_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(2.057f32.to_le_bytes());
+        let path = std::env::temp_dir().join(format!("buddy-ranks-{}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let result = super::ranks(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap()["Romeo"], 3);
     }
 }
