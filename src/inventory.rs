@@ -1,0 +1,268 @@
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, path::Path};
+
+#[derive(Deserialize, Serialize)]
+struct Item {
+    id: String,
+    name: Option<String>,
+    rarity: String,
+}
+type Catalog = HashMap<String, Item>;
+
+#[derive(Serialize)]
+struct Stack<'a> {
+    item: &'a Item,
+    quantity: u32,
+}
+
+fn word(bytes: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?))
+}
+
+fn lookup<'a>(catalog: &'a Catalog, bytes: &[u8]) -> Option<&'a Item> {
+    let id = u128::from_be_bytes(bytes.get(..16)?.try_into().ok()?);
+    catalog.get(&format!("{id:032x}"))
+}
+
+// Two parallel counted arrays of item IDs and quantities. Reject partial matches.
+fn stacks<'a>(buf: &[u8], catalog: &'a Catalog) -> Option<Vec<Stack<'a>>> {
+    let n = word(buf)? as usize;
+    if !(1..=catalog.len()).contains(&n) {
+        return None;
+    }
+    let counts = buf.get(4 + 16 * n..)?;
+    if word(counts)? as usize != n {
+        return None;
+    }
+    let mut result = Vec::new();
+    for i in 0..n {
+        let item = lookup(catalog, &buf[4 + 16 * i..])?;
+        let quantity = word(counts.get(4 + 4 * i..)?)?;
+        if item.rarity == "Powerups"
+            || quantity == 0
+            || result.iter().any(|s: &Stack| s.item.id == item.id)
+        {
+            return None;
+        }
+        result.push(Stack { item, quantity });
+    }
+    Some(result)
+}
+
+// The class registry is per save. Class indices change with the objects present.
+fn class_index(buf: &[u8], name: &str) -> Option<u32> {
+    if word(buf.get(16..)?)? != 0xaabb1111 {
+        return None;
+    }
+    let count = word(buf.get(20..)?)?;
+    let mut rest = buf.get(24..)?;
+    for index in 0..count {
+        let n = word(rest)? as usize;
+        if rest.get(4..4 + n)? == name.as_bytes() {
+            return Some(index);
+        }
+        rest = rest.get(20 + n..)?;
+    }
+    None
+}
+
+fn skills(
+    buf: &[u8],
+    catalog: &HashMap<String, String>,
+) -> Option<(Vec<serde_json::Value>, Vec<serde_json::Value>)> {
+    let class = class_index(buf, "oCDtEntityCpntSkillControllerPersistentData")?;
+    let mut controllers = HashMap::new();
+    for r in buf.windows(33) {
+        if word(r)? != 0xaabb1111 || word(&r[4..])? != class || word(&r[29..])? != 0xaabb2222 {
+            continue;
+        }
+        let id = u128::from_be_bytes(r[8..24].try_into().ok()?);
+        if let Some(name) = catalog.get(&format!("{id:032x}")) {
+            controllers.insert(id, (name, word(&r[25..])?));
+        }
+    }
+    let read = |i: usize| {
+        let n = word(&buf[i..])? as usize;
+        if n > 12 {
+            return None;
+        }
+        let mut rows = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for raw in buf.get(i + 4..i + 4 + 16 * n)?.as_chunks::<16>().0 {
+            let id = u128::from_be_bytes(*raw);
+            let (name, tier) = controllers.get(&id)?;
+            if *tier > 4 || !seen.insert(id) {
+                return None;
+            }
+            rows.push(
+                serde_json::json!({"name":crate::coach::talent(name).unwrap_or(name),"tier":tier}),
+            );
+        }
+        Some(rows)
+    };
+    let mut matches = (0..buf.len()).filter_map(|i| {
+        let held = read(i)?;
+        if held.is_empty() {
+            return None;
+        }
+        let pending = read(i + 4 + 16 * held.len())?;
+        if pending.len() > 4 || pending.iter().any(|entry| held.contains(entry)) {
+            return None;
+        }
+        Some((held, pending))
+    });
+    let group = matches.next()?;
+    if matches.next().is_some() {
+        None
+    } else {
+        Some(group)
+    }
+}
+
+fn melodies(buf: &[u8]) -> Option<Vec<&'static str>> {
+    let class = class_index(buf, "HeroMelodyPersistentData")?;
+    let mut found = Vec::new();
+    for r in buf.windows(32) {
+        if word(r)? != 0xaabb1111 || word(&r[4..])? != class || word(&r[28..])? != 0xaabb2222 {
+            continue;
+        }
+        found.push(match u128::from_be_bytes(r[8..24].try_into().ok()?) {
+            0x6d6b4135c454104dad62d371c7306295 => "Remove key requirement",
+            0x8e39850c20f70d4e8976e964bf56f4a1 => "Increase move speed at day",
+            _ => "Unknown melody",
+        });
+    }
+    Some(found)
+}
+
+fn registrations<'a>(buf: &[u8], catalog: &'a Catalog, class: u32) -> Option<Vec<&'a Item>> {
+    let n = word(buf)? as usize;
+    if !(1..=1024).contains(&n) {
+        return None;
+    }
+    let records = buf.get(4..4 + 32 * n)?;
+    let mut items = Vec::new();
+    for record in records.as_chunks::<32>().0 {
+        if word(record)? != 0xaabb1111
+            || word(&record[4..])? != class
+            || word(&record[28..])? != 0xaabb2222
+        {
+            return None;
+        }
+        items.push(lookup(catalog, &record[8..])?);
+    }
+    Some(items)
+}
+
+pub fn inspect(path: &Path) -> super::Result<()> {
+    let catalog: Catalog = serde_json::from_str(include_str!("../data/items.json"))?;
+    let buf = std::fs::read(path)?;
+    let mut candidates = (0..buf.len()).filter_map(|i| stacks(&buf[i..], &catalog));
+    let owned = candidates.next().ok_or("No recognized saved inventory")?;
+    if candidates.next().is_some() {
+        return Err("Ambiguous saved inventory".into());
+    }
+    let class = class_index(&buf, "HeroMOPersistentData");
+    let talents = serde_json::from_str(include_str!("../data/piper_skills.json"))?;
+    let mut groups = (0..buf.len())
+        .filter_map(|i| registrations(&buf[i..], &catalog, class?))
+        .filter(|items| {
+            owned
+                .iter()
+                .all(|s| items.iter().any(|it| it.id == s.item.id))
+        });
+    let mut powerups = groups.next().map(|items| {
+        items
+            .into_iter()
+            .filter(|i| i.rarity == "Powerups")
+            .collect::<Vec<_>>()
+    });
+    if groups.next().is_some() {
+        powerups = None;
+    }
+    let (held, pending) = skills(&buf, &talents).unzip();
+    println!(
+        "{}",
+        serde_json::json!({"saved_inventory":owned,"registered_powerups":powerups,"saved_talents":held,"possible_pending_talents":pending,"registered_melodies":melodies(&buf)})
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn counts_and_truncation() {
+        let mut catalog = Catalog::new();
+        catalog.insert(
+            "01".repeat(16),
+            Item {
+                id: "A".into(),
+                name: None,
+                rarity: "Rare".into(),
+            },
+        );
+        let mut bytes = 1u32.to_le_bytes().to_vec();
+        bytes.extend([1; 16]);
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend(3u32.to_le_bytes());
+        assert_eq!(stacks(&bytes, &catalog).unwrap()[0].quantity, 3);
+        for i in 0..bytes.len() {
+            assert!(stacks(&bytes[..i], &catalog).is_none())
+        }
+        bytes[20] = 2;
+        assert!(stacks(&bytes, &catalog).is_none());
+    }
+    #[test]
+    fn separate_pending_pair_and_dynamic_class_index() {
+        let mut buf = vec![0; 16];
+        buf.extend(0xaabb1111u32.to_le_bytes());
+        buf.extend(2u32.to_le_bytes());
+        for name in ["Other", "oCDtEntityCpntSkillControllerPersistentData"] {
+            buf.extend((name.len() as u32).to_le_bytes());
+            buf.extend(name.as_bytes());
+            buf.extend([0; 16]);
+        }
+        let mut catalog = HashMap::new();
+        for n in 1u8..=3 {
+            catalog.insert(format!("{n:02x}").repeat(16), format!("card {n}"));
+            buf.extend(0xaabb1111u32.to_le_bytes());
+            buf.extend(1u32.to_le_bytes());
+            buf.extend([n; 16]);
+            buf.push(1);
+            buf.extend(0u32.to_le_bytes());
+            buf.extend(0xaabb2222u32.to_le_bytes());
+        }
+        buf.extend(1u32.to_le_bytes());
+        buf.extend([1; 16]);
+        buf.extend(2u32.to_le_bytes());
+        buf.extend([2; 16]);
+        buf.extend([3; 16]);
+        let (held, pending) = skills(&buf, &catalog).unwrap();
+        assert_eq!(held.len(), 1);
+        assert_eq!(pending[1]["name"], "card 3");
+        buf.pop();
+        assert!(skills(&buf, &catalog).is_none());
+    }
+    #[test]
+    fn tagged_records() {
+        let mut catalog = Catalog::new();
+        catalog.insert(
+            "02".repeat(16),
+            Item {
+                id: "B".into(),
+                name: None,
+                rarity: "Powerups".into(),
+            },
+        );
+        let mut bytes = 1u32.to_le_bytes().to_vec();
+        bytes.extend(0xaabb1111u32.to_le_bytes());
+        bytes.extend(31u32.to_le_bytes());
+        bytes.extend([2; 16]);
+        bytes.extend(7u32.to_le_bytes());
+        bytes.extend(0xaabb2222u32.to_le_bytes());
+        assert_eq!(registrations(&bytes, &catalog, 31).unwrap()[0].id, "B");
+        bytes.pop();
+        assert!(registrations(&bytes, &catalog, 31).is_none());
+    }
+}

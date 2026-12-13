@@ -1,0 +1,100 @@
+local handlers, timers, row = {}, {}, nil
+local tier = 1
+local observe_tier, observed, grant
+local R = {
+    events = { known = function() return { "DUPLICATE_RANDOM_RARE_OBJECT" } end },
+    entity = { hero = function() return 1 end },
+    give = {
+        guid_at = function(i) if i == 0 then return 42, 43, 777 end end,
+        count = function() return 2 end,
+        find = function(id) if id == "TestItem" then return 42, 43 end end,
+    },
+    health = { checkpoint = function() end },
+    debug = { observe = function(name, sig, cb)
+        if name == "Hero_GrantMagicalObject" then
+            assert(sig == "vppuup")
+            grant = cb
+            return true
+        end
+        assert(name == "SkillController_SetTier" and sig == "vpi")
+        observe_tier = cb
+        return true
+    end },
+    log = function(tag, name, value)
+        if tag == "[buddy] tier observation" then observed = name .. "=" .. value end
+    end,
+    run = { playing = function() return true end },
+    on = function(name, cb) handlers[name] = cb end,
+    schedule = {
+        every_main = function(period, cb) timers[period] = cb end,
+        every = function(_, cb) timers.publish = cb end,
+    },
+    talent = {
+        owned = function() return 1 end,
+        controllers = function()
+            return { { held = true, tier = tier, name = "Virtuoso" }, { held = false, name = "Sniper", ptr = 123 } }
+        end,
+    },
+    overlay = {
+        clear = function() row = nil end,
+        publish = function(spec) row = spec.rows[1] end,
+    },
+}
+package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
+package.loaded.item_ids = { "TestItem" }
+package.loaded.rsmm = R
+package.loaded.collector = { sample = function() return {} end }
+dofile("mod/RavenswatchOverlay/init.lua")
+timers[2]()
+observe_tier(nil, 456, 0)
+assert(not observed)
+observe_tier(nil, 123, 2)
+assert(observed == "Sniper=2")
+handlers.skill_proposed({ seq = 11, skill_name = "Sniper" })
+handlers.skill_proposed({ seq = 12, skill_name = "Chorus" })
+handlers.skill_selected({ seq = 13, skill_name = "Sniper" })
+handlers.object_proposed({ seq = 14, object_name = "Test", object_quality = 2 })
+handlers.object_selected({ seq = 15, object_name = "Test" })
+timers.publish()
+assert(row.held_talents == "Virtuoso")
+assert(row.choice_1_skill_name == "Sniper" and row.choice_2_seq == 12)
+assert(row.choice_3_event == "skill_selected" and row.choice_4_object_quality == 2)
+assert(row.choice_5_event == "object_selected")
+for n = 16, 30 do handlers.sandman_buy({ seq = n }) end
+timers.publish()
+assert(row.choice_1_seq == 19 and row.choice_12_seq == 30 and not row.choice_13_seq)
+handlers["run:end"]()
+observed = nil
+observe_tier(nil, 123, 0)
+assert(not observed)
+timers.publish()
+assert(not row.choice_1_event and not row.held_talents)
+timers[1]()
+timers[2]()
+timers.publish()
+assert(row.item_lookup_complete and not row.experimental_item_pool)
+assert(row.talent_tiers == "Virtuoso=1")
+tier = 2
+handlers["gameplay:UPGRADE_RANDOM_SKILL"]({})
+handlers["gameplay:GAIN_REROLL"]({})
+for _ = 1, 25 do handlers["gameplay:POWER_UP_COLLECT_REQUEST"]({ card = "unknown" }) end
+handlers["gameplay:POWER_UP_COLLECT_REQUEST"]({ card = "0x2a:0x2b" })
+handlers["gameplay:DUPLICATE_RANDOM_RARE_OBJECT"]({})
+timers[2]()
+timers.publish()
+assert(row.talent_tiers == "Virtuoso=2")
+assert(row.choice_3_catalog_id == "TestItem" and row.choice_4_serial == 24)
+grant(nil, 2, 777, 1, 0)
+grant(nil, 1, 777, 2, 1)
+handlers.event_end({event_name = "grimoire_medium"})
+handlers["ui:open"]({class = "SelectionMenu"})
+timers.publish()
+assert(row.grant_1_id == "TestItem" and row.grant_1_count == 2 and not row.grant_2_id)
+assert(row.selection_context == "grimoire_medium" and row.selection_kind == "other")
+handlers["ui:close"]({class = "SelectionMenu"})
+handlers["ui:open"]({class = "SandmanMenu"})
+timers.publish()
+assert(row.selection_kind == "shop" and not row.selection_context)
+handlers["run:end"]()
+timers.publish()
+assert(not row.grant_1_id and not row.selection_screen)

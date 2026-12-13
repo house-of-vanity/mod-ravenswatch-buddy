@@ -1,0 +1,168 @@
+local R = require "rsmm"
+local collector = require "collector"
+local inventory = require "inventory"
+local offers = require "offers"
+local screens = require "screens"
+local captured
+local candidates = {}
+
+-- A tier assignment can be a roll or an upgrade. Only associate it with the current menu.
+if R.debug and R.debug.observe then
+    local ok, armed = pcall(R.debug.observe, "SkillController_SetTier", "vpi",
+        function(_, controller, tier)
+            local name = candidates[controller]
+            if name and tier and tier >= 0 and tier <= 3 then
+                screens.tier(name, tier)
+                R.log("[buddy] tier observation", name, tier)
+            end
+        end)
+    R.log("[buddy] tier observer", ok and armed or false)
+end
+
+R.health.checkpoint("per_mod:RavenswatchOverlay")
+R.overlay.clear()
+
+-- Preserve bursts between snapshots without guessing offer boundaries.
+local recent, held, last_count, tiers = {}, nil, nil, nil
+local serial, pickup_requests = 0, 0
+local function reset()
+    recent, held, last_count, tiers = {}, nil, nil, nil
+    captured, candidates = nil, {}
+    screens.reset()
+    pickup_requests = 0
+    offers.clear()
+    inventory.reset()
+end
+R.on("run:start", reset)
+R.on("run:end", reset)
+
+local function observe(event, fields)
+    R.on(event, function(ev)
+        if event == "gameplay:POWER_UP_COLLECT_REQUEST" then
+            pickup_requests = pickup_requests + 1
+            if not inventory.identify(ev.card) then return end
+        end
+        serial = serial + 1
+        local before = screens.current()
+        screens.event(event, ev, serial)
+        local current = screens.current()
+        if current ~= before then offers.clear() end
+        local owner = event == "ui:close" and before or current
+        local entry = { event = event, seq = ev.seq, serial = serial, time = os.time(),
+            screen_serial = owner and owner.serial, screen_class = owner and owner.class }
+        if event:find("SKILL") or event == "skill_selected" or event == "sandman_buy" then
+            last_count = nil
+        end
+        local parts = { serial, event }
+        for _, key in ipairs(fields) do
+            if key == "card" then
+                entry.catalog_id = inventory.identify(ev.card)
+                parts[#parts + 1] = "catalog_id=" .. entry.catalog_id
+            else
+                entry[key] = ev[key]
+                parts[#parts + 1] = key .. "=" .. tostring(ev[key])
+            end
+        end
+        R.log("[buddy]", table.concat(parts, " "))
+        recent[#recent + 1] = entry
+        if #recent > 12 then table.remove(recent, 1) end
+    end)
+end
+
+local skill = { "skill_name", "skill_tier", "skill_rarity", "skill_count" }
+local object = { "object_name", "object_quality" }
+observe("skill_proposed", skill)
+observe("skill_selected", skill)
+observe("object_proposed", object)
+observe("object_selected", object)
+observe("sandman_buy", { "article_name", "article_price", "article_rarity" })
+observe("event_start", { "event_name", "type" })
+observe("event_end", { "event_name", "type", "reward", "failed", "status" })
+observe("level_up_book", { "hero_name", "level_reached" })
+observe("levelup_run", { "level_up_reach" })
+observe("open_chest", { "locked" })
+for _, key in ipairs({ "altar_revive", "blood_fountain", "health_fountain", "key_used" }) do
+    observe(key, {})
+end
+observe("hourglass", { "dream_shard", "object_count" })
+observe("ui:open", { "kind", "class", "flow" })
+observe("ui:close", { "kind", "class" })
+observe("gameplay:POWER_UP_COLLECT_REQUEST", { "card" })
+observe("gameplay:GIVE_MAGICAL_OBJECT", { "mo_guid_lo", "mo_guid_hi" })
+for _, event in ipairs({
+    "STORY_QUEST_FINISHED", "LOCAL_INTERACTION_SUCCESS", "REMOVE_MELODY",
+    "OPEN_CHEST", "CHOOSE_MELODY", "ALTAR_OF_HEROES_PAID",
+    "GAIN_REROLL", "GAIN_INGREDIENT", "RESET_SKILLS", "UPGRADE_RANDOM_SKILL",
+    "UPGRADE_SPECIFIC_SKILL", "UPGRADE_LOWER_SKILL", "UPGRADE_LOWER_SKILL_TO_LEGENDARY",
+    "ADD_RANDOM_ULTI_SKILL", "GENERATE_REWARDS", "GRIMOIRE_QUEST_FINISHED",
+    "WISHING_WELL_FILLED", "USE_BLOOD_FOUNTAIN", "USE_HEAL_FOUNTAIN",
+    "UPDATE_OBJECT_UI", "REMOVE_MAGICAL_OBJECT_FROM_ID", "GAME_END_NEXT_CHAPTER",
+}) do
+    observe("gameplay:" .. event, {})
+end
+for _, event in ipairs(R.events.known("gameplay")) do
+    if event:match("^REMOVE_RANDOM_.*_OBJECT$") or event:match("^REMOVE_ALL_.*_OBJECT$")
+        or event:match("^DUPLICATE_RANDOM_.*_OBJECT$") then
+        observe("gameplay:" .. event, {})
+    end
+end
+R.log("[buddy] choice listeners ready")
+
+local function refresh_held()
+    if not R.run.playing() or not R.talent.owned or not R.talent.controllers then return end
+    local hero = R.entity.hero()
+    if not hero then return end
+    if hero ~= captured then
+        captured, held, tiers, last_count, candidates = hero, nil, nil, nil, {}
+    end
+    local count = R.talent.owned()
+    if not count or count == last_count then return end
+    local names, levels, unheld = {}, {}, {}
+    for _, talent in ipairs(R.talent.controllers()) do
+        if talent.ptr and not talent.held then unheld[talent.ptr] = talent.name end
+        if talent.held and talent.name then
+            names[#names + 1] = talent.name
+            levels[#levels + 1] = talent.name .. "=" .. tostring(talent.tier)
+        end
+    end
+    candidates = unheld
+    if #names == count then last_count = count end
+    table.sort(names)
+    table.sort(levels)
+    tiers = table.concat(levels, " | ")
+    held = table.concat(names, " | ")
+    R.log("[buddy] held", count, held)
+end
+
+R.schedule.every_main(0.5, function()
+    collector.refresh_records()
+    local current = screens.current()
+    if current then
+        local ok = pcall(offers.sample, current.class, current.serial, R.reroll.get())
+        if not ok then offers.clear() end
+    end
+end)
+R.schedule.every_main(2, refresh_held)
+R.schedule.every_main(1, inventory.refresh)
+R.schedule.every(0.5, function()
+    local snapshot = collector.sample()
+    if snapshot then
+        snapshot.pickup_requests = pickup_requests
+        screens.attach(snapshot)
+        if screens.current() then offers.attach(snapshot) end
+        inventory.attach(snapshot, recent)
+        if captured == R.entity.hero() then
+            snapshot.held_talents = held
+            snapshot.talent_tiers = tiers
+            snapshot.talent_count = last_count
+        end
+        for i, entry in ipairs(recent) do
+            for key, value in pairs(entry) do
+                snapshot["choice_" .. i .. "_" .. key] = value
+            end
+        end
+        R.overlay.publish{ rows = { snapshot }, meta = { heartbeat = os.time() } }
+    else
+        R.overlay.clear()
+    end
+end)
