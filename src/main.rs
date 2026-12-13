@@ -1,0 +1,241 @@
+mod advisor;
+mod coach;
+mod history;
+mod hud;
+mod inventory;
+mod item_coach;
+mod screens;
+mod telemetry;
+use clap::{Parser, Subcommand};
+use serde::{Deserialize, Serialize};
+use std::{
+    env,
+    fs::File,
+    io::{self, BufRead, BufReader, Write},
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
+use telemetry::{Snapshot, inspect};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Parser)]
+#[command(about = "Inspect and replay Ravenswatch Buddy telemetry")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Render a passive Gamescope or X11 HUD on Linux.
+    #[cfg(target_os = "linux")]
+    Overlay {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(long)]
+        font: Option<PathBuf>,
+        #[arg(long)]
+        gamescope: bool,
+    },
+    /// Render a JSON snapshot to a new PNG offline.
+    Preview {
+        input: PathBuf,
+        output: PathBuf,
+        #[arg(long)]
+        font: Option<PathBuf>,
+        #[arg(long, default_value_t = 1920)]
+        width: u16,
+    },
+    /// Read saved item stacks and registered power-ups from a profile.
+    Inventory { profile: PathBuf },
+    /// Recognize Virtuoso talents in a 16:9 Gamescope PNG.
+    Advise { frame: PathBuf },
+    /// Rank a pair of talents or suggest build targets offline.
+    Rank {
+        #[arg(long, required = true, value_delimiter = ',')]
+        owned: Vec<String>,
+        #[arg(long, num_args = 2)]
+        choices: Option<Vec<String>>,
+    },
+    /// Print the current telemetry status and any fresh hero data.
+    Inspect {
+        #[arg(long)]
+        state: Option<PathBuf>,
+    },
+    /// Save changes until interrupted or the time limit expires.
+    Record {
+        output: PathBuf,
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+        seconds: Option<u64>,
+    },
+    /// List recorded picks, purchases and feather changes.
+    History { input: PathBuf },
+    /// Print recorded events using their original timing.
+    Replay {
+        input: PathBuf,
+        #[arg(long)]
+        instant: bool,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct Event {
+    version: u8,
+    elapsed_ms: u64,
+    snapshot: Snapshot,
+}
+
+fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
+    let path = match path {
+        Some(p) => p,
+        None => PathBuf::from(env::var_os("HOME").ok_or("set HOME or pass --state")?).join(
+            ".local/share/Steam/steamapps/common/Ravenswatch/mods/RavenswatchOverlay/.rsmm_state",
+        ),
+    };
+    eprintln!("Reading {}", path.display());
+    Ok(path)
+}
+
+fn sample(path: &std::path::Path) -> Result<Snapshot> {
+    Ok(inspect(
+        path,
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_secs_f64(),
+    )?)
+}
+
+fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
+    let mut file = File::create_new(&output)
+        .map_err(|e| format!("Cannot create {}: {e}", output.display()))?;
+    let start = Instant::now();
+    let mut previous = None;
+    loop {
+        let snapshot = sample(&path)?;
+        if previous.as_ref() != Some(&snapshot) {
+            let event = Event {
+                version: 1,
+                elapsed_ms: start.elapsed().as_millis() as u64,
+                snapshot,
+            };
+            writeln!(file, "{}", serde_json::to_string(&event)?)?;
+            previous = Some(event.snapshot);
+        }
+        thread::sleep(Duration::from_millis(250));
+        if seconds.is_some_and(|s| start.elapsed().as_secs() >= s) {
+            return Ok(());
+        }
+    }
+}
+
+fn events(input: impl BufRead) -> impl Iterator<Item = Result<Event>> {
+    let mut last = 0;
+    input
+        .lines()
+        .enumerate()
+        .map(move |(index, line)| -> Result<Event> {
+            let n = index + 1;
+            let event: Event =
+                serde_json::from_str(&line?).map_err(|e| format!("line {n}: {e}"))?;
+            if event.version != 1 {
+                return Err(format!("line {n}: unsupported version {}", event.version).into());
+            }
+            if event.elapsed_ms < last {
+                return Err(format!("line {n}: timestamp moved backwards").into());
+            }
+            last = event.elapsed_ms;
+            Ok(event)
+        })
+}
+
+fn replay(input: impl BufRead, instant: bool, mut output: impl Write) -> Result<()> {
+    let start = Instant::now();
+    for event in events(input) {
+        let event = event?;
+        let last = event.elapsed_ms;
+        if !instant {
+            thread::sleep(Duration::from_millis(last).saturating_sub(start.elapsed()));
+        }
+        writeln!(output, "{}", serde_json::to_string(&event)?)?;
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    match run() {
+        Err(err)
+            if err
+                .downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe) =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+fn run() -> Result<()> {
+    match Cli::parse().command {
+        #[cfg(target_os = "linux")]
+        Command::Overlay {
+            state,
+            font,
+            gamescope,
+        } => hud::run(&state_path(state)?, font.as_deref(), gamescope)?,
+        Command::Preview {
+            input,
+            output,
+            font,
+            width,
+        } => {
+            let snapshot = serde_json::from_reader(File::open(input)?)?;
+            hud::Renderer::new(width, font.as_deref())?.preview(&snapshot, &output)?;
+        }
+        Command::Inventory { profile } => inventory::inspect(&profile)?,
+        Command::Rank { owned, choices } => advisor::rank(
+            &owned.iter().map(String::as_str).collect::<Vec<_>>(),
+            choices.as_ref().map(|v| [v[0].as_str(), v[1].as_str()]),
+        )?,
+        Command::Advise { frame } => advisor::advise(&frame)?,
+        Command::Inspect { state } => {
+            println!("{}", serde_json::to_string(&sample(&state_path(state)?)?)?)
+        }
+        Command::Record {
+            state,
+            output,
+            seconds,
+        } => record(state_path(state)?, output, seconds)?,
+        Command::History { input } => {
+            history::run(BufReader::new(File::open(input)?), io::stdout().lock())?
+        }
+        Command::Replay { input, instant } => replay(
+            BufReader::new(File::open(input)?),
+            instant,
+            io::stdout().lock(),
+        )?,
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replay_checks_format_and_order() {
+        let event = r#"{"version":1,"elapsed_ms":5,"snapshot":{"status":"inactive"}}"#;
+        let mut out = Vec::new();
+        replay(event.as_bytes(), true, &mut out).unwrap();
+        assert_eq!(out, format!("{event}\n").as_bytes());
+        for bad in [
+            event.replace(":1", ":2"),
+            format!("{event}\n{}", event.replace(":5", ":4")),
+            "{".into(),
+        ] {
+            assert!(replay(bad.as_bytes(), true, io::sink()).is_err());
+        }
+    }
+}
