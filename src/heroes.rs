@@ -287,20 +287,76 @@ fn pairing(hero: &str, held: &str, card: &str) -> Option<&'static str> {
     })
 }
 
+// A rank-based list is not proof of which cards were displayed.
 pub fn ultimate(row: &Row) -> Option<Advice> {
     let h = identify(row)?;
-    if row.get("offer_count")?.as_u64()? != 2 {
+    let rank = h.rank(row);
+    let known = |t: &&Talent| rank.is_none_or(|r| t.rank <= r);
+    let stage = row.get("talent_stage").and_then(|v| v.as_str());
+    let count = row.get("offer_count").and_then(|v| v.as_u64());
+    let num = |k: &str| row.get(k).and_then(|v| v.as_u64());
+    let (label, names) = if stage == Some("ultimate") || (stage.is_none() && count.is_some()) {
+        let n = count.filter(|n| (1..=2).contains(n))?;
+        let mut cards = Vec::new();
+        for i in 1..=n {
+            let t = h.lookup(row.get(&format!("offer_{i}"))?.as_str()?)?;
+            if t.stage != 2 || cards.contains(&t.name.as_str()) {
+                return None;
+            }
+            cards.push(t.name.as_str());
+        }
+        cards.retain(|name| h.talents.iter().filter(known).any(|t| t.name == *name));
+        ("Ultimate candidates", cards)
+    } else if num("skill_menu") == Some(1)
+        && num("talent_count") == Some(4)
+        && num("level")? >= 5
+        && stage.is_none()
+        && count.is_none()
+        && !row.contains_key("candidate_count")
+        && !h.held(row).any(|t| t.stage == 2)
+    {
+        rank?;
+        let names = ["UltimatePower1", "UltimatePower2"]
+            .into_iter()
+            .filter_map(|id| h.lookup(id))
+            .filter(known)
+            .map(|t| t.name.as_str())
+            .collect();
+        ("Unlocked ultimates", names)
+    } else if stage == Some("level_up")
+        && num("talent_count") == Some(9)
+        && count == Some(2)
+        && num("level") == Some(10)
+    {
+        rank?;
+        let ult = h.held(row).find(|t| t.stage == 2)?;
+        let branch = ult.key.strip_prefix("ultimatepower")?;
+        let prefix = format!("ultimate{branch}");
+        let mut ids = [
+            key(row.get("offer_1")?.as_str()?),
+            key(row.get("offer_2")?.as_str()?),
+        ];
+        ids.sort();
+        if ids != [format!("{prefix}upgrade1"), format!("{prefix}upgrade2")] {
+            return None;
+        }
+        let names = h
+            .talents
+            .iter()
+            .filter(known)
+            .filter(|t| t.stage == 3 && t.key.starts_with(&prefix))
+            .map(|t| t.name.as_str())
+            .collect();
+        ("Unlocked upgrades", names)
+    } else {
         return None;
-    }
-    let read = |key| h.lookup(row.get(key)?.as_str()?).filter(|t| t.stage == 2);
-    let a = read("offer_1")?;
-    let b = read("offer_2")?;
-    if a.key == b.key {
+    };
+    if names.is_empty() {
         return None;
     }
     Some(Advice {
-        title: format!("{} · Ultimate", h.name),
-        detail: format!("{}  /  {}", a.name, b.name),
+        title: format!("{} · {label}", h.name),
+        detail: names.join("  /  "),
     })
 }
 
@@ -561,6 +617,41 @@ mod tests {
             let picks = crate::items::rank(row.as_object().unwrap(), &cards).unwrap();
             assert_eq!(crate::items::winner(&picks).unwrap().id, cards[index]);
         }
+    }
+
+    #[test]
+    fn rank_guidance_is_separate_from_offer_evidence() {
+        let mut r =
+            json!({"hero_name":"Juliet","skill_menu":1,"hero_rank":5,"level":5,"talent_count":4});
+        let hint = |r: &serde_json::Value| ultimate(r.as_object().unwrap());
+        assert_eq!(hint(&r).unwrap().detail, "Wild Waltz");
+        r["hero_rank"] = json!(6);
+        assert!(hint(&r).unwrap().detail.contains("Poison Flask"));
+        r["hero_rank"] = json!(null);
+        assert!(hint(&r).is_none());
+        r["offer_count"] = json!(1);
+        r["offer_1"] = json!("Skill Controller Ultimate Power 1");
+        assert_eq!(hint(&r).unwrap().detail, "Wild Waltz");
+    }
+
+    #[test]
+    fn upgrade_names_require_the_held_ultimate_and_a_complete_pair() {
+        let mut r = json!({"hero_name":"Juliet","hero_rank":6,"level":10,"talent_count":9,
+            "held_talents":"Skill Controller Ultimate Power 2","talent_stage":"level_up",
+            "offer_count":2,"offer_1":"SkillControllerUltimate2Upgrade1","offer_2":"SkillControllerUltimate2Upgrade2"});
+        assert_eq!(
+            ultimate(r.as_object().unwrap()).unwrap().detail,
+            "Plague Flask"
+        );
+        r["hero_rank"] = json!(9);
+        assert!(
+            ultimate(r.as_object().unwrap())
+                .unwrap()
+                .detail
+                .contains("Unstable Concoction")
+        );
+        r["held_talents"] = json!("Skill Controller Ultimate Power 1");
+        assert!(ultimate(r.as_object().unwrap()).is_none());
     }
 
     #[test]

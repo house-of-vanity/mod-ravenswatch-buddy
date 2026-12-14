@@ -1,6 +1,6 @@
 # Ravenswatch Buddy
 
-An offline SteamOS overlay for Ravenswatch. It shows hero stats and recommends talents, items, and shrine rewards. Talent matching is experimental across 13 heroes. Shop targets are suggestions. Prices marked `~` are estimates.
+An offline SteamOS overlay for Ravenswatch. It shows hero stats and recommends talents, items, and shrine rewards. Talent matching is experimental across 13 heroes. Prices marked `~` are estimates.
 
 ## Install
 
@@ -19,6 +19,7 @@ Prefix the Steam launch options with `RW_BUDDY_RECORD=1` to save run history. Re
 
 - `./ravenswatch-buddy history <recording.jsonl>` lists picks, purchases, and encounters.
 - `./ravenswatch-buddy choices <recording.jsonl>` shows offers and rerolls. Add `--advice` to recalculate suggestions. Shop pools may include hidden items.
+- `./ravenswatch-buddy coverage <recording.jsonl>` lists menu openings, missing offers and later outcomes.
 - `./ravenswatch-buddy audit <recording.jsonl>` checks offers and estimated prices against recorded picks and purchases.
 
 ## Build from source

@@ -83,11 +83,11 @@ impl Panel {
         }
         if !blocked
             && !talent
-            && let Some(detail) = crate::item_coach::chest_names(row)
+            && let Some(detail) = crate::item_coach::reward_names(row)
         {
             return Some(Self {
                 stats,
-                title: "Chest  ·  No ranking available".into(),
+                title: "Items  ·  No ranking available".into(),
                 detail,
                 highlight: false,
             });

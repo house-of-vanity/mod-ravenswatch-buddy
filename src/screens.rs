@@ -70,10 +70,10 @@ pub fn classify(row: &Row) -> Screen {
         || text("selection_kind") == Some("talent")
         || text("selection_flow") == Some("talent")
     {
+        if let Some(advice) = crate::heroes::ultimate(row) {
+            return Screen::Hint(advice);
+        }
         if text("talent_stage") == Some("ultimate") {
-            if let Some(advice) = crate::heroes::ultimate(row) {
-                return Screen::Hint(advice);
-            }
             return hint("Ultimate selection", "Check the ability and its cooldown");
         }
         if (row.get("talent_count").and_then(Value::as_u64) == Some(0)
@@ -137,8 +137,11 @@ pub fn classify(row: &Row) -> Screen {
         );
     }
     if context.contains("wishing_well") || context.starts_with("well_") {
-        if let Some(pick) = crate::item_coach::well_pick(row) {
+        if let Some(pick) = crate::item_coach::reward_pick(row) {
             return Screen::Hint(pick);
+        }
+        if crate::item_coach::reward_names(row).is_some() {
+            return Screen::Normal;
         }
         return hint("Wishing Well", "No verified pick");
     }
@@ -154,7 +157,7 @@ pub fn classify(row: &Row) -> Screen {
     if context.contains("fountain") || context.contains("sacrificial_idol") {
         return hint("Fountain", trade);
     }
-    if context.contains("quest") || context.starts_with("cauldron") {
+    if context.contains("quest") {
         return hint(
             "Quest reward",
             if risky {

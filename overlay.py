@@ -67,11 +67,11 @@ def render(snapshot):
     power = number(snapshot.get("attack_power"), ".2f")
     shards = number(snapshot.get("shards"))
     damage = number(snapshot.get("damage"))
-    count = number(snapshot.get("item_count"))
+    count = number(snapshot.get("item_registrations", snapshot.get("item_count")))
     return (
         f"Boss wakes in  {clock}    Damage  {damage}\n"
         f"HP {hp}/{max_hp}    Level {level}    Power {power}    Shards {shards}\n"
-        f"Collected items  {count}"
+        f"Item registrations  {count}"
     )
 
 

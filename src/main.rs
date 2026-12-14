@@ -2,6 +2,7 @@ mod advisor;
 mod audit;
 mod choices;
 mod coach;
+mod coverage;
 mod heroes;
 mod history;
 mod hud;
@@ -74,6 +75,8 @@ enum Command {
         #[arg(required=true,num_args=2..=6)]
         choices: Vec<String>,
     },
+    /// Count captured menu openings and separate early evidence from outcomes.
+    Coverage { input: PathBuf },
     /// Compare offers and estimated shop prices with recorded outcomes.
     Audit { input: PathBuf },
     /// Print the current telemetry status and any fresh hero data.
@@ -232,6 +235,9 @@ fn run() -> Result<()> {
         } => {
             let snapshot = serde_json::from_reader(File::open(input)?)?;
             hud::Renderer::new(width, font.as_deref())?.preview(&snapshot, &output, &items)?;
+        }
+        Command::Coverage { input } => {
+            coverage::run(BufReader::new(File::open(input)?), io::stdout().lock())?
         }
         Command::Audit { input } => {
             audit::run(BufReader::new(File::open(input)?), io::stdout().lock())?

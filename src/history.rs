@@ -33,6 +33,27 @@ impl Vitals {
     }
 }
 
+// Observed dialogue aliases. Preserve the scenario key for cross-run checks.
+pub fn scenario_name(id: &str) -> Option<&'static str> {
+    match id {
+        "Refugee_Scenario_Old_Woman_2" => Some("Wandering Crone"),
+        "Refugee_Scenario_Woman_2" => Some("Elaine"),
+        "Refugee_Scenario_Man_2" => Some("Wayland"),
+        _ => None,
+    }
+}
+
+fn shard_reward(id: &str, reward: &Value) -> Option<u64> {
+    if id == "stingy_jack" {
+        return reward
+            .as_str()?
+            .split(';')
+            .find_map(|s| s.strip_prefix("Reward:")?.parse().ok());
+    }
+    id.starts_with("cauldron_").then_some(())?;
+    reward.as_u64().or_else(|| reward.as_str()?.parse().ok())
+}
+
 pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut seen = HashSet::new();
     let mut feathers = None;
@@ -96,6 +117,12 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                     if string("event_name").is_some_and(|id| id.starts_with("grimoire_")) =>
                 {
                     ("Grimoire", "event_name", "status")
+                }
+                "event_start" | "event_end"
+                    if string("event_name")
+                        .is_some_and(|id| id.starts_with("cauldron_") || id == "stingy_jack") =>
+                {
+                    ("Activity", "event_name", "status")
                 }
                 "skill_selected" => ("Talent", "skill_name", "skill_rarity"),
                 "object_selected" => ("Reward", "object_name", "object_quality"),
@@ -167,6 +194,16 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 "Corpse" => id
                     .trim_start_matches("Refugee_Scenario_Corpse_")
                     .replace('_', " "),
+                "Activity" => format!(
+                    "{}  {}",
+                    id.replace('_', " "),
+                    if kind == "event_start" {
+                        "started"
+                    } else {
+                        "ended"
+                    }
+                ),
+                "Camp" if let Some(alias) = scenario_name(id) => format!("{alias}  [{id}]"),
                 "Camp" => name
                     .trim_start_matches("Refugee_Scenario_")
                     .replace('_', " "),
@@ -183,6 +220,13 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 _ => name.to_owned(),
             };
             write!(out, "{stamp}  {action}  {label}")?;
+            if action == "Activity"
+                && kind == "event_end"
+                && string("status") == Some("success")
+                && let Some(n) = field("reward").and_then(|v| shard_reward(id, v))
+            {
+                write!(out, "  {n} shards")?;
+            }
             if action == "Reward"
                 && let Some(amount) = crate::items::reward_amount(id)
             {
@@ -191,7 +235,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             if let Some(q) = string(quality) {
                 write!(out, "  ({q})")?
             }
-            if action == "Corpse"
+            if matches!(action, "Corpse" | "Camp")
                 && let Some((menu, old)) = before
                 && field("screen_serial").and_then(Value::as_u64) == Some(menu)
                 && let Some(new) = power
@@ -347,4 +391,21 @@ fn idol_change_requires_matching_stats_and_recent_activation() {
         assert_eq!(text.matches("Sacrificial Idol").count(), 1);
         assert_eq!(text.contains("10.00% → 15.00%"), expected);
     }
+}
+
+#[test]
+fn activities_keep_payouts_separate_from_timers_and_failed_rewards() {
+    let line = serde_json::json!({"version":1,"elapsed_ms":5000,"snapshot":{"status":"fresh","data":{
+        "choice_1_event":"event_start","choice_1_serial":1,"choice_1_event_name":"cauldron_medium",
+        "choice_2_event":"event_end","choice_2_serial":2,"choice_2_event_name":"cauldron_medium","choice_2_status":"success","choice_2_reward":"155",
+        "choice_3_event":"event_end","choice_3_serial":3,"choice_3_event_name":"stingy_jack","choice_3_status":"success","choice_3_reward":"Reward:100;Timer:43",
+        "choice_4_event":"event_end","choice_4_serial":4,"choice_4_event_name":"cauldron_easy","choice_4_status":"failed","choice_4_reward":199,
+        "choice_5_event":"event_end","choice_5_serial":5,"choice_5_event_name":"Refugee_Scenario_Man_2","choice_5_type":"refugee"
+    }}});
+    let mut out = vec![];
+    run(format!("{line}\n{line}\n").as_bytes(), &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("155 shards").count(), 1);
+    assert!(text.contains("100 shards") && !text.contains("199 shards"));
+    assert!(text.contains("Wayland  [Refugee_Scenario_Man_2]"));
 }

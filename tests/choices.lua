@@ -1,7 +1,12 @@
 local handlers, timers, row = {}, {}, nil
+local interact
 local tier = 1
 local observe_tier, observed, grant
 local R = {
+    interact = {
+        on = function(phase, cb) assert(phase == "*"); interact = cb end,
+        name = function() return nil end,
+    },
     events = { known = function() return { "DUPLICATE_RANDOM_RARE_OBJECT" } end },
     entity = { hero = function() return 1 end },
     give = {
@@ -151,3 +156,55 @@ R.talent.controllers = function() return {} end
 timers[2]()
 timers.publish()
 assert(not row.hero_controllers)
+
+R.rtti = {name=function() return "oe::oCEntity" end}
+R.interact = {name=function()
+    return "TestItem", 40, {{via="resource", text="TestItem"}}
+end}
+grant(nil, 2, 555, 1, 0)
+timers.publish()
+assert(row.grant_1_resource == "TestItem" and row.grant_1_kind == "oCEntity")
+assert(row.grant_1_id == "unknown")
+
+-- Closing inventory must resample the live parent, not the closing pointer.
+handlers["run:end"]()
+local sampled = {}
+local offers = require "offers"
+offers.sample = function(class, serial, _, ptr)
+    sampled[#sampled+1] = {class=class, serial=serial, ptr=ptr}
+end
+R.reroll = {get=function() return 2 end}
+handlers["ui:open"]({class="SelectionMenu",ptr=101})
+handlers["ui:open"]({class="InventoryMenu",ptr=102})
+handlers["ui:close"]({class="InventoryMenu",ptr=102})
+assert(#sampled == 2 and sampled[1].serial == sampled[2].serial)
+assert(sampled[2].class == "SelectionMenu" and not sampled[2].ptr)
+timers.publish()
+assert(not row.choice_3_screen_serial)
+
+handlers["run:end"]()
+handlers["ui:open"]({class="SelectionMenu",ptr=104})
+grant(nil, 2, 555, 1, 0)
+grant(nil, 2, 555, 1, 0)
+timers.publish()
+assert(row.grant_2_serial == row.grant_1_serial + 1)
+assert(row.grant_1_screen_serial == row.selection_serial)
+assert(row.grant_2_resource == "TestItem")
+
+handlers["run:end"]()
+R.interact.name = function(p)
+    assert(p == 14)
+    return "Refugee_Scenario_Woman_2"
+end
+interact({phase="request",entity=14})
+interact({phase="local_success", b=777})
+handlers["ui:open"]({class="SelectionMenu"})
+timers.publish()
+assert(row.interaction_request == "Refugee_Scenario_Woman_2")
+assert(row.interaction_local == "unresolved" and not row.interaction_source)
+handlers["ui:close"]({class="SelectionMenu"})
+interact({phase="request",entity=14})
+interact({phase="canceled"})
+handlers["ui:open"]({class="SelectionMenu"})
+timers.publish()
+assert(not row.interaction_request)

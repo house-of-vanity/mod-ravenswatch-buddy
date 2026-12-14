@@ -30,6 +30,9 @@ fn talent_cards(row: &coach::Row) -> String {
             Some(1) => "Rare",
             Some(2) => "Epic",
             Some(3) => "Legendary",
+            Some(4) if row.get("talent_stage").and_then(Value::as_str) == Some("ultimate") => {
+                "Ultimate"
+            }
             _ => "?",
         };
         names.push(format!("{name} ({tier})"));
@@ -87,6 +90,26 @@ fn describe(row: &coach::Row) -> Option<String> {
     if let Some(context) = text("selection_context").or_else(|| text("interaction_source")) {
         parts.push(context.to_owned());
     }
+    for (field, label) in [
+        ("interaction_request", "request"),
+        ("interaction_local", "local"),
+        ("interaction_success", "success"),
+        ("menu_references", "menu IDs"),
+    ] {
+        if let Some(value) = text(field).filter(|v| !matches!(*v, "unresolved" | "no_known_ids")) {
+            parts.push(format!("{label}  {value}"));
+        }
+    }
+    if kind == "shop"
+        && let Some(bought) = text("shop_bought_ids")
+    {
+        let names = bought
+            .split('|')
+            .map(items::name)
+            .collect::<Vec<_>>()
+            .join(" / ");
+        parts.push(format!("previously bought  {names}"));
+    }
     if let Some(n) = number("rerolls") {
         parts.push(format!("stars {n}"));
     }
@@ -106,6 +129,9 @@ fn describe(row: &coach::Row) -> Option<String> {
         }
     }
     if kind == "talent" {
+        if row.get("candidates_cached").and_then(Value::as_bool) == Some(true) {
+            parts.push("cached".into());
+        }
         let cards = talent_cards(row);
         if !cards.is_empty() {
             parts.push(format!(

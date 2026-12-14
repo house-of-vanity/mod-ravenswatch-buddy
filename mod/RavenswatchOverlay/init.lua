@@ -4,6 +4,7 @@ local inventory = require "inventory"
 local offers = require "offers"
 local screens = require "screens"
 local placements = require "placements"
+local evidence = require "menu_evidence"
 local captured, roster
 local candidates = {}
 
@@ -13,7 +14,8 @@ if R.debug and R.debug.observe then
         function(_, controller, tier)
             local candidate = candidates[controller]
             local name = candidate and candidate.name
-            if name and tier and tier >= 0 and tier <= 3 then
+            local ultimate = name and name:gsub("[%s_]", ""):match("^SkillControllerUltimatePower[12]$")
+            if name and tier and tier >= 0 and (tier <= 3 or (tier == 4 and ultimate)) then
                 screens.tier(name, tier, candidate.category)
                 R.log("[buddy] tier observation", name, tier)
             end
@@ -41,6 +43,8 @@ R.on("run:end", reset)
 
 local function sample_screen(current, opening_ptr)
     if not current then return end
+    if opening_ptr then evidence.sample(current, opening_ptr)
+    else pcall(evidence.refresh, current) end
     local ok, result = pcall(function()
         return offers.sample(current.class, current.serial, R.reroll.get(), opening_ptr)
     end)
@@ -52,7 +56,8 @@ local function sample_screen(current, opening_ptr)
         current.probe_error = nil
     end
     local status = not ok and "error" or (result and "sampled" or "waiting")
-    if result == "menu_missing" or result == "menu_flag_off" then status = result end
+    if result == "menu_missing" or result == "menu_flag_off" or result == "no_drop_link"
+        or result == "catalog_unavailable" or result == "unavailable" then status = result end
     if current.probe_status ~= status then
         R.log("[buddy] probe status", current.serial, status)
         current.probe_status = status
@@ -72,14 +77,19 @@ local function observe(event, fields)
         if current ~= before then offers.clear() end
         if event == "ui:open" and current and current.serial == serial then
             sample_screen(current, ev.ptr)
+        elseif event == "ui:close" and current and current ~= before then
+            -- A paused parent may not receive another scheduled sample.
+            sample_screen(current)
         end
-        local owner = event == "ui:close" and before or current
+        local owner = current
+        if event == "ui:close" then owner = before end
         local entry = { event = event, seq = ev.seq, serial = serial, time = os.time(),
             screen_serial = owner and owner.serial, screen_class = owner and owner.class }
         placements.observe(entry, ev)
         if event == "sandman_buy" or (current and current.class == "MagicMirrorMenu"
             and (event == "object_selected" or event:find("DUPLICATE_RANDOM_"))) then
             offers.clear()
+            if current then current.checked = nil end
         end
         if event:find("SKILL") or event == "skill_selected" or event == "sandman_buy" then
             last_count = nil
@@ -142,11 +152,20 @@ for _, event in ipairs(R.events.known("gameplay")) do
     end
 end
 if R.interact and R.interact.on and R.interact.name then
-    R.interact.on("local_success", function(ev)
-        local ok, name = pcall(R.interact.name, ev)
-        local source = ok and type(name) == "string" and name:gsub("\\", "/"):match("^[%w_./%-]+$")
-        R.log("[buddy] interaction", ev.seq or 0, source or "unresolved")
-        screens.interaction(source)
+    R.interact.on("*", function(ev)
+        if ev.phase == "failed" or ev.phase == "canceled" or ev.phase == "reject" then
+            screens.interaction(nil, true)
+            return
+        end
+        if ev.phase ~= "request" and ev.phase ~= "local_success" and ev.phase ~= "success" then return end
+        -- The request payload can fall back to the hero when the target is missing.
+        local ok, name = false, nil
+        if ev.entity then ok, name = pcall(R.interact.name, ev.entity) end
+        local source = ok and type(name) == "string" and #name <= 160
+            and name:gsub("\\", "/"):match("^[%w_./%-]+$") or nil
+        R.log("[buddy] interaction", ev.phase, ev.seq or 0, source or "unresolved")
+        if ev.phase == "local_success" then screens.interaction(source) end
+        screens.trace_interaction(ev.phase, source)
     end)
 end
 R.log("[buddy] choice listeners ready")

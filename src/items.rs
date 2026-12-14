@@ -160,6 +160,7 @@ pub struct Pick {
 }
 
 struct Build {
+    other_cards: Option<usize>,
     attack: bool,
     dash: bool,
     power: bool,
@@ -212,6 +213,20 @@ impl Build {
         Self {
             talents,
             upgradeable,
+            other_cards: row
+                .get("active_items")
+                .and_then(serde_json::Value::as_str)
+                .map(|_| {
+                    [
+                        "Damage_Attack",
+                        "Damage_Power",
+                        "Damage_Special",
+                        "Gain_Passive_Heal",
+                    ]
+                    .iter()
+                    .filter(|id| crate::coach::item(row, id))
+                    .count()
+                }),
             attack: affinity.contains("Attack") || has(&["Ghost Notes", "Chorus", "Low Notes"]),
             dash: affinity.contains("Dash") || has(&["Spinning Solo", "Music of the Spheres"]),
             power: affinity.contains("Power")
@@ -237,6 +252,28 @@ impl Build {
 
     fn score(&self, id: &'static str) -> Option<Pick> {
         let (score, reason) = match id {
+            "Power_Up_Armor" => (if self.fragile { 95 } else { 61 }, "Increase armor"),
+            "Ultimate_Gain_Charge" => (76, "Save an extra Ultimate charge"),
+            "Clear_Dash_Cooldown_On_Defense" => (
+                if self.dash { 96 } else { 72 },
+                "Reset Dash with Power, Special or Defense",
+            ),
+            "Upgrade_All_Talents_Once" => (
+                if self.upgradeable == Some(0) && self.talents == Some(10) {
+                    0
+                } else {
+                    92
+                },
+                "Upgrade current and future talents",
+            ),
+            "Copy_Card" => (
+                match self.other_cards? {
+                    0 => 20,
+                    1 => 72,
+                    _ => 96,
+                },
+                "Copy your other card types",
+            ),
             "Damage_Attack" if self.attack => (94, "Boost Attack damage for your build"),
             "Damage_Attack" => (64, "Increase Attack damage"),
             "Damage_Power" => (if self.power { 92 } else { 62 }, "Strengthen Power hits"),
@@ -410,6 +447,14 @@ pub fn top_choices(ranked: &[Pick]) -> &[Pick] {
     &ranked[..ranked.iter().take_while(|p| p.score == first.score).count()]
 }
 
+pub fn unranked<'a>(row: &Row, ids: &'a [String]) -> Vec<&'a str> {
+    let build = Build::from(row);
+    ids.iter()
+        .map(String::as_str)
+        .filter(|id| resolve(id).and_then(|id| build.score(id)).is_none())
+        .collect()
+}
+
 pub fn rank(row: &Row, choices: &[String]) -> Result<Vec<Pick>> {
     if !(2..=6).contains(&choices.len()) {
         return Err("Expected two to six choices".into());
@@ -441,6 +486,23 @@ pub fn winner(picks: &[Pick]) -> Option<&Pick> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn joker_requires_inventory_and_counts_distinct_card_types() {
+        let mut r = json!({});
+        let cards = [
+            "Copy_Card".to_owned(),
+            "AP_For_Dream_Shards_Stack".to_owned(),
+        ];
+        let compare = |v: &serde_json::Value| rank(v.as_object().unwrap(), &cards);
+        assert!(compare(&r).is_err());
+        r["active_items"] = json!("Copy_Card");
+        assert_eq!(compare(&r).unwrap()[0].id, "AP_For_Dream_Shards_Stack");
+        r["active_items"] = json!("Damage_Power|Damage_Power");
+        let one = compare(&r).unwrap()[0].score;
+        r["active_items"] = json!("Damage_Power|Damage_Special");
+        assert!(compare(&r).unwrap()[0].score > one);
+    }
+
     #[test]
     fn price_estimates_require_known_modifiers() {
         let mut r = json!({"reduce_all_dream_shard_prices":0.729,

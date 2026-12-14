@@ -1,7 +1,8 @@
 -- Keep nested menus separate. A confirmed interaction belongs to its own screen.
 local M = {}
 local stack, pending, interaction = {}, nil, nil
-local saved
+local saved, trace
+local purchases = {}
 local choices = { SelectionMenu = true, SandmanMenu = true, MagicMirrorMenu = true }
 local blockers = { InventoryMenu = true, EscapeGameMenu = true, SocialOptionsMenu = true }
 local hints = {
@@ -11,11 +12,19 @@ local hints = {
 }
 
 function M.reset()
-    saved = nil
+    saved, trace, purchases = nil, nil, {}
     stack, pending, interaction = {}, nil, nil
 end
 
-function M.interaction(name)
+function M.trace_interaction(phase, source)
+    if phase == "request" or not trace or os.time() - trace.time > 2 then
+        trace = {time=os.time()}
+    end
+    trace[phase] = source or "unresolved"
+end
+
+function M.interaction(name, canceled)
+    if canceled then trace = nil end
     interaction = name and {name = name, time = os.time()} or nil
 end
 
@@ -48,10 +57,15 @@ function M.event(event, ev, serial)
                 context = pending.name
             end
             local source = interaction and now - interaction.time <= 2 and interaction.name or nil
-            pending, interaction = nil, nil
-            stack[#stack + 1] = { class = class, serial = serial, context = context, flow = ev.flow, source = source }
+            local phases = trace and now - trace.time <= 2 and trace or nil
+            pending, interaction, trace = nil, nil, nil
+            stack[#stack + 1] = { class = class, serial = serial, context = context, flow = ev.flow, source = source, trace = phases }
         end
     elseif current and event == "sandman_buy" and current.class == "SandmanMenu" then
+        local article = ev.article_name
+        if type(article) == "string" and article:match("^[%w_]+$") and not article:match("^SkillController") then
+            purchases[article] = true
+        end
         current.purchases = (current.purchases or 0) + 1
         current.last_purchase, current.last_price = ev.article_name, ev.article_price
     elseif event == "event_start" or event == "event_end" then
@@ -110,6 +124,12 @@ function M.attach(row)
         return
     end
     row.interaction_source = s.source
+    row.menu_references = s.references
+    if s.trace then
+        row.interaction_request = s.trace.request
+        row.interaction_success = s.trace.success
+        row.interaction_local = s.trace.local_success
+    end
     row.stock_probe_error = s.probe_error
     row.stock_probe_status = s.probe_status or "not_sampled"
     row.selection_screen, row.selection_serial = s.class, s.serial
@@ -119,12 +139,16 @@ function M.attach(row)
         or (s.flow == "talent" or row.skill_menu == 1) and "talent"
         or (s.flow == "chest" or row.item_menu == 1) and "item_or_reward" or "other"
     if s.class == "SandmanMenu" then
+        local bought = {}
+        for id in pairs(purchases) do bought[#bought+1] = id end
+        table.sort(bought)
+        if #bought > 0 then row.shop_bought_ids = table.concat(bought, "|") end
         row.shop_purchases = s.purchases or 0
         row.shop_last_article, row.shop_last_price = s.last_purchase, s.last_price
     end
     if s.batch then
         s.cards, s.rolls, s.stage = s.batch, row.rerolls, classify(s.batch, row.talent_count)
-        s.batch = nil
+        s.batch, s.cached = nil, false
         if row.selection_kind == "talent" and s.stage and s.stage ~= "unverified"
             and row.talent_count and row.rerolls then
             saved = {cards=s.cards, stage=s.stage, rolls=s.rolls, count=row.talent_count,
@@ -136,11 +160,13 @@ function M.attach(row)
             saved = nil
         elseif row.skill_menu == 1 and row.item_menu ~= 1 and row.talent_count == saved.count
             and row.held_talents == saved.held and row.hero_name == saved.hero then
+            if not s.cards then s.cached = true end
             s.cards, s.rolls, s.stage = saved.cards, saved.rolls, saved.stage
         end
     end
     if row.selection_kind ~= "talent" or s.rolls ~= row.rerolls then s.cards = nil end
     if not s.cards or not s.stage then return end
+    row.candidates_cached = s.cached or nil
     row.talent_stage, row.candidate_count = s.stage, #s.cards
     for i, card in ipairs(s.cards) do
         row["candidate_" .. i] = card.name

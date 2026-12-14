@@ -46,10 +46,17 @@ local function owner(p, kind)
     end
 end
 
-local function inspect(p, rows, status, inventory)
+function M.owner_resource(p, inventory)
+    if not p or p == 0 then return "unknown" end
     local kind = class(p)
     local entity = owner(p, kind)
-    local resource = entity and inventory.resource(entity) or "?"
+    local resource = entity and inventory.resource(entity) or nil
+    return kind, resource, entity
+end
+
+local function inspect(p, rows, status, inventory)
+    local kind, resource, entity = M.owner_resource(p, inventory)
+    resource = resource or "?"
     local info = {kind, resource, status or tostring(#rows)}
     if not rows then return table.concat(info, "/") end
     local exact = 0

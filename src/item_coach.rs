@@ -21,7 +21,7 @@ fn reward_room(row: &Row) -> bool {
     false
 }
 
-fn verified_ids(row: &Row) -> Option<Vec<String>> {
+pub(crate) fn verified_ids(row: &Row) -> Option<Vec<String>> {
     let text = |key| row.get(key).and_then(Value::as_str);
     if text("selection_screen") != Some("SelectionMenu")
         || text("selection_kind") != Some("item_or_reward")
@@ -34,7 +34,7 @@ fn verified_ids(row: &Row) -> Option<Vec<String>> {
         return None;
     }
     let ids: Vec<_> = text("stock_probe")?.split('|').map(str::to_owned).collect();
-    if !(2..=6).contains(&ids.len())
+    if !(1..=6).contains(&ids.len())
         || !text("stock_sources")?
             .split('|')
             .eq(ids.iter().map(|_| "owner_resource"))
@@ -82,16 +82,28 @@ pub fn room_pick(row: &Row) -> Option<Advice> {
     })
 }
 
-fn chest_ids(row: &Row) -> Option<Vec<String>> {
+fn reward_ids(row: &Row) -> Option<Vec<String>> {
     let ids = verified_ids(row)?;
-    if ids.iter().any(|id| id.starts_with("Power_Up_")) {
+    if ids.iter().any(|id| id.starts_with("Power_Up_"))
+        && !ids.iter().all(|id| {
+            matches!(
+                id.as_str(),
+                "Power_Up_Critical_Chance"
+                    | "Power_Up_Critical_Damage"
+                    | "Power_Up_Vitality"
+                    | "Power_Up_Armor"
+                    | "Power_Up_Damage"
+                    | "Power_Up_Sandman_Minor_Reroll"
+            )
+        })
+    {
         return None;
     }
     Some(ids)
 }
 
-pub fn chest_names(row: &Row) -> Option<String> {
-    let ids = chest_ids(row)?;
+pub fn reward_names(row: &Row) -> Option<String> {
+    let ids = reward_ids(row)?;
     let mut names = Vec::new();
     for id in &ids {
         let name = crate::items::name(id);
@@ -103,21 +115,20 @@ pub fn chest_names(row: &Row) -> Option<String> {
     Some(names.join(" / "))
 }
 
-pub fn well_pick(row: &Row) -> Option<Advice> {
-    let ids = verified_ids(row)?;
-    if ids.iter().any(|id| id.starts_with("Power_Up_"))
-        && !ids.iter().all(|id| {
-            matches!(
-                id.as_str(),
-                "Power_Up_Critical_Chance"
-                    | "Power_Up_Critical_Damage"
-                    | "Power_Up_Vitality"
-                    | "Power_Up_Damage"
-                    | "Power_Up_Sandman_Minor_Reroll"
-            )
-        })
-    {
-        return None;
+pub fn reward_pick(row: &Row) -> Option<Advice> {
+    let ids = reward_ids(row)?;
+    if let [id] = ids.as_slice() {
+        let (title, detail) = match id.as_str() {
+            "Temp_Dmg_Per_Health_Globe" => {
+                ("Take · Hungry Grass", "Orbs add DMG until Death’s Door")
+            }
+            "Copy_Card" => ("Joker Card", "Copies the other card types you own"),
+            _ => return None,
+        };
+        return Some(Advice {
+            title: title.into(),
+            detail: detail.into(),
+        });
     }
     ranked_pick(row, &ids)
 }
@@ -167,7 +178,7 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     if n("skill_menu") == Some(1) || shop || !item || reward_room(row) {
         return None;
     }
-    ranked_pick(row, &chest_ids(row)?)
+    reward_pick(row)
 }
 
 #[cfg(test)]
@@ -191,6 +202,17 @@ mod tests {
         assert!(later.detail.contains("Pick talents first"));
         row["selection_blocked"] = json!(true);
         assert!(advice(&row).is_none());
+    }
+
+    #[test]
+    fn single_cursed_reward_requires_a_verified_source() {
+        let mut r = json!({"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource",
+            "stock_probe":"Temp_Dmg_Per_Health_Globe"});
+        let read = |r: &Value| recommend(r.as_object().unwrap());
+        assert_eq!(read(&r).unwrap().title, "Take · Hungry Grass");
+        r["stock_sources"] = json!("unknown");
+        assert!(read(&r).is_none());
     }
 
     #[test]

@@ -1,6 +1,9 @@
 local R = require "rsmm"
 local ids = require "item_ids"
 local identity = require "identity"
+local runtime = require "runtime_items"
+local screens = require "screens"
+local grant_serial = 0
 local M = {}
 local names, next_id, pool_size, definitions, grants
 local known, labels, sequence = {}, {}, 0
@@ -51,7 +54,7 @@ function M.refresh()
     local n = R.give.count()
     if n < 1 or n > 1024 then return end
     if n ~= pool_size then
-        M.reset()
+        names, next_id, definitions = {}, 1, {}
         pool_size = n
         if R.give.guid_at then
             for i = 0, n - 1 do
@@ -73,6 +76,8 @@ function M.refresh()
     end
 end
 
+-- Inspect only while the SDK owns the argument. Keep the two identity
+-- sources separate until a recorded selection corroborates them.
 local grant_armed = false
 if R.debug and R.debug.observe then
     local ok, armed = pcall(R.debug.observe, "Hero_GrantMagicalObject", "vppuup",
@@ -80,6 +85,12 @@ if R.debug and R.debug.observe then
             if hero == nil or hero ~= R.entity.hero() then return end
             local key = definitions[def]
             local entry = { key = key, label = M.label(def), count = count % 65536, flag = duplicate % 256 }
+            grant_serial = grant_serial + 1
+            entry.serial = grant_serial
+            local screen = screens.current()
+            entry.screen = screen and screen.serial
+            local ok, kind, resource = pcall(runtime.owner_resource, def, M)
+            if ok then entry.kind, entry.resource = kind, resource end
             grants[#grants + 1] = entry
             if #grants > 8 then table.remove(grants, 1) end
             R.log("[buddy] grant", names[key] or "unknown", entry.count, entry.flag)
@@ -100,6 +111,10 @@ function M.attach(snapshot, events)
     for i, entry in ipairs(grants) do
         local prefix = "grant_" .. i .. "_"
         snapshot[prefix .. "id"] = names[entry.key] or "unknown"
+        snapshot[prefix .. "serial"] = entry.serial
+        snapshot[prefix .. "screen_serial"] = entry.screen
+        snapshot[prefix .. "kind"] = entry.kind
+        snapshot[prefix .. "resource"] = entry.resource
         snapshot[prefix .. "label"] = entry.label
         snapshot[prefix .. "count"] = entry.count
         snapshot[prefix .. "flag"] = entry.flag
