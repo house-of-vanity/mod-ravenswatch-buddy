@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Run from a staged Linux bundle with an X11 display.
 set -euo pipefail
+: "${DISPLAY:?An X11 display is required}"
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/state" "$tmp/ravenswatch-overlay/launch.log" "$tmp"/ravenswatch-overlay/recordings/*.jsonl; rmdir "$tmp/ravenswatch-overlay/recordings" "$tmp/ravenswatch-overlay" "$tmp"' EXIT
 export RW_BUDDY_STATE="$tmp/state" RW_BUDDY_RECORD=1 XDG_STATE_HOME="$tmp"
-export STEAM_GAME_DISPLAY_0=:1 RW_BUDDY_DISPLAY="${DISPLAY:?}"
+export STEAM_GAME_DISPLAY_0=:1 RW_BUDDY_DISPLAY="$DISPLAY"
 python3 - <<'PY'
 import json, os, time
 with open('tests/piper.json') as f:

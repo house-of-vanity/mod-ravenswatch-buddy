@@ -43,25 +43,49 @@ function M.event(event, ev, serial)
             pending, interaction = nil, nil
             stack[#stack + 1] = { class = class, serial = serial, context = context, flow = ev.flow, source = source }
         end
+    elseif current and event == "sandman_buy" and current.class == "SandmanMenu" then
+        current.purchases = (current.purchases or 0) + 1
+        current.last_purchase, current.last_price = ev.article_name, ev.article_price
     elseif event == "event_start" or event == "event_end" then
         if current then
             if ev.type == "refugee" or ev.type == "melody" then
                 current.context = ev.event_name
             end
-        elseif ev.type ~= "refugee" and ev.status ~= "failed" then
+        elseif (ev.type ~= "refugee" or event == "event_start") and ev.status ~= "failed" then
             pending = {name = ev.event_name, time = now}
         end
-    elseif hints[event] and not current then
-        pending = {name = hints[event], time = now}
+    elseif hints[event] then
+        if current and current.class == "SelectionMenu" then
+            current.context = current.context or hints[event]
+        elseif not current then
+            pending = {name = hints[event], time = now}
+        end
     end
 end
 
--- Only one isolated pair between samples is eligible. Slot order is unknown.
-function M.tier(name, tier)
+-- Tier assignments reveal candidates but not display order or unlock status.
+function M.tier(name, tier, category)
     local s = M.current()
     if not s or s.class ~= "SelectionMenu" then return end
     s.batch = s.batch or {}
-    if #s.batch < 5 then s.batch[#s.batch + 1] = {name = name, tier = tier} end
+    if #s.batch < 7 then
+        s.batch[#s.batch + 1] = {name = name, tier = tier, category = category}
+    end
+end
+
+local function classify(batch, count)
+    if #batch > 6 then return end
+    local seen, ultimate = {}, true
+    for _, card in ipairs(batch) do
+        if seen[card.name] then return end
+        seen[card.name] = true
+        local name = card.name:gsub(" ", "")
+        ultimate = ultimate and name:match("^SkillControllerUltimatePower%d+$") ~= nil
+    end
+    if ultimate then return "ultimate" end
+    if count == 0 then return "starting" end
+    if #batch == 2 or (count and count > 0 and #batch > 2) then return "level_up" end
+    return "unverified"
 end
 
 function M.attach(row)
@@ -72,32 +96,32 @@ function M.attach(row)
     end
     row.interaction_source = s.source
     row.stock_probe_error = s.probe_error
-    if s.class == "SelectionMenu" or s.class == "SandmanMenu" then
-        row.stock_probe_status = s.probe_status or "not_sampled"
-    end
+    row.stock_probe_status = s.probe_status or "not_sampled"
     row.selection_screen, row.selection_serial = s.class, s.serial
     row.selection_context, row.selection_flow = s.context, s.flow
     row.selection_kind = s.class == "MagicMirrorMenu" and "mirror"
         or s.class == "SandmanMenu" and "shop"
         or (s.flow == "talent" or row.skill_menu == 1) and "talent"
         or (s.flow == "chest" or row.item_menu == 1) and "item_or_reward" or "other"
+    if s.class == "SandmanMenu" then
+        row.shop_purchases = s.purchases or 0
+        row.shop_last_article, row.shop_last_price = s.last_purchase, s.last_price
+    end
     if s.batch then
-        local b = s.batch
-        s.batch, s.pair, s.slots = nil, nil, nil
-        if row.selection_kind == "talent" and #b == 2 and b[1].name ~= b[2].name then
-            s.pair, s.rolls = b, row.rerolls
-        elseif row.selection_kind == "talent" and #b == 4 then
-            -- Starting slots can include locked talents.
-            s.slots, s.rolls = b, row.rerolls
-        end
+        s.cards, s.rolls, s.stage = s.batch, row.rerolls, classify(s.batch, row.talent_count)
+        s.batch = nil
     end
-    if row.selection_kind ~= "talent" or s.rolls ~= row.rerolls then s.pair, s.slots = nil, nil end
-    for i, card in ipairs(s.slots or {}) do
+    if row.selection_kind ~= "talent" or s.rolls ~= row.rerolls then s.cards = nil end
+    if not s.cards or not s.stage then return end
+    row.talent_stage, row.candidate_count = s.stage, #s.cards
+    for i, card in ipairs(s.cards) do
         row["candidate_" .. i] = card.name
+        row["candidate_tier_" .. i] = card.tier
+        row["candidate_category_" .. i] = card.category
     end
-    if s.pair then
-        row.offer_source, row.offer_count = "tier_inference", 2
-        for i, card in ipairs(s.pair) do
+    if s.stage == "level_up" or s.stage == "ultimate" then
+        row.offer_source, row.offer_count = "tier_inference", #s.cards
+        for i, card in ipairs(s.cards) do
             row["offer_" .. i], row["offer_tier_" .. i] = card.name, card.tier
         end
     end

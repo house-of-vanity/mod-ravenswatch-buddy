@@ -3,12 +3,36 @@ local R = require "rsmm"
 local inventory = require "inventory"
 local runtime = require "runtime_items"
 local M = {}
-local diagnostics, progress
+local diagnostics, progress, watched, merchant
+local checked, retry_at, owners, owner_refs, resample
 local last, report, attempts, labels, sources
 
 function M.clear()
-    diagnostics, progress = nil, nil
+    checked, retry_at = nil, nil
+    owners, owner_refs, resample = nil, nil, nil
+    diagnostics, progress, watched, merchant = nil, nil, nil, nil
     last, report, attempts, labels, sources = nil, nil, 0, nil, nil
+end
+
+-- Check the live connections before reusing a roll. A free reroll can
+-- replace or reorder the cards without changing the Stars of Fate balance.
+local function unchanged(menu)
+    if not watched then return true end
+    -- The public array inspector logs each call. Limit checks on paused menus.
+    local now = os.time()
+    if checked == now then return true end
+    checked = now
+    for _, group in ipairs(watched) do
+        local count = #group.ids
+        local rows = R.debug.find_arrays(menu + group.off, {
+            data_off = 0x230, count_off = 0x238, max_off = 8, max_count = count,
+            check_entry = function(value, holder, i)
+                return holder == group.holder and value == group.ids[i + 1]
+            end,
+        })
+        if #rows ~= 1 or rows[1].count ~= count then return false end
+    end
+    return true
 end
 
 -- The e04d Sandman controller holds seven drop components. A chest may
@@ -17,6 +41,8 @@ local function probe(menu, shop)
     local entries, groups, seen = {}, {}, {}
     local keys, methods, details = {}, {}, {}
     local inspect
+    if shop then owners = {} end
+    local links = {}
     local rows = R.debug.find_arrays(menu, {
         data_off = 0x230, count_off = 0x238,
         max_off = shop and 0x170 or 0x148, max_count = shop and 4 or 6,
@@ -41,7 +67,8 @@ local function probe(menu, shop)
             inspect = inspect or runtime.reader(inventory)
             local checks = {}
             for i, def in ipairs(ids) do
-                local detail, id = inspect(def)
+                local detail, id, entity = inspect(def)
+                if shop and entity and id then owners[entity] = id end
                 checks[i] = detail
                 local origin = "owner_resource"
                 if not id then id, origin = inventory.prototype(def) end
@@ -51,9 +78,11 @@ local function probe(menu, shop)
             keys[#keys + 1] = table.concat(tokens, "|")
             methods[#methods + 1] = table.concat(origins, "|")
             details[#details + 1] = table.concat(checks, "|")
+            links[#links + 1] = {off = row.off, holder = row.holder, ids = ids}
             seen[row.holder] = true
         end
     end
+    watched = #links > 0 and links or nil
     if #groups == 0 then return "no_drop_link" end
     return table.concat(groups, ";"), table.concat(keys, ";"), table.concat(methods, ";"), table.concat(details, ";")
 end
@@ -63,10 +92,10 @@ local function key(serial, rerolls)
 end
 
 function M.sample(screen, serial, rerolls, opening_ptr)
-    local shop = screen == "SandmanMenu"
+    local shop, mirror = screen == "SandmanMenu", screen == "MagicMirrorMenu"
     local opening = opening_ptr and opening_ptr ~= 0
     -- The cached menu flag may lag the UI event while gameplay is paused.
-    if not serial or (not shop and (screen ~= "SelectionMenu"
+    if not serial or (not shop and not mirror and (screen ~= "SelectionMenu"
         or (not opening and R.game.cached("is_mos_menu_open") ~= 1))) then
         M.clear()
         return "menu_flag_off"
@@ -89,20 +118,44 @@ function M.sample(screen, serial, rerolls, opening_ptr)
     -- Retry incomplete lookups without invalidating the current roll.
     local ready = inventory.progress()
     if ready ~= progress then attempts, progress = 0, ready end
-    if attempts >= 3 then return report end
     local menus = opening and {{class = screen, ptr = opening_ptr}} or R.ui.open() or {}
     for _, menu in ipairs(menus) do
         if menu.class == screen and menu.ptr and menu.ptr ~= 0 then
+            if not shop and not mirror and not unchanged(menu.ptr) then
+                M.clear()
+                last, progress = current, ready
+            end
+            if (shop or mirror) and not merchant then
+                merchant = runtime.merchant(menu.ptr, inventory)
+                R.log("[buddy] merchant references", serial, merchant)
+            end
+            -- Compare the opening callback against the first populated UI tick.
+            if shop and resample and not opening then
+                owner_refs = runtime.owner_refs(menu.ptr, owners)
+                resample = false
+            end
+            if attempts >= 3 then
+                -- A free reroll can temporarily leave the menu with no holder.
+                if shop or mirror or report ~= "no_drop_link" or os.time() < retry_at then
+                    return report
+                end
+            end
             -- The first menu frame can precede population of the drop arrays.
             if report and report ~= "no_drop_link" and report ~= "catalog_unavailable"
                 and not report:find("?", 1, true) then return report end
             attempts = attempts + 1
             local result, previous = nil, labels
             result, labels, sources, diagnostics = probe(menu.ptr, shop)
+            if shop then
+                owner_refs = runtime.owner_refs(menu.ptr, owners)
+                resample = opening
+                R.log("[buddy] shop owner references", serial, owner_refs)
+            end
             if report ~= result or previous ~= labels then
                 if diagnostics then R.log("[buddy] runtime items", serial, diagnostics) end
                 R.log("[buddy] stock probe", screen, serial, result, labels or "-", sources or "-")
             end
+            if result == "no_drop_link" then retry_at = os.time() + 3 end
             report = result
             return report
         end
@@ -112,11 +165,13 @@ function M.sample(screen, serial, rerolls, opening_ptr)
 end
 
 function M.attach(snapshot)
-    snapshot.stock_runtime = nil
+    snapshot.shop_owner_refs = nil
+    snapshot.stock_runtime, snapshot.merchant_refs = nil, nil
     snapshot.stock_probe, snapshot.stock_labels, snapshot.stock_sources = nil, nil, nil
     if snapshot.selection_serial and last == key(snapshot.selection_serial, snapshot.rerolls)
-        and (snapshot.selection_kind == "shop" or snapshot.selection_kind == "item_or_reward") then
-        snapshot.stock_runtime = diagnostics
+        and (snapshot.selection_kind == "shop" or snapshot.selection_kind == "mirror" or snapshot.selection_kind == "item_or_reward") then
+        snapshot.shop_owner_refs = owner_refs
+        snapshot.stock_runtime, snapshot.merchant_refs = diagnostics, merchant
         snapshot.stock_probe, snapshot.stock_labels, snapshot.stock_sources = report, labels, sources
     end
 end

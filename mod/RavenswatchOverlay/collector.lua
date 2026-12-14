@@ -28,11 +28,17 @@ local game_values = {
 
 -- Resolve the value records on the game thread. The loader's periodic
 -- callback can then read their live values between gameplay events.
+local choice_stats = {
+    "extra_mo_choice", "extra_skill_choice", "free_reroll",
+    "reduce_all_dream_shard_prices", "reduce_sandman_dream_shard_prices",
+    "dream_shard_costs_modifier",
+}
 local stats = {}
 function M.refresh_records()
     for _, name in ipairs(game_values) do R.game.get(name) end
     stats = {}
     if R.run.playing() and R.entity.hero() then
+        for _, name in ipairs(choice_stats) do stats[name] = R.stat.get(name) end
         for _, name in ipairs({
             "crit_chance", "crit_damage", "max_health",
             "cooldown_reduction_primary", "cooldown_reduction_secondary",
@@ -61,7 +67,7 @@ function M.sample()
         seconds = R.game.cached("remaining_time_before_boss_awakens")
     end
 
-    return {
+    local row = {
         chapter = R.game.cached("current_chapter"),
         skill_menu = R.game.cached("is_skill_menu_open"),
         item_menu = R.game.cached("is_mos_menu_open"),
@@ -83,6 +89,8 @@ function M.sample()
         item_count = item_count,
         chapter_seconds = seconds,
     }
+    for _, name in ipairs(choice_stats) do row[name] = stats[name] end
+    return row
 end
 
 return M

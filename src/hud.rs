@@ -77,12 +77,15 @@ impl Panel {
             .get("active_items")
             .and_then(|s| s.as_str())
             .map(|s| s.split('|').filter(|v| !v.is_empty()).count());
+        let hero = crate::heroes::identify(row);
         let title = if talent {
             "Talent selection  ·  No verified pick"
         } else if !blocked && row.get("shop").and_then(|v| v.as_u64()) == Some(1) {
             "Sandman’s shop"
         } else if skills.contains(&"Virtuoso") {
             "Pied Piper  ·  Virtuoso"
+        } else if let Some(hero) = hero {
+            &hero.name
         } else {
             "Ravenswatch Buddy"
         };
@@ -102,6 +105,11 @@ impl Panel {
     }
 }
 
+pub(crate) fn advice(snapshot: &Snapshot) -> Option<(String, String)> {
+    let panel = Panel::from(snapshot)?;
+    panel.highlight.then_some((panel.title, panel.detail))
+}
+
 pub struct Renderer {
     font: Font,
     scale: f32,
@@ -115,7 +123,14 @@ const MINT: Color = [116, 230, 193];
 
 impl Renderer {
     pub fn new(width: u16, font: Option<&Path>) -> Result<Self> {
-        let path = font.unwrap_or_else(|| Path::new("/usr/share/fonts/TTF/DejaVuSans.ttf"));
+        let path = font.unwrap_or_else(|| {
+            let default = Path::new("/usr/share/fonts/TTF/DejaVuSans.ttf");
+            if default.is_file() {
+                default
+            } else {
+                Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+            }
+        });
         let bytes =
             std::fs::read(path).map_err(|e| format!("Cannot read font {}: {e}", path.display()))?;
         Ok(Self {
@@ -211,7 +226,8 @@ impl Renderer {
             panel.highlight = true;
             if let Some(best) = crate::items::winner(&picks) {
                 panel.title = format!("Preview  ·  {}", crate::items::name(best.id));
-                panel.detail = best.reason.to_owned();
+                panel.detail =
+                    crate::items::reward_amount(best.id).unwrap_or_else(|| best.reason.into());
             } else {
                 panel.title = "Preview  ·  Top choices tied".into();
                 panel.detail = "No clear preference for this build".into();
@@ -283,6 +299,57 @@ mod tests {
             let mut other = row.clone();
             other[key] = value;
             assert!(!title(&other).starts_with("Pick "), "{key}");
+        }
+    }
+
+    #[test]
+    fn variable_chests_and_room_rewards() {
+        use serde_json::json;
+        let title = |ids: &str| {
+            let count = ids.split('|').count();
+            let row = json!({
+                "selection_screen":"SelectionMenu","item_menu":1,"selection_kind":"item_or_reward",
+                "stock_sources":vec!["owner_resource";count].join("|"),"stock_probe":ids,
+                "hp":90,"max_hp":100,"rerolls":2,
+            });
+            Panel::from(&Snapshot::Fresh(row.as_object().unwrap().clone()))
+                .unwrap()
+                .title
+        };
+        assert_eq!(
+            title("Damage_Per_Vitality|Reduce_All_DS_Price"),
+            "Pick 2  ·  Dreamcatcher"
+        );
+        assert_eq!(
+            title("Damage_Per_Vitality|Dash_Crit_Chance|Healing_Effect|Reduce_All_DS_Price"),
+            "Pick 4  ·  Dreamcatcher"
+        );
+        assert_eq!(
+            title("Power_Up_Grimoire_Armor_Medium|Power_Up_Grimoire_Damage_Medium"),
+            "Grimoire · Chapter on War"
+        );
+        assert_eq!(
+            title("Power_Up_Astral_Reroll_Medium|Power_Up_Astral_Upgrade_Talents_Medium"),
+            "Astral · Vision of Enlightenment"
+        );
+        for ids in [
+            "Power_Up_Grimoire_Armor_Medium|Power_Up_Grimoire_Damage_Low",
+            "Power_Up_Astral_Reroll_Medium|Power_Up_Grimoire_Damage_Medium",
+            "Power_Up_Astral_Reroll_Medium|Reduce_All_DS_Price",
+            "Healing_Effect|Armor_Per_Object;Reduce_All_DS_Price",
+        ] {
+            let heading = title(ids);
+            assert!(
+                ![
+                    "Pick ",
+                    "Grimoire · Chapter",
+                    "Astral · Vision",
+                    "Item targets"
+                ]
+                .iter()
+                .any(|label| heading.starts_with(label)),
+                "{heading}"
+            );
         }
     }
 

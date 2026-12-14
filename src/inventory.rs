@@ -269,6 +269,29 @@ mod tests {
 
 pub type Ranks = std::collections::BTreeMap<String, u8>;
 
+fn single_profile(state: &Path) -> Option<std::path::PathBuf> {
+    let dir = state.ancestors().nth(3)?.join("_Save");
+    let mut profiles = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|ext| ext == "ob")
+                && p.file_stem()
+                    .and_then(|s| s.to_str())
+                    .and_then(|s| s.strip_prefix("Profile_"))
+                    .is_some_and(|s| s.parse::<u32>().is_ok())
+        });
+    let first = profiles.next()?;
+    profiles.next().is_none().then_some(first)
+}
+
+pub fn local_ranks(state: &Path) -> Ranks {
+    single_profile(state)
+        .and_then(|p| ranks(&p).ok())
+        .unwrap_or_default()
+}
+
 pub fn ranks(path: &Path) -> super::Result<Ranks> {
     let buf = std::fs::read(path)?;
     let class = class_index(&buf, "oCDtHeroProfileData").ok_or("Missing hero profile class")?;

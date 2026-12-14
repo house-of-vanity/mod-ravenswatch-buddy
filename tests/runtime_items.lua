@@ -62,3 +62,17 @@ assert(resolved == "Actual")
 member = false
 local _, missing = runtime.reader(inventory)(100000)
 assert(missing == nil)
+member = true
+R.debug.find_u32 = function(p, low, opts)
+    assert(p == 500000 and low == 100000 and opts.pairs_with == 0)
+    return {{off=216}}
+end
+assert(runtime.merchant(500000, inventory) == "slot+216=Actual")
+local _, id, entity = runtime.reader(inventory)(100000)
+assert(id == "Actual" and entity == 200000)
+R.debug.find_u32 = function(p, low, opts)
+    assert(p == 500000 and low == 200000 and opts.pairs_with == 0 and not opts.log)
+    return {{off=212}, {off=216}}
+end
+assert(runtime.owner_refs(500000, {[entity]=id}) == "owner+216=Actual")
+assert(runtime.owner_refs(500000, {}) == "no_verified_owners")

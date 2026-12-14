@@ -59,9 +59,67 @@ impl Menu {
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>();
+        if ids == actual {
+            return "match";
+        }
         ids.sort_unstable();
         actual.sort_unstable();
-        if ids == actual { "match" } else { "mismatch" }
+        if ids == actual {
+            "same items, different event order"
+        } else {
+            "mismatch"
+        }
+    }
+
+    fn purchase(
+        &mut self,
+        out: &mut impl Write,
+        row: &Row,
+        id: &str,
+        quality: Option<&str>,
+        paid: Option<u64>,
+    ) -> Result<()> {
+        let talent = id.starts_with("SkillController");
+        let label = crate::heroes::display(row, id).unwrap_or_else(|| items::name(id));
+        write!(out, "#{:<5} Shop  {label}", self.serial)?;
+        if talent {
+            write!(out, "  [upgrade to {}]", quality.unwrap_or("unknown"))?;
+        } else {
+            self.pick = Some(id.to_owned());
+            write!(out, "  [{}]", self.status())?;
+            self.pick = None;
+        }
+        if let Some(price) = paid {
+            write!(out, "  paid {price}")?;
+        }
+        if let Some(base) = items::purchase_base(id, quality) {
+            write!(out, "  base {base}")?;
+            match self
+                .before
+                .as_ref()
+                .filter(|_| !self.gap)
+                .and_then(|row| items::estimated_price(row, base))
+            {
+                Some(estimate) => {
+                    write!(out, "  estimated {estimate}")?;
+                    if let Some(actual) = paid {
+                        let outcome = if actual == u64::from(estimate) {
+                            "match"
+                        } else {
+                            "mismatch"
+                        };
+                        write!(out, "  [price {outcome}]")?;
+                    }
+                }
+                None => write!(out, "  [no estimate]")?,
+            }
+        } else {
+            write!(out, "  [unknown base price]")?;
+        }
+        writeln!(out)?;
+        // Purchases can change both prices and stock before the next sample.
+        self.before = None;
+        Ok(())
     }
 
     fn emit(&self, out: &mut impl Write) -> Result<()> {
@@ -158,13 +216,13 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                     m.pick = text("object_name").map(str::to_owned)
                 }
                 Some("sandman_buy") if m.shop => {
-                    if let Some(id) =
-                        text("article_name").filter(|s| !s.starts_with("SkillController"))
-                    {
-                        m.pick = Some(id.to_owned());
-                        m.emit(&mut out)?;
-                        m.pick = None;
-                    }
+                    m.purchase(
+                        &mut out,
+                        &row,
+                        text("article_name").unwrap_or("?"),
+                        text("article_rarity"),
+                        field("article_price").and_then(|v| v.as_u64()),
+                    )?;
                 }
                 Some("ui:close")
                     if class
@@ -265,10 +323,56 @@ mod tests {
             String::from_utf8(out).unwrap()
         };
         let result = check(format!("{open}\n{close}\n{close}"));
-        assert!(result.contains("[match]"));
+        assert!(result.contains("[same items, different event order]"));
+        let ordered = open.to_string().replace(
+            "Reduce_Primary_CD|Damage_Attack",
+            "Damage_Attack|Reduce_Primary_CD",
+        );
+        assert!(check(format!("{ordered}\n{close}")).contains("[match]"));
         assert_eq!(result.lines().count(), 1);
         assert!(check(close.to_string()).contains("[no earlier snapshot]"));
         let reroll = open.to_string().replace("Damage_Attack", "Reduce_Dash_CD");
         assert!(check(format!("{open}\n{reroll}\n{close}")).contains("[mismatch]"));
     }
+}
+
+#[test]
+fn purchase_audit_never_uses_changed_or_stale_prices() {
+    use serde_json::json;
+    let snapshot = |data: serde_json::Value| {
+        json!({"version":1,"elapsed_ms":1,
+        "snapshot":{"status":"fresh","data":data}})
+    };
+    let open = snapshot(json!({
+        "choice_1_event":"ui:open","choice_1_class":"SandmanMenu","choice_1_serial":1,
+        "selection_serial":1,"shop":1,"stock_probe":"Reduce_All_DS_Price",
+        "reduce_all_dream_shard_prices":1,"reduce_sandman_dream_shard_prices":1,
+        "dream_shard_costs_modifier":0
+    }));
+    let purchases = snapshot(json!({
+        "selection_serial":1,"shop":1,
+        "choice_1_event":"sandman_buy","choice_1_serial":2,
+        "choice_1_article_name":"Reduce_All_DS_Price","choice_1_article_price":100,
+        "choice_2_event":"sandman_buy","choice_2_serial":3,
+        "choice_2_article_name":"SkillControllerPrimaryWideSpread","choice_2_article_rarity":"Rare",
+        "choice_2_article_price":63,
+        "reduce_all_dream_shard_prices":0.9,"reduce_sandman_dream_shard_prices":1,
+        "dream_shard_costs_modifier":0
+    }));
+    let next = snapshot(json!({
+        "shop":1,"selection_serial":1,"choice_1_event":"sandman_buy","choice_1_serial":4,
+        "choice_1_article_name":"Power_Up_Sandman_Minor_Reroll","choice_1_article_price":42
+    }));
+    let mut out = vec![];
+    run(
+        format!("{open}\n{purchases}\n{purchases}\n{next}").as_bytes(),
+        &mut out,
+    )
+    .unwrap();
+    let result = String::from_utf8(out).unwrap();
+    let lines: Vec<_> = result.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].contains("estimated 100  [price match]"));
+    assert!(lines[1].contains("Quintuplets  [upgrade to Rare]  paid 63  base 70  [no estimate]"));
+    assert!(lines[2].contains("estimated 45  [price mismatch]"));
 }

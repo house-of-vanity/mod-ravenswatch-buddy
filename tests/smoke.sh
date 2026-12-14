@@ -33,3 +33,25 @@ grep -q '"choice_2_object_name":"Test"' "$tmp/replay"
 "$bin" rank-items tests/chest.json 'Adder Stone' 'Flaming Pearl' 'Ace of Spades Card' >"$tmp/replay"
 grep -q '^Ace of Spades Card' <(head -1 "$tmp/replay")
 if "$bin" rank-items tests/chest.json 'Adder Stone' '?' >/dev/null 2>&1; then exit 1; fi
+
+printf '%s\n' '{"status":"fresh","data":{"level":3,"talent_count":1,"rerolls":3}}' >"$state"
+"$bin" rank-items "$state" Power_Up_Astral_Relearn_Talents_High Power_Up_Astral_Upgrade_Talents_High Power_Up_Astral_Reroll_High >"$tmp/replay"
+head -1 "$tmp/replay" | grep -q '^Vision of Fate.*+4 Stars of Fate'
+
+printf '%s\n' '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data":{"selection_serial":1,"selection_kind":"item_or_reward","stock_probe":"Power_Up_Grimoire_Damage_Low|Power_Up_Grimoire_Reroll_Low|Power_Up_Grimoire_Armor_Low","choice_1_event":"gameplay:CROWS_MAP_REVEAL","choice_1_serial":1}}}' >"$tmp/replay"
+"$bin" choices "$tmp/replay" | grep -q 'Chapter on War (+6 DMG).*+2 Stars of Fate.*+16 Armor'
+"$bin" history "$tmp/replay" | grep -q 'Map reveal events  1'
+echo "Reward amounts and map history passed"
+
+printf '%s\n' '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data":{"shop":1,"choice_1_event":"ui:open","choice_1_class":"SandmanMenu","choice_1_serial":1,"reduce_all_dream_shard_prices":0.9,"reduce_sandman_dream_shard_prices":1,"dream_shard_costs_modifier":0}}}' '{"version":1,"elapsed_ms":1000,"snapshot":{"status":"fresh","data":{"choice_1_event":"sandman_buy","choice_1_serial":2,"choice_1_article_name":"Power_Up_Sandman_Minor_Reroll","choice_1_article_price":45}}}' >"$tmp/replay"
+"$bin" choices "$tmp/replay" --advice | grep -q '#1 shop.*current advice  none'
+"$bin" audit "$tmp/replay" | grep -Fq 'paid 45  base 50  estimated 45  [price match]'
+echo "Legacy advice and shop price audit passed"
+
+printf 's\toverlay.rows\t[{"hero_controllers":"Skill Controller Attack Controller Burst|Skill_Defense_Reload|Skill Controller Passive More Ammo|Skill Controller Passive Bonus Object|Skill Controller Power Quest Explode|Skill Controller Special Quest Dream Shard|Skill Controller Attack Rose AOE|Skill Controller Special Projectile"}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
+"$bin" inspect --state "$state" >"$tmp/replay"
+grep -q '"hero_name":"Juliet"' "$tmp/replay"
+if grep -q 'hero_controllers' "$tmp/replay"; then exit 1; fi
+printf '%s\n' '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data":{"selection_serial":1,"selection_kind":"talent","skill_menu":1,"talent_stage":"level_up","held_talents":"Skill Controller Attack Controller Burst","offer_count":2,"offer_1":"Skill Controller Passive More Ammo","offer_tier_1":0,"offer_2":"Skill Controller Defense Reload","offer_tier_2":1}}}' >"$tmp/replay"
+"$bin" choices "$tmp/replay" --advice | grep -q 'Juliet.*Large Chambers (Common).*Defensive Reload (Rare).*If offered · Defensive Reload'
+echo "Hero recognition and advice passed"

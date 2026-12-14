@@ -1,6 +1,8 @@
 mod advisor;
 mod audit;
+mod choices;
 mod coach;
+mod heroes;
 mod history;
 mod hud;
 mod inventory;
@@ -72,7 +74,7 @@ enum Command {
         #[arg(required=true,num_args=2..=6)]
         choices: Vec<String>,
     },
-    /// Compare pre-selection probes with confirmed rewards in a recording.
+    /// Compare offers and estimated shop prices with recorded outcomes.
     Audit { input: PathBuf },
     /// Print the current telemetry status and any fresh hero data.
     Inspect {
@@ -87,7 +89,14 @@ enum Command {
         #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
         seconds: Option<u64>,
     },
-    /// List recorded picks, purchases and feather changes.
+    /// List observed choices and rerolls, including discarded offers.
+    Choices {
+        input: PathBuf,
+        /// Recalculate HUD advice using only each recorded snapshot.
+        #[arg(long)]
+        advice: bool,
+    },
+    /// List recorded picks, purchases, encounters and map events.
     History { input: PathBuf },
     /// Print recorded events using their original timing.
     Replay {
@@ -116,12 +125,16 @@ fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 fn sample(path: &std::path::Path) -> Result<Snapshot> {
-    Ok(inspect(
+    let mut snapshot = inspect(
         path,
         SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_secs_f64(),
-    )?)
+    )?;
+    if let Snapshot::Fresh(row) = &mut snapshot {
+        heroes::annotate(row);
+    }
+    Ok(snapshot)
 }
 
 fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
@@ -129,8 +142,17 @@ fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
         .map_err(|e| format!("Cannot create {}: {e}", output.display()))?;
     let start = Instant::now();
     let mut previous = None;
+    let mut ranks = None;
     loop {
-        let snapshot = sample(&path)?;
+        let mut snapshot = sample(&path)?;
+        if let Snapshot::Fresh(row) = &mut snapshot {
+            heroes::attach_rank(
+                row,
+                ranks.get_or_insert_with(|| inventory::local_ranks(&path)),
+            );
+        } else {
+            ranks = None;
+        }
         if previous.as_ref() != Some(&snapshot) {
             let event = Event {
                 version: 1,
@@ -223,7 +245,11 @@ fn run() -> Result<()> {
                 println!("Top choices tied")
             }
             for p in picks {
-                println!("{}  ·  {}", items::name(p.id), p.reason)
+                if let Some(amount) = items::reward_amount(p.id) {
+                    println!("{}  ·  {amount}  ·  {}", items::name(p.id), p.reason)
+                } else {
+                    println!("{}  ·  {}", items::name(p.id), p.reason)
+                }
             }
         }
         Command::Ranks { profile } => println!(
@@ -244,6 +270,11 @@ fn run() -> Result<()> {
             output,
             seconds,
         } => record(state_path(state)?, output, seconds)?,
+        Command::Choices { input, advice } => choices::run(
+            BufReader::new(File::open(input)?),
+            io::stdout().lock(),
+            advice,
+        )?,
         Command::History { input } => {
             history::run(BufReader::new(File::open(input)?), io::stdout().lock())?
         }

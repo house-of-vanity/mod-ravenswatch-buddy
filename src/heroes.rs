@@ -1,0 +1,561 @@
+// Talent names and ability tags from buildmaker.ravenswatch.com.
+// Stages and unlocks checked against each hero's /Talents page on ravenswatch.wiki.gg.
+use crate::coach::{self, Advice, Row};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::LazyLock,
+};
+
+#[derive(Deserialize)]
+struct Talent {
+    key: String,
+    name: String,
+    stage: u8,
+    rank: u64,
+    partner: Option<String>,
+    tags: Vec<String>,
+}
+
+pub struct Hero {
+    pub name: String,
+    talents: Vec<Talent>,
+}
+
+static HEROES: LazyLock<Vec<Hero>> = LazyLock::new(|| {
+    let catalog: BTreeMap<String, Vec<Talent>> =
+        serde_json::from_str(include_str!("../data/talents.json")).expect("hero talent catalog");
+    catalog
+        .into_iter()
+        .map(|(name, mut talents)| {
+            for t in &mut talents {
+                t.key = key(&t.key);
+            }
+            Hero { name, talents }
+        })
+        .collect()
+});
+
+fn key(raw: &str) -> String {
+    let raw = raw.strip_prefix("Skill_").unwrap_or(raw);
+    let compact: String = raw.chars().filter(char::is_ascii_alphanumeric).collect();
+    let raw = compact.strip_prefix("SkillController").unwrap_or(&compact);
+    for (prefix, ability) in [
+        ("Primary", "Power"),
+        ("Secondary", "Special"),
+        ("Defensive", "Defense"),
+        ("Basic", "Attack"),
+        ("AttackController", "Attack"),
+    ] {
+        if let Some(tail) = raw.strip_prefix(prefix) {
+            return format!("{ability}{tail}").to_ascii_lowercase();
+        }
+    }
+    raw.to_ascii_lowercase()
+}
+
+fn words<'a>(row: &'a Row, field: &str) -> impl Iterator<Item = &'a str> {
+    row.get(field)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .split('|')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+impl Hero {
+    fn lookup(&self, raw: &str) -> Option<&Talent> {
+        if self.name == "Pied Piper"
+            && let Some(name) = coach::talent(raw)
+        {
+            return self.talents.iter().find(|t| t.name == name);
+        }
+        let k = key(raw);
+        let mut matches = self.talents.iter().filter(|t| t.key == k);
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
+
+    fn rank(&self, row: &Row) -> Option<u64> {
+        let key = if self.name == "Pied Piper" {
+            "PIPER".into()
+        } else {
+            self.name.to_uppercase().replace(' ', "_")
+        };
+        coach::hero_rank(row, &key)
+    }
+
+    fn held<'a>(&'a self, row: &Row) -> impl Iterator<Item = &'a Talent> {
+        words(row, "held_talents").filter_map(|s| self.lookup(s))
+    }
+
+    pub fn affinities(&self, row: &Row) -> HashSet<&str> {
+        self.held(row)
+            .flat_map(|t| t.tags.iter().map(String::as_str))
+            .collect()
+    }
+}
+
+// Use the whole roster when available. The same controller key can occur on
+// multiple heroes, so never break a tie by catalog order.
+pub fn identify(row: &Row) -> Option<&'static Hero> {
+    if row.get("hero_unresolved").and_then(|v| v.as_bool()) == Some(true) {
+        return None;
+    }
+    if let Some(name) = row.get("hero_name").and_then(|v| v.as_str()) {
+        return HEROES.iter().find(|h| h.name.eq_ignore_ascii_case(name));
+    }
+    let roster: HashSet<_> = words(row, "hero_controllers").map(key).collect();
+    if !roster.is_empty() {
+        let mut matches: Vec<_> = HEROES
+            .iter()
+            .map(|h| {
+                let hits = h
+                    .talents
+                    .iter()
+                    .filter(|t| t.stage != 2 && roster.contains(&t.key))
+                    .count();
+                (hits, h)
+            })
+            .collect();
+        matches.sort_by_key(|(hits, _)| std::cmp::Reverse(*hits));
+        let (hits, best) = matches[0];
+        return (hits >= 5 && hits >= matches[1].0 + 3 && hits * 2 >= roster.len()).then_some(best);
+    }
+    let starters: HashSet<_> = (1..=4)
+        .filter_map(|i| row.get(&format!("candidate_{i}"))?.as_str())
+        .collect();
+    let full = starters.len() == 4
+        && !row.contains_key("offer_count")
+        && row
+            .get("talent_stage")
+            .and_then(|v| v.as_str())
+            .is_none_or(|s| s == "starting");
+    let mut candidates = HEROES.iter().filter(|h| {
+        if full {
+            return starters
+                .iter()
+                .all(|s| h.lookup(s).is_some_and(|t| t.stage == 0));
+        }
+        h.held(row).any(|t| t.stage == 0)
+    });
+    let best = candidates.next()?;
+    candidates.next().is_none().then_some(best)
+}
+
+pub fn unlock_rank(name: &str) -> Option<u64> {
+    HEROES
+        .iter()
+        .filter(|h| matches!(h.name.as_str(), "Pied Piper" | "Romeo"))
+        .flat_map(|h| &h.talents)
+        .find(|t| t.name == name)
+        .map(|t| t.rank)
+}
+
+pub fn attach_rank(row: &mut Row, ranks: &crate::inventory::Ranks) {
+    if let Some(h) = identify(row)
+        && let Some(rank) = h
+            .rank(row)
+            .or_else(|| ranks.get(&h.name).copied().map(u64::from))
+    {
+        row.insert("hero_rank".into(), rank.into());
+    }
+}
+
+pub fn restriction(row: &Row, id: &str) -> Option<String> {
+    let hero = identify(row)?;
+    let talent = hero.lookup(id)?;
+    // Current telemetry cannot confirm a partner's identity.
+    if let Some(partner) = &talent.partner {
+        return Some(format!("requires {partner} in co-op"));
+    }
+    (talent.rank > hero.rank(row)?).then(|| format!("unlocks at rank {}", talent.rank))
+}
+
+pub fn display(row: &Row, id: &str) -> Option<&'static str> {
+    if let Some(h) = identify(row) {
+        return h.lookup(id).map(|t| t.name.as_str());
+    }
+    if row.contains_key("hero_unresolved") {
+        return None;
+    }
+    coach::talent(id)
+}
+
+pub fn annotate(row: &mut Row) {
+    if let Some(h) = identify(row) {
+        row.insert("hero_name".into(), h.name.clone().into());
+    } else if row.contains_key("hero_controllers") {
+        row.insert("hero_unresolved".into(), true.into());
+    }
+    row.remove("hero_controllers");
+}
+
+fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
+    let mut offered = HashSet::new();
+    if row
+        .get("candidate_count")
+        .and_then(|v| v.as_u64())
+        .is_some_and(|n| n != 4)
+    {
+        return None;
+    }
+    for i in 1..=4 {
+        let t = hero.lookup(row.get(&format!("candidate_{i}"))?.as_str()?)?;
+        if t.stage != 0 || !offered.insert(t.name.as_str()) {
+            return None;
+        }
+    }
+    let rank = hero.rank(row).unwrap_or(1);
+    let (pick, why) = match hero.name.as_str() {
+        "Pied Piper" if rank >= 5 => ("Virtuoso", "Move while attacking and build around Power"),
+        "Pied Piper" => ("Horde", "Build around a larger swarm of rats"),
+        "Scarlet" => ("Devourer", "Finish enemies with Werewolf Power to gain DMG"),
+        "Juliet" => (
+            "Volcanic Shots",
+            "Dash before Attack for a three-shot burst",
+        ),
+        "Romeo" => (
+            "Kiss the Bride",
+            "Land Special hits to build critical chance",
+        ),
+        "Beowulf" => ("Explosive Fire", "Spread Ignite by killing burning enemies"),
+        "Aladdin" => (
+            "Jinniya's Gift",
+            "Extra wish and better talent quality odds",
+        ),
+        "Carmilla" => ("Life Essence", "Finish with Special bites to gain Vitality"),
+        "Geppetto" => ("Dummyball", "Use Special to create another dummy"),
+        "Kintaro" => ("Hearty Aura", "Ride Kuma for a movement speed boost"),
+        "Melusine" => ("Deep Beat", "Chain Attack hits to trigger area damage"),
+        "Merlin" => ("Astrology", "Extra rerolls and better talent quality odds"),
+        "Sun Wukong" => ("Stone Monkey", "Use Defense successfully to build Armor"),
+        "The Snow Queen" => ("Rupture", "Shatter two enemies together to gain DMG"),
+        _ => return None,
+    };
+    if !offered.contains(pick)
+        || !hero
+            .talents
+            .iter()
+            .any(|t| t.name == pick && t.partner.is_none() && t.rank <= rank)
+    {
+        return None;
+    }
+    Some(Advice {
+        title: format!("{} · {pick}", hero.name),
+        detail: why.into(),
+    })
+}
+
+// Specific interactions take precedence over a shared ability keyword.
+fn pairing(hero: &str, held: &str, card: &str) -> Option<&'static str> {
+    Some(match (hero, held, card) {
+        ("Aladdin", "Major Enchantment", "Enchanted Jinn") => {
+            "Charge Enchantment between Power strikes"
+        }
+        ("Beowulf", "Explosive Fire", "Breath of Fire") => {
+            "Ignite with Attack finishers to set up explosions"
+        }
+        ("Beowulf", "Explosive Fire", "Furnace") => {
+            "Keep Ignite burning longer for more explosions"
+        }
+        ("Carmilla", "Life Essence", "Go for the Throat") => {
+            "Start bites farther away to secure quest kills"
+        }
+        ("Geppetto", "Twin Dummies" | "Dummyball", "Large Family") => {
+            "Make room for another active dummy"
+        }
+        ("Juliet", "Volcanic Shots", "Defensive Reload") => "Use Defense to reload your next burst",
+        ("Kintaro", "Strong-Willed", "Berserk") => "Turn internal damage into extra DMG",
+        ("Melusine", "Deep Beat", "Wisp Surge") => "Use Special to trigger Deep Beat faster",
+        ("Merlin", "Freezing Stones" | "Holy Fire", "Elemental Affinity") => {
+            "Gain critical chance against affected enemies"
+        }
+        ("Pied Piper", "Horde", "Giant Rats") => "Your larger swarm can weaken more enemies",
+        ("Romeo", "Kiss the Bride", "Burning Kiss") => "A wider Special helps land quest hits",
+        ("Scarlet", "Devourer", "Energy") => "Store more combo points for Power finishers",
+        ("Scarlet", "Distant Explosions", "Pyromania") => {
+            "Ignite enemies with your long-range Special"
+        }
+        ("Sun Wukong", "Stone Monkey", "One-Inch Punch") => {
+            "Follow successful blocks with an Attack"
+        }
+        ("The Snow Queen", "Rupture", "Shattering Blast") => {
+            "Boost Shatter damage after building Chill"
+        }
+        _ => return None,
+    })
+}
+
+pub fn ultimate(row: &Row) -> Option<Advice> {
+    let h = identify(row)?;
+    if row.get("offer_count")?.as_u64()? != 2 {
+        return None;
+    }
+    let read = |key| h.lookup(row.get(key)?.as_str()?).filter(|t| t.stage == 2);
+    let a = read("offer_1")?;
+    let b = read("offer_2")?;
+    if a.key == b.key {
+        return None;
+    }
+    Some(Advice {
+        title: format!("{} · Ultimate", h.name),
+        detail: format!("{}  /  {}", a.name, b.name),
+    })
+}
+
+pub fn recommend(hero: &Hero, row: &Row) -> Option<Advice> {
+    let stage = row.get("talent_stage").and_then(|v| v.as_str());
+    if stage == Some("starting")
+        || (stage.is_none() && row.contains_key("candidate_1") && !row.contains_key("offer_count"))
+    {
+        return starter(hero, row);
+    }
+    if matches!(stage, Some("ultimate" | "unverified")) {
+        return None;
+    }
+    let n = row.get("offer_count")?.as_u64()?;
+    if !(2..=6).contains(&n) {
+        return None;
+    }
+    let held: Vec<_> = hero.held(row).collect();
+    let rank = hero.rank(row);
+    let mut seen = HashSet::new();
+    let mut cards = Vec::new();
+    for i in 1..=n {
+        let t = hero.lookup(row.get(&format!("offer_{i}"))?.as_str()?)?;
+        let tier = row.get(&format!("offer_tier_{i}"))?.as_u64()?;
+        if tier > 3
+            || !matches!(t.stage, 1 | 3)
+            || t.partner.is_some()
+            || rank.is_some_and(|r| t.rank > r)
+            || !seen.insert(&t.name)
+            || held.iter().any(|x| x.name == t.name)
+        {
+            return None;
+        }
+        let mut points = tier * 7;
+        let mut reason = String::new();
+        // Count each supporting talent once, giving the starting choice extra weight.
+        for other in &held {
+            if let Some(tag) = t.tags.iter().find(|tag| other.tags.contains(tag)) {
+                points += if other.stage == 0 { 16 } else { 8 };
+                if reason.is_empty() || other.stage == 0 {
+                    reason = format!("{} · {} with {}", hero.name, tag, other.name);
+                }
+            }
+        }
+        for (tag, id) in [
+            ("Power", "Reduce_Primary_CD"),
+            ("Special", "Reduce_Secondary_CD"),
+            ("Dash", "Reduce_Dash_CD"),
+            ("Attack", "Damage_Attack"),
+        ] {
+            if t.tags.iter().any(|s| s == tag) && coach::item(row, id) {
+                points += 6;
+                if reason.is_empty() {
+                    reason = format!("{tag} with {}", crate::items::name(id));
+                }
+            }
+        }
+        for (tag, stat) in [
+            ("Power", "power_cooldown_multiplier"),
+            ("Special", "special_cooldown_multiplier"),
+        ] {
+            if t.tags.iter().any(|s| s == tag)
+                && row
+                    .get(stat)
+                    .and_then(|v| v.as_f64())
+                    .is_some_and(|m| m > 0. && m < 1.)
+            {
+                points += 4;
+                if reason.is_empty() {
+                    reason = format!("Shorter {tag} cooldown");
+                }
+            }
+        }
+        if let Some(combo) = held
+            .iter()
+            .find_map(|other| pairing(&hero.name, &other.name, &t.name))
+        {
+            points += 18;
+            reason = combo.into();
+        }
+        if reason.is_empty() {
+            reason = format!("{} · Higher rarity", hero.name);
+        }
+        cards.push((points, t, reason));
+    }
+    cards.sort_by_key(|c| std::cmp::Reverse(c.0));
+    if cards[0].0 == cards[1].0 {
+        return None;
+    }
+    let (_, best, detail) = cards.into_iter().next()?;
+    Some(Advice {
+        title: format!("If offered · {}", best.name),
+        detail,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn catalog_matches_profiles_and_starter_sets() {
+        let profiles: BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../data/heroes.json")).unwrap();
+        assert_eq!(HEROES.len(), 13);
+        for h in HEROES.iter() {
+            assert!(profiles.values().any(|name| name == &h.name));
+            assert_eq!(h.talents.len(), 28);
+            for t in &h.talents {
+                assert_eq!(
+                    h.lookup(&format!("SkillController{}", t.key))
+                        .map(|x| &x.name),
+                    Some(&t.name),
+                    "{} {}",
+                    h.name,
+                    t.name
+                );
+                assert!((1..=10).contains(&t.rank));
+            }
+            let starters: Vec<_> = h.talents.iter().filter(|t| t.stage == 0).collect();
+            assert_eq!(starters.len(), 4);
+            let mut row = json!({"skill_menu":1,"candidate_count":4,"talent_stage":"starting","talent_count":0});
+            for (i, t) in starters.iter().rev().enumerate() {
+                row[format!("candidate_{}", i + 1)] = json!(format!("SkillController{}", t.key));
+            }
+            assert_eq!(
+                identify(row.as_object().unwrap()).map(|x| &x.name),
+                Some(&h.name)
+            );
+            for rank in [1, 2, 5, 9] {
+                row["hero_rank"] = json!(rank);
+                let pick = coach::recommend(row.as_object().unwrap()).unwrap();
+                assert!(
+                    starters
+                        .iter()
+                        .any(|t| t.rank <= rank && pick.title.ends_with(&t.name)),
+                    "{}",
+                    pick.title
+                );
+            }
+            row["hero_controllers"] = json!(
+                h.talents
+                    .iter()
+                    .map(|t| t.key.as_str())
+                    .collect::<Vec<_>>()
+                    .join("|")
+            );
+            annotate(row.as_object_mut().unwrap());
+            assert_eq!(row["hero_name"], h.name);
+            assert!(row.get("hero_controllers").is_none());
+        }
+    }
+
+    #[test]
+    fn same_controller_different_heroes() {
+        let id = "Skill Controller Special Quest Dream Shard";
+        let mut row = json!({"held_talents":id});
+        assert!(identify(row.as_object().unwrap()).is_none());
+        assert!(display(row.as_object().unwrap(), id).is_none());
+        for (hero, name) in [("Romeo", "Kiss the Bride"), ("Juliet", "Kiss the Groom")] {
+            row["hero_name"] = json!(hero);
+            assert_eq!(display(row.as_object().unwrap(), id), Some(name));
+        }
+    }
+
+    #[test]
+    fn juliet_burst_build_and_closed_menu() {
+        let mut row = json!({"held_talents":"Skill Controller Attack Controller Burst","skill_menu":1,
+            "offer_count":2,"offer_1":"Skill Controller Passive More Ammo","offer_tier_1":0,
+            "offer_2":"Skill Controller Defense Reload","offer_tier_2":1});
+        let read = |r: &serde_json::Value| coach::recommend(r.as_object().unwrap());
+        assert_eq!(identify(row.as_object().unwrap()).unwrap().name, "Juliet");
+        assert!(read(&row).unwrap().title.contains("Defensive Reload"));
+        row["skill_menu"] = json!(0);
+        assert!(read(&row).is_none());
+        row["skill_menu"] = json!(1);
+        row["offer_2"] = json!("Skill Controller Unknown");
+        assert!(read(&row).is_none());
+    }
+
+    #[test]
+    fn scarlet_start_changes_the_same_two_cards() {
+        let mut row = json!({"hero_name":"Scarlet","skill_menu":1,"offer_count":2,"offer_1":"Skill Controller Primary Extra Combo Points",
+            "offer_2":"SkillControllerSecondaryIgnite","offer_tier_1":1,"offer_tier_2":1});
+        for (id, pick) in [
+            ("PowerWolfQuest", "Energy"),
+            ("SpecialCanHold", "Pyromania"),
+        ] {
+            row["held_talents"] = json!(id);
+            assert!(
+                coach::recommend(row.as_object().unwrap())
+                    .unwrap()
+                    .title
+                    .contains(pick)
+            );
+        }
+        row["offer_1"] = json!("SpecialIgnite");
+        assert!(coach::recommend(row.as_object().unwrap()).is_none());
+    }
+    #[test]
+    fn ambiguous_controller_sets_remain_unresolved_after_recording() {
+        let mut row = json!({"hero_controllers":"PowerQuest|TraitQuest|SpecialIgnite|DefenseQuest|SpecialQuestDreamShard",
+            "held_talents":"AttackMoveSpeed", "skill_menu":1});
+        annotate(row.as_object_mut().unwrap());
+        assert!(identify(row.as_object().unwrap()).is_none());
+        assert!(coach::owned(row.as_object().unwrap()).is_empty());
+        assert!(row.get("hero_controllers").is_none());
+    }
+
+    #[test]
+    fn only_the_identified_hero_rank_is_published() {
+        let ranks = crate::inventory::Ranks::from([("Scarlet".into(), 9), ("Romeo".into(), 2)]);
+        let mut row = json!({"hero_name":"Romeo","level":10});
+        attach_rank(row.as_object_mut().unwrap(), &ranks);
+        assert_eq!(row["hero_rank"], 2);
+        let row = row.as_object().unwrap();
+        assert_eq!(
+            restriction(row, "PowerChilled").as_deref(),
+            Some("unlocks at rank 5")
+        );
+        assert_eq!(restriction(row, "DefenseQuest"), None);
+    }
+
+    #[test]
+    fn cooldown_breaks_tie_and_locked_card_abstains() {
+        let mut row = json!({"hero_name":"Scarlet","skill_menu":1,"offer_count":2,"offer_1":"PowerExtraComboPoints",
+            "offer_2":"SpecialIgnite","offer_tier_1":0,"offer_tier_2":0,"hero_rank":1});
+        let read = |r: &serde_json::Value| coach::recommend(r.as_object().unwrap());
+        assert!(read(&row).is_none());
+        row["special_cooldown_multiplier"] = json!(0.75);
+        assert!(read(&row).unwrap().title.contains("Pyromania"));
+        row["offer_1"] = json!("PassiveComboChain");
+        assert!(read(&row).is_none());
+    }
+
+    #[test]
+    fn item_advice_tracks_selected_starter() {
+        let cards = ["Damage_Power".to_owned(), "Damage_Special".to_owned()];
+        for (starter, index) in [("PowerWolfQuest", 0), ("SpecialCanHold", 1)] {
+            let row = json!({"hero_name":"Scarlet","held_talents":starter});
+            let picks = crate::items::rank(row.as_object().unwrap(), &cards).unwrap();
+            assert_eq!(crate::items::winner(&picks).unwrap().id, cards[index]);
+        }
+    }
+
+    #[test]
+    fn ultimate_names_require_hero_and_distinct_cards() {
+        let mut row =
+            json!({"offer_count":2,"offer_1":"UltimatePower1","offer_2":"UltimatePower2"});
+        assert!(ultimate(row.as_object().unwrap()).is_none());
+        row["hero_name"] = json!("Juliet");
+        let text = ultimate(row.as_object().unwrap()).unwrap().detail;
+        assert!(text.contains("Wild Waltz") && text.contains("Poison Flask"));
+        row["offer_2"] = json!("UltimatePower1");
+        assert!(ultimate(row.as_object().unwrap()).is_none());
+    }
+}

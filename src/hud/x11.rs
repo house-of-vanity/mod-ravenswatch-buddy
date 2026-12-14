@@ -11,23 +11,6 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-fn single_profile(state: &Path) -> Option<std::path::PathBuf> {
-    let dir = state.ancestors().nth(3)?.join("_Save");
-    let mut profiles = std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension().is_some_and(|ext| ext == "ob")
-                && p.file_stem()
-                    .and_then(|s| s.to_str())
-                    .and_then(|s| s.strip_prefix("Profile_"))
-                    .is_some_and(|s| s.parse::<u32>().is_ok())
-        });
-    let first = profiles.next()?;
-    profiles.next().is_none().then_some(first)
-}
-
 pub fn run(path: &Path, font: Option<&Path>, gamescope: bool) -> Result<()> {
     let (conn, index) = x11rb::connect(None)?;
     let screen = &conn.setup().roots[index];
@@ -104,18 +87,12 @@ pub fn run(path: &Path, font: Option<&Path>, gamescope: bool) -> Result<()> {
                 }
             );
             if matches!(snapshot, Snapshot::Fresh(_)) {
-                ranks = single_profile(path)
-                    .and_then(|p| crate::inventory::ranks(&p).ok())
-                    .unwrap_or_default();
+                ranks = crate::inventory::local_ranks(path);
             }
             last_status = Some(status);
         }
         if let Snapshot::Fresh(row) = &mut snapshot {
-            for (name, key) in [("Pied Piper", "PIPER"), ("Romeo", "ROMEO")] {
-                if let Some(rank) = ranks.get(name) {
-                    row.insert(format!("profile_rank_{key}"), (*rank).into());
-                }
-            }
+            crate::heroes::attach_rank(row, &ranks);
         }
         let panel = Panel::from(&snapshot);
         let mut redraw = false;

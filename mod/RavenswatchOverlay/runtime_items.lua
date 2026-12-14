@@ -72,16 +72,59 @@ local function inspect(p, rows, status, inventory)
         end
     end
     local verified = kind == "oCDtEntityCpntMagicalObject" and exact == 1 and resource ~= "?"
-    return table.concat(info, "/"), verified and resource or nil
+    return table.concat(info, "/"), verified and resource or nil, verified and entity or nil
 end
 
 function M.reader(inventory)
     local ok, rows, status = pcall(pool)
     if not ok then rows, status = nil, "pool_error" end
     return function(p)
-        local success, result, id = pcall(inspect, p, rows, status, inventory)
+        local success, result, id, entity = pcall(inspect, p, rows, status, inventory)
         if not success then return "inspection_error" end
-        return result, id
+        return result, id, entity
     end
 end
+-- Only record aligned references. Neither kind proves slot visibility.
+local function references_in_menu(menu, items, label, name)
+    if not R.debug or not R.debug.find_u32 then return "unavailable" end
+    local matches = {}
+    for p in pairs(items) do
+        local hits = R.debug.find_u32(menu, p & 0xffffffff,
+            {pairs_with = p >> 32, max_off = 0x170, log = false})
+        for _, hit in ipairs(hits) do
+            if hit.off % 8 == 0 then
+                matches[#matches + 1] = label .. "+" .. hit.off .. "=" .. name(p)
+            end
+        end
+    end
+    table.sort(matches)
+    return #matches > 0 and table.concat(matches, ";") or "no_links"
+end
+
+function M.owner_refs(menu, owners)
+    if not next(owners) then return "no_verified_owners" end
+    local ok, result = pcall(references_in_menu, menu, owners, "owner", function(p) return owners[p] end)
+    return ok and result or "inspection_error"
+end
+
+local function merchant(menu, inventory)
+    local rows, status = pool()
+    if not rows then return status end
+    local items, names = {}, {}
+    for _, row in ipairs(rows) do items[row.ptr] = true end
+    local function name(p)
+        if not names[p] then
+            local _, id = inspect(p, rows, status, inventory)
+            names[p] = id or "?"
+        end
+        return names[p]
+    end
+    return references_in_menu(menu, items, "slot", name)
+end
+
+function M.merchant(menu, inventory)
+    local ok, result = pcall(merchant, menu, inventory)
+    return ok and result or "inspection_error"
+end
+
 return M

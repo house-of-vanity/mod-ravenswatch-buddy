@@ -116,3 +116,38 @@ local third = inventory.label(789)
 assert(third ~= first and third ~= second)
 inventory.reset()
 assert(inventory.label(321) == first and inventory.label(789) == third)
+
+handlers["run:end"]()
+handlers["gameplay:CROWS_MAP_REVEAL"]({seq=32, dispatcher="0x1af"})
+handlers["gameplay:CROWS_MAP_REVEAL"]({seq=33, dispatcher="0x1af"})
+handlers["gameplay:MINIMAP_PING"]({seq=34, dispatcher="0x1b0"})
+timers.publish()
+assert(row.map_reveal_events == 2 and row.choice_2_reveal_index == 2)
+assert(row.choice_1_dispatcher_label == row.choice_2_dispatcher_label)
+assert(row.choice_3_dispatcher_label ~= row.choice_1_dispatcher_label)
+assert(not row.choice_1_dispatcher and not row.choice_3_reveal_index)
+
+-- Prefer the full roster over the small set of held talents for hero identity.
+handlers["run:end"]()
+R.talent.controllers = function()
+    local all = {{name="Skill Controller Attack Controller Burst",held=true,tier=0}}
+    for _, name in ipairs({"Skill_Defense_Reload", "Skill Controller Passive More Ammo",
+        "Skill Controller Passive Bonus Object", "Skill Controller Power Quest Explode",
+        "Skill Controller Special Quest Dream Shard", "Skill Controller Attack Rose AOE",
+        "Skill Controller Special Projectile"}) do
+        all[#all+1] = {name=name,ptr=100+#all}
+    end
+    return all
+end
+timers[2]()
+timers.publish()
+assert(row.hero_controllers:find("Skill_Defense_Reload",1,true))
+assert(row.held_talents == "Skill Controller Attack Controller Burst")
+handlers["run:end"]()
+timers.publish()
+assert(not row.hero_controllers)
+R.entity.hero = function() return 2 end
+R.talent.controllers = function() return {} end
+timers[2]()
+timers.publish()
+assert(not row.hero_controllers)

@@ -70,7 +70,19 @@ pub fn classify(row: &Row) -> Screen {
         || text("selection_kind") == Some("talent")
         || text("selection_flow") == Some("talent")
     {
-        if row.get("talent_count").and_then(Value::as_u64) == Some(0) && flag("skill_menu") {
+        if text("talent_stage") == Some("ultimate") {
+            if let Some(advice) = crate::heroes::ultimate(row) {
+                return Screen::Hint(advice);
+            }
+            return hint("Ultimate selection", "Check the ability and its cooldown");
+        }
+        if (row.get("talent_count").and_then(Value::as_u64) == Some(0)
+            || text("talent_stage") == Some("starting"))
+            && flag("skill_menu")
+        {
+            if let Some(advice) = crate::coach::recommend(row) {
+                return Screen::Hint(advice);
+            }
             return hint(
                 "Starting talent",
                 "Choose the playstyle you want for this run",
@@ -82,6 +94,7 @@ pub fn classify(row: &Row) -> Screen {
         return Screen::Normal;
     }
     let context = text("selection_context")
+        .or_else(|| text("interaction_source"))
         .unwrap_or_default()
         .to_ascii_lowercase();
     let trade = if risky {
@@ -91,8 +104,14 @@ pub fn classify(row: &Row) -> Screen {
     } else {
         "Weigh the reward against lost items or abilities"
     };
-    if context.starts_with("refugee") {
+    if context.contains("corpse") || context.contains("altar") {
+        return Screen::Blocked;
+    }
+    if context.contains("refugee") {
         return hint("Refugees’ Camp", trade);
+    }
+    if let Some(pick) = crate::item_coach::room_pick(row) {
+        return Screen::Hint(pick);
     }
     if context.contains("grimoire") {
         return hint(
@@ -120,11 +139,14 @@ pub fn classify(row: &Row) -> Screen {
     if context.contains("melody") || context == "harpe" {
         return hint("Melody", "Check which bonus you would replace");
     }
-    if context.contains("fountain") {
-        return hint("Fountain", trade);
+    if context.contains("hourglass") {
+        return hint(
+            "Hourglass of Dreams",
+            "Check the rewards saved from the previous chapter",
+        );
     }
-    if context.contains("altar") {
-        return hint("Altar", "Check the cost against your remaining feathers");
+    if context.contains("fountain") || context.contains("sacrificial_idol") {
+        return hint("Fountain", trade);
     }
     if context.contains("quest") || context.starts_with("cauldron") {
         return hint(
@@ -164,6 +186,9 @@ mod tests {
         r["selection_screen"] = json!("SelectionMenu");
         for (context, expected) in [
             ("grimoire_easy", "Grimoire"),
+            ("Refugee_Scenario_Corpse_Reward_Rand_Dmg", "blocked"),
+            ("Altar_Of_Heroes", "blocked"),
+            ("Hourglass_Of_Dreams", "Hourglass"),
             ("Refugee_Scenario_Old_Man_3", "Refugees"),
             ("astral_medium", "Astral"),
             ("wishing_well", "Wishing"),

@@ -1,6 +1,6 @@
 # Ravenswatch Buddy
 
-An offline SteamOS overlay for Ravenswatch. It shows hero stats, suggests items, and recommends talents for Pied Piper with Virtuoso.
+An offline SteamOS overlay for Ravenswatch. It shows hero stats and recommends talents, items, and shrine rewards. Talent matching is experimental across 13 heroes. Shop targets are suggestions. Prices marked `~` are estimates.
 
 ## Install
 
@@ -11,11 +11,15 @@ An offline SteamOS overlay for Ravenswatch. It shows hero stats, suggests items,
 
 ## Hero rank
 
-The overlay reads hero ranks automatically when there is one save profile. To override a rank, prefix Steam launch options with `RW_BUDDY_PIPER_RANK=N` or `RW_BUDDY_ROMEO_RANK=N`. Replace `N` with the hero’s current rank and update it after ranking up. Without a rank, future targets use unlocks implied by owned talents.
+The overlay reads hero ranks automatically when there is one save profile. To override a rank, prefix Steam launch options with `RW_BUDDY_<HERO>_RANK=N`, for example `RW_BUDDY_SCARLET_RANK=5`. Use uppercase names with underscores, `PIPER` for Pied Piper, and `KINTARO` for Kintarō. Use hero rank, independent of the current run level.
 
 ## Optional recording
 
-Prefix the Steam launch options with `RW_BUDDY_RECORD=1` to save run history. Recordings default to `~/.local/state/ravenswatch-overlay/recordings/`. Run `./ravenswatch-buddy --help` for available commands.
+Prefix the Steam launch options with `RW_BUDDY_RECORD=1` to save run history. Recordings default to `~/.local/state/ravenswatch-overlay/recordings/`. Review a recording with these commands.
+
+- `./ravenswatch-buddy history <recording.jsonl>` lists picks, purchases, and encounters.
+- `./ravenswatch-buddy choices <recording.jsonl>` shows offers and rerolls. Add `--advice` to recalculate suggestions. Shop pools may include hidden items.
+- `./ravenswatch-buddy audit <recording.jsonl>` checks offers and estimated prices against recorded picks and purchases.
 
 ## Build from source
 
