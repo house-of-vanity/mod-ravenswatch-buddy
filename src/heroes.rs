@@ -314,6 +314,29 @@ pub fn recommend(hero: &Hero, row: &Row) -> Option<Advice> {
     if matches!(stage, Some("ultimate" | "unverified")) {
         return None;
     }
+    let cards = ranked_offers(hero, row)?;
+    if cards[0].0 == cards[1].0 {
+        return None;
+    }
+    let (_, best, detail) = cards.into_iter().next()?;
+    Some(Advice {
+        title: format!("If offered · {}", best.name),
+        detail,
+    })
+}
+
+pub fn tied_pair(row: &Row) -> Option<String> {
+    if row.get("skill_menu")?.as_u64()? != 1
+        || row.get("talent_stage")?.as_str()? != "level_up"
+        || row.get("offer_count")?.as_u64()? != 2
+    {
+        return None;
+    }
+    let cards = ranked_offers(identify(row)?, row)?;
+    (cards[0].0 == cards[1].0).then(|| format!("{}  /  {}", cards[0].1.name, cards[1].1.name))
+}
+
+fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, String)>> {
     let n = row.get("offer_count")?.as_u64()?;
     if !(2..=6).contains(&n) {
         return None;
@@ -387,14 +410,7 @@ pub fn recommend(hero: &Hero, row: &Row) -> Option<Advice> {
         cards.push((points, t, reason));
     }
     cards.sort_by_key(|c| std::cmp::Reverse(c.0));
-    if cards[0].0 == cards[1].0 {
-        return None;
-    }
-    let (_, best, detail) = cards.into_iter().next()?;
-    Some(Advice {
-        title: format!("If offered · {}", best.name),
-        detail,
-    })
+    Some(cards)
 }
 
 #[cfg(test)]

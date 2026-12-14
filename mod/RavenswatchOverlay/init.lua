@@ -206,7 +206,7 @@ R.schedule.every(0.5, function()
         end
         placements.attach(snapshot)
         screens.attach(snapshot)
-        if screens.current() then offers.attach(snapshot) end
+        if screens.current() then offers.attach(snapshot, screens.current()) end
         for i, entry in ipairs(recent) do
             for key, value in pairs(entry) do
                 snapshot["choice_" .. i .. "_" .. key] = value

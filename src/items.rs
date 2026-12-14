@@ -403,17 +403,11 @@ impl Build {
     }
 }
 
-pub fn target_ids(row: &Row) -> Option<[&'static str; 3]> {
-    let build = Build::from(row);
-    let best = |rarity: &str| {
-        CATALOG
-            .iter()
-            .filter(|x| x.rarity == rarity)
-            .filter_map(|x| build.score(&x.id))
-            .max_by_key(|pick| pick.score)
-            .map(|p| p.id)
+pub fn top_choices(ranked: &[Pick]) -> &[Pick] {
+    let Some(first) = ranked.first() else {
+        return ranked;
     };
-    Some([best("Common")?, best("Rare")?, best("Epic")?])
+    &ranked[..ranked.iter().take_while(|p| p.score == first.score).count()]
 }
 
 pub fn rank(row: &Row, choices: &[String]) -> Result<Vec<Pick>> {

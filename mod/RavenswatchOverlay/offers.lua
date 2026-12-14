@@ -164,7 +164,25 @@ function M.sample(screen, serial, rerolls, opening_ptr)
     return "menu_missing"
 end
 
-function M.attach(snapshot)
+-- The star counter can update before the drop array. Keep the last complete
+-- list on the menu itself so clearing the probe cache cannot erase it.
+local function check_roll(row, menu)
+    if not menu or row.selection_kind ~= "item_or_reward" then return end
+    if row.rerolls and menu.stars and row.rerolls < menu.stars then
+        menu.waiting = true
+    end
+    menu.stars = row.rerolls or menu.stars
+    local ids = row.stock_probe
+    if ids and row.stock_sources and not ids:find("?", 1, true) and ids ~= menu.previous_ids then
+        menu.previous_ids, menu.waiting = ids, false
+    end
+    if menu.waiting then
+        row.stock_probe, row.stock_labels, row.stock_sources, row.stock_runtime = nil, nil, nil, nil
+        row.stock_probe_status = "awaiting_reroll"
+    end
+end
+
+function M.attach(snapshot, menu)
     snapshot.shop_owner_refs = nil
     snapshot.stock_runtime, snapshot.merchant_refs = nil, nil
     snapshot.stock_probe, snapshot.stock_labels, snapshot.stock_sources = nil, nil, nil
@@ -174,5 +192,6 @@ function M.attach(snapshot)
         snapshot.stock_runtime, snapshot.merchant_refs = diagnostics, merchant
         snapshot.stock_probe, snapshot.stock_labels, snapshot.stock_sources = report, labels, sources
     end
+    check_roll(snapshot, menu)
 end
 return M

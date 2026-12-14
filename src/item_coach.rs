@@ -82,13 +82,75 @@ pub fn room_pick(row: &Row) -> Option<Advice> {
     })
 }
 
-fn chest_pick(row: &Row) -> Option<Advice> {
+fn chest_ids(row: &Row) -> Option<Vec<String>> {
     let ids = verified_ids(row)?;
     if ids.iter().any(|id| id.starts_with("Power_Up_")) {
         return None;
     }
-    let ranked = crate::items::rank(row, &ids).ok()?;
-    let best = crate::items::winner(&ranked)?;
+    Some(ids)
+}
+
+pub fn chest_names(row: &Row) -> Option<String> {
+    let ids = chest_ids(row)?;
+    let mut names = Vec::new();
+    for id in &ids {
+        let name = crate::items::name(id);
+        if name == id || names.contains(&name) {
+            return None;
+        }
+        names.push(name);
+    }
+    Some(names.join(" / "))
+}
+
+pub fn well_pick(row: &Row) -> Option<Advice> {
+    let ids = verified_ids(row)?;
+    if ids.iter().any(|id| id.starts_with("Power_Up_"))
+        && !ids.iter().all(|id| {
+            matches!(
+                id.as_str(),
+                "Power_Up_Critical_Chance"
+                    | "Power_Up_Critical_Damage"
+                    | "Power_Up_Vitality"
+                    | "Power_Up_Damage"
+                    | "Power_Up_Sandman_Minor_Reroll"
+            )
+        })
+    {
+        return None;
+    }
+    ranked_pick(row, &ids)
+}
+
+fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
+    let ranked = crate::items::rank(row, ids).ok()?;
+    let best = match crate::items::top_choices(&ranked) {
+        [only] => only,
+        [] => return None,
+        tied => {
+            let detail = if tied.len() == 2 {
+                format!(
+                    "{}  /  {}",
+                    crate::items::name(tied[0].id),
+                    crate::items::name(tied[1].id)
+                )
+            } else {
+                let slots = tied
+                    .iter()
+                    .map(|p| {
+                        ids.iter()
+                            .position(|id| id == p.id)
+                            .map(|i| (i + 1).to_string())
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                format!("Slots {}", slots.join(", "))
+            };
+            return Some(Advice {
+                title: "Item selection  ·  Equal top scores".into(),
+                detail,
+            });
+        }
+    };
     let slot = ids.iter().position(|id| id == best.id)? + 1;
     Some(Advice {
         title: format!("Pick {slot}  ·  {}", crate::items::name(best.id)),
@@ -105,22 +167,7 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     if n("skill_menu") == Some(1) || shop || !item || reward_room(row) {
         return None;
     }
-    if let Some(pick) = chest_pick(row) {
-        return Some(pick);
-    }
-    if row
-        .get("stock_probe")
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.contains("Power_Up_") || s.contains(';'))
-    {
-        return None;
-    }
-    let [common, rare, epic] = crate::items::target_ids(row)?;
-    let [common, rare, epic] = [common, rare, epic].map(crate::items::name);
-    Some(Advice {
-        title: format!("Item targets  ·  Common: {common}"),
-        detail: format!("Rare: {rare}   /   Epic: {epic}"),
-    })
+    ranked_pick(row, &chest_ids(row)?)
 }
 
 #[cfg(test)]
@@ -147,14 +194,20 @@ mod tests {
     }
 
     #[test]
-    fn item_targets_exclude_shop_even_with_generated_stock() {
-        let mut r = json!({"held_talents":"Skill Controller Attack Move Speed | Skill Controller Primary Evasion | Skill Controller Attack Ghost Notes","item_menu":1,"power_cooldown_multiplier":0.75,"choice_1_object_name":"Old choice"});
+    fn red_chest_tie_only_shows_offered_leaders() {
+        let r = json!({"hero_name":"Juliet","item_menu":1,"selection_screen":"SelectionMenu",
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource|owner_resource|owner_resource",
+            "stock_probe":"Reduce_Dash_CD|Secondary_Gain_Charge|Reduce_Secondary_CD",
+            "held_talents":"Skill Controller Attack Controller Burst | Skill Controller Attack Controller Ignite | Skill Controller Passive More Ammo | Skill Controller Special Heal"});
+        let advice = recommend(r.as_object().unwrap()).unwrap();
+        assert_eq!(advice.detail, "Raven Wing  /  Raven Beak");
+    }
+
+    #[test]
+    fn no_catalog_targets_for_missing_offers_or_shop() {
+        let mut r = json!({"item_menu":1,"choice_1_object_name":"Old choice"});
         let read = |r: &Value| recommend(r.as_object().unwrap());
-        let advice = read(&r).unwrap();
-        assert!(advice.title.contains("Eternal Rose"));
-        assert!(
-            advice.detail.contains("Ace of Spades Card") && advice.detail.contains("Charmstone")
-        );
+        assert!(read(&r).is_none());
         r["choice_1_event"] = json!("event_end");
         r["choice_1_event_name"] = json!("grimoire_medium");
         r["choice_2_event"] = json!("ui:open");

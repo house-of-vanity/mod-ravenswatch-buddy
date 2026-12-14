@@ -73,6 +73,25 @@ impl Panel {
                 });
             }
         }
+        if talent && let Some(detail) = crate::heroes::tied_pair(row) {
+            return Some(Self {
+                stats,
+                title: "Talent selection  ·  Equal scores".into(),
+                detail,
+                highlight: false,
+            });
+        }
+        if !blocked
+            && !talent
+            && let Some(detail) = crate::item_coach::chest_names(row)
+        {
+            return Some(Self {
+                stats,
+                title: "Chest  ·  No ranking available".into(),
+                detail,
+                highlight: false,
+            });
+        }
         let count = row
             .get("active_items")
             .and_then(|s| s.as_str())
@@ -300,6 +319,32 @@ mod tests {
             other[key] = value;
             assert!(!title(&other).starts_with("Pick "), "{key}");
         }
+    }
+
+    #[test]
+    fn recognized_chest_without_a_complete_ranking() {
+        let row = serde_json::json!({"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource|owner_resource|owner_resource",
+            "stock_probe":"AP_For_Dream_Shards_Stack|Copy_Card|Reduce_CD_And_Buff_Ultimate"});
+        let panel = Panel::from(&Snapshot::Fresh(row.as_object().unwrap().clone())).unwrap();
+        assert!(!panel.highlight);
+        assert_eq!(panel.detail, "Golden Egg / Joker Card / Raven Eye");
+    }
+
+    #[test]
+    fn tied_talents_show_names_without_a_pick() {
+        let mut row = serde_json::json!({"hero_name":"Juliet","skill_menu":1,"talent_stage":"level_up",
+            "held_talents":"Skill Controller Attack Controller Burst","offer_count":2,
+            "offer_1":"Skill Controller Passive More Ammo","offer_2":"Skill Controller Defense Ricochet",
+            "offer_tier_1":0,"offer_tier_2":0});
+        let panel = |r: &serde_json::Value| {
+            Panel::from(&Snapshot::Fresh(r.as_object().unwrap().clone())).unwrap()
+        };
+        let tie = panel(&row);
+        assert_eq!(tie.detail, "Large Chambers  /  Bullet Ballet");
+        assert!(!tie.highlight);
+        row["offer_2"] = serde_json::json!("Unknown");
+        assert!(panel(&row).title.contains("No verified pick"));
     }
 
     #[test]

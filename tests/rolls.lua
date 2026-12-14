@@ -66,3 +66,30 @@ cards = {2, 1}
 assert(sample() == "Dash_Crit_Chance|Damage_Per_Vitality")
 cards = {1, 5}
 assert(sample() == "Damage_Per_Vitality|?")
+
+-- A paid roll can leave the old array in place across several snapshots.
+local state = {}
+local function publish(stars)
+    now = now + 1
+    offers.sample("SelectionMenu", 2, stars)
+    local row = {selection_kind="item_or_reward", selection_serial=2, rerolls=stars}
+    offers.attach(row, state)
+    return row
+end
+cards = {1, 2, 3}
+assert(publish(3).stock_probe)
+assert(publish(2).stock_probe_status == "awaiting_reroll")
+assert(not publish(2).stock_probe)
+cards = {}
+assert(not publish(2).stock_probe)
+cards = {1, 2, 3}
+assert(not publish(2).stock_probe)
+cards = {3, 4, 1}
+assert(publish(2).stock_probe == "Healing_Effect|Reduce_All_DS_Price|Damage_Per_Vitality")
+
+-- Free roll with a repeated item, then a paid roll in the same menu.
+cards = {3, 2, 4}
+assert(publish(2).stock_probe == "Healing_Effect|Dash_Crit_Chance|Reduce_All_DS_Price")
+assert(not publish(1).stock_probe)
+cards = {1, 4, 2}
+assert(publish(1).stock_probe == "Damage_Per_Vitality|Reduce_All_DS_Price|Dash_Crit_Chance")

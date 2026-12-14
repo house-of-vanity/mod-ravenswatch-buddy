@@ -93,6 +93,9 @@ pub fn classify(row: &Row) -> Screen {
     if class != Some("SelectionMenu") && !flag("item_menu") {
         return Screen::Normal;
     }
+    if text("stock_probe_status") == Some("awaiting_reroll") {
+        return Screen::Blocked;
+    }
     let context = text("selection_context")
         .or_else(|| text("interaction_source"))
         .unwrap_or_default()
@@ -133,8 +136,11 @@ pub fn classify(row: &Row) -> Screen {
             },
         );
     }
-    if context.contains("wishing_well") {
-        return hint("Wishing Well", "Check the shard cost before committing");
+    if context.contains("wishing_well") || context.starts_with("well_") {
+        if let Some(pick) = crate::item_coach::well_pick(row) {
+            return Screen::Hint(pick);
+        }
+        return hint("Wishing Well", "No verified pick");
     }
     if context.contains("melody") || context == "harpe" {
         return hint("Melody", "Check which bonus you would replace");
@@ -171,6 +177,24 @@ pub fn classify(row: &Row) -> Screen {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn well_ranks_verified_rewards_only() {
+        let mut r = json!({"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","selection_context":"wishing_well","rerolls":0,
+            "stock_probe":"Power_Up_Critical_Damage|Power_Up_Damage|Power_Up_Sandman_Minor_Reroll",
+            "stock_sources":"owner_resource|owner_resource|owner_resource"});
+        let title = |v: &Value| match classify(v.as_object().unwrap()) {
+            Screen::Hint(a) => a.title,
+            _ => panic!("missing Well advice"),
+        };
+        assert!(title(&r).contains("Star Fragment"));
+        r["selection_context"] = json!("well_easy");
+        r["stock_probe"] = json!("Healing_Effect|Defense_To_Damage|Reduce_All_DS_Price");
+        assert!(title(&r).starts_with("Pick "));
+        r["stock_sources"] = json!("owner_resource|owner_resource|unknown");
+        assert_eq!(title(&r), "Wishing Well");
+    }
+
     #[test]
     fn screen_precedence_and_close() {
         let mut r = json!({"selection_screen":"MagicMirrorMenu","item_menu":1});

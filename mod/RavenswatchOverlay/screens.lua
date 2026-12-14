@@ -1,6 +1,7 @@
 -- Keep nested menus separate. A confirmed interaction belongs to its own screen.
 local M = {}
 local stack, pending, interaction = {}, nil, nil
+local saved
 local choices = { SelectionMenu = true, SandmanMenu = true, MagicMirrorMenu = true }
 local blockers = { InventoryMenu = true, EscapeGameMenu = true, SocialOptionsMenu = true }
 local hints = {
@@ -10,6 +11,7 @@ local hints = {
 }
 
 function M.reset()
+    saved = nil
     stack, pending, interaction = {}, nil, nil
 end
 
@@ -28,6 +30,12 @@ function M.event(event, ev, serial)
     if event == "gameplay:GAME_END_NEXT_CHAPTER" or
         (event == "ui:open" and (ev.kind == "loading" or ev.class == "MainMenu")) then
         M.reset()
+    elseif event == "skill_selected" or event == "gameplay:RESET_SKILLS"
+        or event == "gameplay:ADD_RANDOM_ULTI_SKILL" then
+        saved = nil
+        for _, menu in ipairs(stack) do
+            menu.cards, menu.batch = nil, nil
+        end
     elseif event == "ui:open" or event == "ui:close" then
         local class = ev.class
         if not (choices[class] or blockers[class] or ev.kind == "modal") then return end
@@ -67,6 +75,7 @@ end
 function M.tier(name, tier, category)
     local s = M.current()
     if not s or s.class ~= "SelectionMenu" then return end
+    saved = nil
     s.batch = s.batch or {}
     if #s.batch < 7 then
         s.batch[#s.batch + 1] = {name = name, tier = tier, category = category}
@@ -89,6 +98,12 @@ local function classify(batch, count)
 end
 
 function M.attach(row)
+    if saved and ((row.talent_count and saved.count ~= row.talent_count)
+        or (row.held_talents and saved.held ~= row.held_talents)
+        or (row.hero_name and saved.hero ~= row.hero_name)) then
+        saved = nil
+        for _, menu in ipairs(stack) do menu.cards = nil end
+    end
     local s = M.current()
     if not s then
         if #stack > 0 then row.selection_blocked = true end
@@ -110,6 +125,19 @@ function M.attach(row)
     if s.batch then
         s.cards, s.rolls, s.stage = s.batch, row.rerolls, classify(s.batch, row.talent_count)
         s.batch = nil
+        if row.selection_kind == "talent" and s.stage and s.stage ~= "unverified"
+            and row.talent_count and row.rerolls then
+            saved = {cards=s.cards, stage=s.stage, rolls=s.rolls, count=row.talent_count,
+                held=row.held_talents, hero=row.hero_name}
+        end
+    elseif row.selection_kind == "talent" and saved then
+        -- Reopening the same unspent level does not assign tiers again.
+        if saved.rolls ~= row.rerolls then
+            saved = nil
+        elseif row.skill_menu == 1 and row.item_menu ~= 1 and row.talent_count == saved.count
+            and row.held_talents == saved.held and row.hero_name == saved.hero then
+            s.cards, s.rolls, s.stage = saved.cards, saved.rolls, saved.stage
+        end
     end
     if row.selection_kind ~= "talent" or s.rolls ~= row.rerolls then s.cards = nil end
     if not s.cards or not s.stage then return end
