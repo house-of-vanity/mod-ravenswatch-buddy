@@ -208,3 +208,42 @@ interact({phase="canceled"})
 handlers["ui:open"]({class="SelectionMenu"})
 timers.publish()
 assert(not row.interaction_request)
+
+package.loaded.collector.sample = function() return {chapter=0} end
+handlers["run:start"]()
+R.interact.name = function()
+    return "TestItem", 40, {{via="resource", text="TestItem"}}
+end
+for i = 1, 10 do grant(nil, 2, 555, 2, 1) end
+timers.publish()
+assert(row.grant_history == "first_chapter")
+handlers["gameplay:CHOOSE_MELODY"]({})
+timers.publish()
+assert(row.melody_seen)
+assert(row.grant_totals == "TestItem=20" and not row.grant_9_serial)
+handlers["gameplay:REMOVE_MAGICAL_OBJECT_FROM_ID"]({})
+timers.publish()
+assert(row.grant_history == "removal")
+handlers["run:end"]()
+timers.publish()
+assert(row.grant_totals == "" and row.grant_history == "partial")
+
+-- Resume identity stays fixed when shards and levels change.
+local loaded = {chapter=1, level=5, shards=206}
+package.loaded.collector.sample = function()
+    return {chapter=loaded.chapter, level=loaded.level, shards=loaded.shards}
+end
+handlers["run:start"]()
+timers.publish()
+assert(row.grant_history == "resumed" and row.resume_chapter == 1)
+loaded.shards, loaded.level = 0, 6
+grant(nil, 2, 555, 1, 0)
+timers.publish()
+assert(row.resume_level == 5 and row.resume_shards == 206 and row.grant_totals == "TestItem=1")
+handlers["run:end"]()
+timers.publish()
+assert(not row.resume_chapter and row.grant_history == "partial")
+handlers["run:start"]()
+grant(nil, 2, 555, 1, 0)
+timers.publish()
+assert(row.grant_history == "partial" and not row.resume_level)

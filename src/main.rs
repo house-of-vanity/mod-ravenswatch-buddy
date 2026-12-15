@@ -3,6 +3,7 @@ mod audit;
 mod choices;
 mod coach;
 mod coverage;
+mod grants;
 mod heroes;
 mod history;
 mod hud;
@@ -69,6 +70,8 @@ enum Command {
         #[arg(long, num_args = 2)]
         choices: Option<Vec<String>>,
     },
+    /// Report offline scoring coverage by rarity.
+    ItemCoverage,
     /// Compare known items against a fresh snapshot, offline.
     RankItems {
         snapshot: PathBuf,
@@ -95,9 +98,12 @@ enum Command {
     /// List observed choices and rerolls, including discarded offers.
     Choices {
         input: PathBuf,
-        /// Recalculate HUD advice using only each recorded snapshot.
+        /// Recalculate HUD advice for each recorded snapshot.
         #[arg(long)]
         advice: bool,
+        /// Match a saved profile to a resumed run in an older recording.
+        #[arg(long, requires = "advice")]
+        checkpoint: Option<PathBuf>,
     },
     /// List recorded picks, purchases, encounters and map events.
     History { input: PathBuf },
@@ -127,17 +133,43 @@ fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn sample(path: &std::path::Path) -> Result<Snapshot> {
-    let mut snapshot = inspect(
-        path,
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)?
-            .as_secs_f64(),
-    )?;
-    if let Snapshot::Fresh(row) = &mut snapshot {
-        heroes::annotate(row);
+#[derive(Default)]
+struct LiveProfile {
+    ranks: Option<inventory::Ranks>,
+    checkpoint: std::cell::OnceCell<Option<inventory::Checkpoint>>,
+}
+
+impl LiveProfile {
+    fn sample(&mut self, path: &std::path::Path) -> Result<Snapshot> {
+        let mut snapshot = inspect(
+            path,
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)?
+                .as_secs_f64(),
+        )?;
+        if let Snapshot::Fresh(row) = &mut snapshot {
+            heroes::annotate(row);
+            heroes::attach_rank(
+                row,
+                self.ranks
+                    .get_or_insert_with(|| inventory::local_ranks(path)),
+            );
+            if row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed") {
+                if let Some(checkpoint) = self
+                    .checkpoint
+                    .get_or_init(|| inventory::Checkpoint::local(path))
+                {
+                    checkpoint.attach(row);
+                }
+            } else {
+                self.checkpoint.take();
+            }
+            grants::annotate(row);
+        } else {
+            *self = Self::default();
+        }
+        Ok(snapshot)
     }
-    Ok(snapshot)
 }
 
 fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
@@ -145,17 +177,9 @@ fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
         .map_err(|e| format!("Cannot create {}: {e}", output.display()))?;
     let start = Instant::now();
     let mut previous = None;
-    let mut ranks = None;
+    let mut profile = LiveProfile::default();
     loop {
-        let mut snapshot = sample(&path)?;
-        if let Snapshot::Fresh(row) = &mut snapshot {
-            heroes::attach_rank(
-                row,
-                ranks.get_or_insert_with(|| inventory::local_ranks(&path)),
-            );
-        } else {
-            ranks = None;
-        }
+        let snapshot = profile.sample(&path)?;
         if previous.as_ref() != Some(&snapshot) {
             let event = Event {
                 version: 1,
@@ -233,7 +257,10 @@ fn run() -> Result<()> {
             width,
             items,
         } => {
-            let snapshot = serde_json::from_reader(File::open(input)?)?;
+            let mut snapshot = serde_json::from_reader(File::open(input)?)?;
+            if let Snapshot::Fresh(row) = &mut snapshot {
+                grants::annotate(row);
+            }
             hud::Renderer::new(width, font.as_deref())?.preview(&snapshot, &output, &items)?;
         }
         Command::Coverage { input } => {
@@ -242,10 +269,12 @@ fn run() -> Result<()> {
         Command::Audit { input } => {
             audit::run(BufReader::new(File::open(input)?), io::stdout().lock())?
         }
+        Command::ItemCoverage => items::coverage(),
         Command::RankItems { snapshot, choices } => {
-            let Snapshot::Fresh(row) = serde_json::from_reader(File::open(snapshot)?)? else {
+            let Snapshot::Fresh(mut row) = serde_json::from_reader(File::open(snapshot)?)? else {
                 return Err("Expected a fresh snapshot".into());
             };
+            grants::annotate(&mut row);
             let picks = items::rank(&row, &choices)?;
             if items::winner(&picks).is_none() {
                 println!("Top choices tied")
@@ -269,17 +298,29 @@ fn run() -> Result<()> {
         )?,
         Command::Advise { frame } => advisor::advise(&frame)?,
         Command::Inspect { state } => {
-            println!("{}", serde_json::to_string(&sample(&state_path(state)?)?)?)
+            println!(
+                "{}",
+                serde_json::to_string(&LiveProfile::default().sample(&state_path(state)?)?)?
+            )
         }
         Command::Record {
             state,
             output,
             seconds,
         } => record(state_path(state)?, output, seconds)?,
-        Command::Choices { input, advice } => choices::run(
+        Command::Choices {
+            input,
+            advice,
+            checkpoint,
+        } => choices::run(
             BufReader::new(File::open(input)?),
             io::stdout().lock(),
             advice,
+            checkpoint
+                .as_deref()
+                .map(inventory::Checkpoint::read)
+                .transpose()?
+                .as_ref(),
         )?,
         Command::History { input } => {
             history::run(BufReader::new(File::open(input)?), io::stdout().lock())?

@@ -38,11 +38,18 @@ function M.prototype(def)
     return found, found and "name" or "unknown"
 end
 
-function M.reset()
+local copies, origin, interrupted, resume
+function M.reset(started)
+    resume = nil
+    copies, origin, interrupted = {}, started and "starting" or "partial", nil
     names, next_id, pool_size = {}, 1, nil
     definitions, grants = {}, {}
 end
 M.reset()
+
+function M.invalidate()
+    interrupted = "removal"
+end
 
 local function guid(lo, hi)
     if lo and hi then return string.format("0x%x:0x%x", lo, hi) end
@@ -91,6 +98,12 @@ if R.debug and R.debug.observe then
             entry.screen = screen and screen.serial
             local ok, kind, resource = pcall(runtime.owner_resource, def, M)
             if ok then entry.kind, entry.resource = kind, resource end
+            local id = entry.resource
+            if id and known[id:lower()] == id and entry.count > 0 then
+                copies[id] = (copies[id] or 0) + entry.count
+            else
+                interrupted = "unresolved"
+            end
             grants[#grants + 1] = entry
             if #grants > 8 then table.remove(grants, 1) end
             R.log("[buddy] grant", names[key] or "unknown", entry.count, entry.flag)
@@ -108,6 +121,25 @@ function M.identify(card) return names[card] end
 
 function M.attach(snapshot, events)
     snapshot.grant_observer = grant_armed
+    if origin == "starting" then
+        origin = snapshot.chapter == 0 and "first_chapter" or "partial"
+        if snapshot.chapter and snapshot.chapter > 0 and snapshot.level and snapshot.shards
+            and not next(copies) and (snapshot.item_registrations or 0) == 0 then
+            resume = {chapter=snapshot.chapter, level=snapshot.level, shards=snapshot.shards}
+            origin = "resumed"
+        end
+    end
+    if resume then
+        snapshot.resume_level, snapshot.resume_shards = resume.level, resume.shards
+        snapshot.resume_chapter = resume.chapter
+    end
+    local totals = {}
+    for id, count in pairs(copies) do
+        totals[#totals + 1] = id .. "=" .. tostring(count)
+    end
+    table.sort(totals)
+    snapshot.grant_totals = table.concat(totals, "|")
+    snapshot.grant_history = interrupted or origin
     for i, entry in ipairs(grants) do
         local prefix = "grant_" .. i .. "_"
         snapshot[prefix .. "id"] = names[entry.key] or "unknown"

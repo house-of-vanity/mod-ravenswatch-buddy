@@ -154,3 +154,27 @@ s.tier("Incomplete", 1)
 assert(not talents().offer_1)
 reopen()
 assert(not talents().offer_1)
+
+-- A chest reroll must not discard a pending level's cards.
+local function pending_level()
+    s.reset()
+    fire("ui:open", "SelectionMenu", {flow="talent"})
+    s.tier("First", 1)
+    s.tier("Second", 0)
+    assert(row({skill_menu=1, talent_count=1, level=2, rerolls=2}).offer_1 == "First")
+    reopen()
+end
+pending_level()
+for _, stars in ipairs({2,1}) do
+    assert(not row({item_menu=1, talent_count=1, level=3, rerolls=stars}).offer_1)
+end
+reopen()
+local restored = row({skill_menu=1, talent_count=1, level=3, rerolls=1})
+assert(restored.candidates_cached and restored.offer_2 == "Second")
+assert(not row({skill_menu=1, talent_count=1, level=3, rerolls=0}).offer_1)
+
+-- An unexplained spend before opening the chest remains ambiguous.
+pending_level()
+row({item_menu=1, talent_count=1, rerolls=1})
+reopen()
+assert(not row({skill_menu=1, talent_count=1, rerolls=1}).offer_1)

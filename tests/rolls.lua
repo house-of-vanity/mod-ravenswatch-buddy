@@ -93,3 +93,28 @@ assert(publish(2).stock_probe == "Healing_Effect|Dash_Crit_Chance|Reduce_All_DS_
 assert(not publish(1).stock_probe)
 cards = {1, 4, 2}
 assert(publish(1).stock_probe == "Damage_Per_Vitality|Reduce_All_DS_Price|Dash_Crit_Chance")
+
+-- A reopened Well drop can pause gameplay callbacks immediately after
+-- the Star spend. Only the publisher ticks until the player picks.
+local well = {}
+local function paused(stars)
+    local row = {selection_kind="item_or_reward", selection_screen="SelectionMenu",
+        item_menu=1, selection_serial=64, rerolls=stars}
+    offers.attach(row, well)
+    return row
+end
+cards = {1,2,3}
+offers.sample("SelectionMenu",64,1,menu)
+assert(paused(1).stock_probe)
+offers.sample("SelectionMenu",64,0)
+assert(paused(0).stock_probe_status == "awaiting_reroll")
+cards = {1,5,4}
+assert(not paused(0).stock_probe)
+cards = {4,2,1}
+assert(not paused(0).stock_probe)
+cards = {3,4,2}
+assert(not paused(0).stock_probe)
+local recovered = paused(0)
+assert(recovered.stock_probe == "Healing_Effect|Reduce_All_DS_Price|Dash_Crit_Chance")
+assert(recovered.stock_sources == "owner_resource|owner_resource|owner_resource")
+assert(paused(0).stock_probe == recovered.stock_probe)

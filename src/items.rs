@@ -77,13 +77,15 @@ pub fn reward_name(id: &str) -> Option<&'static str> {
     })
 }
 
+pub fn catalog_item(id: &str) -> Option<&'static Item> {
+    CATALOG.iter().find(|x| x.id == id)
+}
+
 pub fn name(id: &str) -> &str {
     if let Some(title) = reward_name(id) {
         return title;
     }
-    CATALOG
-        .iter()
-        .find(|x| x.id == id)
+    catalog_item(id)
         .and_then(|x| x.name.as_deref())
         .unwrap_or(id)
 }
@@ -159,7 +161,49 @@ pub struct Pick {
     score: u8,
 }
 
-struct Build {
+// Collection effects from buildmaker.ravenswatch.com. Show the count after picking.
+fn collection_bonus(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "Copy_Card" => "Set 3/3 · +25% crit DMG per other card type",
+        "Damage_Per_Vitality" => "Set 5/5 · +20% crit chance",
+        "Reduce_Primary_CD" => "Set 3/3 · +40% Power damage",
+        "Reduce_Dash_CD" => "Set 3/3 · +15% move speed",
+        "Gain_Armor_From_Talents_Rarity" => "Set 4/4 · Gain 40% of armor as DMG",
+        "Gain_Shield_From_Orbs" => "Set 5/5 · +30 DMG while shielded",
+        "Primary_Gain_Charge" => "Set 3/3 · +15% Power DMG per enemy debuff",
+        "Defensive_Gain_Charge" => "Set 3/3 · Defense gives fading +40% speed",
+        "Secondary_Gain_Charge" => "Set 3/3 · Special shocks up to 3 nearby foes",
+        "Dash_Deal_Damage" => "Set 4/4 · Lightning strikes at Dash start",
+        "Defense_To_Damage" => "Set 5/5 · +50% Defense damage",
+        "Damage_Special" => "Set 4/4 · +40% Special crit chance",
+        "Dash_Crit_Chance" => "Set 5/5 · +50% crit damage",
+        "Collection_To_Damage" => "Set 4/4 · Epic sets also grant DMG",
+        "Reduce_Defensive_CD" => "Set 3/3 · +40 armor",
+        "Damage_Power" => "Set 4/4 · +40% Power crit chance",
+        "Gain_Regeneration_On_Low_Life" => "Set 4/4 · +50 DMG while regenerating",
+        "Reroll_To_Dream_Shards" => "Set 5/5 · First reroll is free",
+        "Spawn_Consumables" => "Set 5/5 · +10 DMG, +20 Vitality, +20 armor",
+        "Armor_Per_Object" => "Set 5/5 · Rare items also grant armor",
+        "Reduce_CD_And_Buff_Ultimate" => "Set 3/3 · +40% Ultimate damage",
+        "Reduce_All_DS_Price" => "Set 5/5 · Free Sandman purchase each chapter",
+        "Increase_Shield" => "Set 4/4 · +50% shields given and received",
+        "Increase_Damage_To_Boss_And_Ignore_Resistance" => "Set 5/5 · 30% of damage bypasses armor",
+        "AP_For_Dream_Shards_Stack" => "Set 4/4 · +30% Dream Shard gains",
+        "Dash_Gain_Charge" => "Set 3/3 · Dash gives 10 shield for 6s",
+        "Damage_Attack" => "Set 4/4 · +15% Attack speed",
+        "Healing_Effect" => "Set 5/5 · +30 Vitality",
+        "Gain_Passive_Heal" => "Set 4/4 · +30 DMG at full health",
+        "Reduce_Secondary_CD" => "Set 3/3 · +40% Special damage",
+        _ => return None,
+    })
+}
+
+struct Build<'a> {
+    stacks: Option<&'a serde_json::Value>,
+    early: bool,
+    balance: Option<i64>,
+    extra_charges: bool,
+    legendary_talents: Option<usize>,
     other_cards: Option<usize>,
     attack: bool,
     dash: bool,
@@ -174,8 +218,8 @@ struct Build {
     talents: Option<u64>,
     upgradeable: Option<u64>,
 }
-impl Build {
-    fn from(row: &Row) -> Self {
+impl<'a> Build<'a> {
+    fn from(row: &'a Row) -> Self {
         let affinity = crate::heroes::identify(row)
             .filter(|hero| hero.name != "Pied Piper")
             .map(|hero| hero.affinities(row))
@@ -192,7 +236,7 @@ impl Build {
                     .as_str()
                     .map(|names| names.split('|').filter(|s| !s.trim().is_empty()).count() as u64)
             });
-        let upgradeable = row
+        let tiers = row
             .get("talent_tiers")
             .and_then(|v| v.as_str())
             .and_then(|raw| {
@@ -204,15 +248,40 @@ impl Build {
                             .trim()
                             .parse::<u8>()
                             .ok()
-                            .filter(|n| *n <= 3)
+                            .filter(|n| *n <= 4)
                     })
                     .collect::<Option<Vec<_>>>()?;
-                (Some(tiers.len() as u64) == talents)
-                    .then(|| tiers.iter().filter(|&&tier| tier < 3).count() as u64)
+                (Some(tiers.len() as u64) == talents).then_some(tiers)
             });
         Self {
+            stacks: row
+                .get("item_stacks")
+                .filter(|_| row.get("melody_seen").is_none()),
             talents,
-            upgradeable,
+            upgradeable: tiers
+                .as_ref()
+                .map(|ts| ts.iter().filter(|&&t| t < 3).count() as u64),
+            legendary_talents: tiers
+                .as_ref()
+                .map(|ts| ts.iter().filter(|&&t| t == 3).count()),
+            early: n("chapter") == Some(0.0),
+            balance: row.get("active_items").and_then(|v| v.as_str()).map(|ids| {
+                ids.split('|')
+                    .filter_map(catalog_item)
+                    .map(|i| match i.rarity.as_str() {
+                        "Legendary" => -1,
+                        "Cursed" => 1,
+                        _ => 0,
+                    })
+                    .sum()
+            }),
+            extra_charges: [
+                "Primary_Gain_Charge",
+                "Secondary_Gain_Charge",
+                "All_Abilities_Gain_Charge",
+            ]
+            .iter()
+            .any(|id| crate::coach::item(row, id)),
             other_cards: row
                 .get("active_items")
                 .and_then(serde_json::Value::as_str)
@@ -252,6 +321,123 @@ impl Build {
 
     fn score(&self, id: &'static str) -> Option<Pick> {
         let (score, reason) = match id {
+            "Extra_MO_Choice" => (
+                if self.early || self.stars == Some(0) {
+                    94
+                } else {
+                    72
+                },
+                "+2 Stars and an extra item choice",
+            ),
+            "Dash_Apply_Vulnerable" => (
+                if self.dash { 91 } else { 73 },
+                "Dash through enemies to apply Vulnerable",
+            ),
+            "Damage_Per_Cursed_Over_Legendary" => (
+                match self.balance {
+                    Some(n) if n < 0 || self.fragile => 19,
+                    Some(2..) => 95,
+                    Some(1) => 80,
+                    _ => 41,
+                },
+                "+15 DMG per Cursed, -10 armor per Legendary",
+            ),
+            "Avoid_Death_Once_Per_Chapter" => (
+                if self.fragile { 99 } else { 81 },
+                "Prevent death once per chapter",
+            ),
+            "Vitality_Per_Health_Globe" => (
+                if self.early { 84 } else { 53 },
+                "Healing Orbs build permanent Vitality",
+            ),
+            "Clamp_High_Damage" => (
+                if self.fragile { 97 } else { 78 },
+                "Cap burst damage at half your max HP",
+            ),
+            "Reduce_All_Abilities_CD" => (
+                if self.power || self.special || self.defense {
+                    93
+                } else {
+                    82
+                },
+                "Cut Power, Special and Defense cooldowns",
+            ),
+            "Temp_Dmg_Per_Health_Globe" => (
+                if self.fragile { 54 } else { 75 },
+                "Orbs add DMG until Death’s Door",
+            ),
+            "Dash_Heal_For_Damage_Taken" => (
+                if self.fragile || self.dash { 95 } else { 79 },
+                "Dash after hits to recover half the damage",
+            ),
+            "All_Abilities_Gain_Charge" => (
+                if self.power || self.special { 90 } else { 71 },
+                "Extra Power and Special charges",
+            ),
+            "Kill_Low_Life_Enemies" => (
+                if self.early { 82 } else { 68 },
+                "Finish low-health enemies and elites",
+            ),
+            "Defense_Heal" => (
+                if self.defense || self.fragile { 88 } else { 65 },
+                "Defense heals nearby heroes in combat",
+            ),
+            "Curse_Increase_Power_Damage_And_Cooldown" => (
+                if self.power { 83 } else { 36 },
+                "Double Power damage, +50% cooldown",
+            ),
+            "Curse_Increase_Special_Damage_And_Cooldown" => (
+                if self.special { 83 } else { 36 },
+                "Double Special damage, +50% cooldown",
+            ),
+            "Charge_To_Damage" => (
+                if self.extra_charges { 78 } else { 32 },
+                "Trade extra Power/Special charges for DMG",
+            ),
+            "Curse_Stack_Shard_Quest" => (
+                if self.early { 66 } else { 22 },
+                "Divert 400 shards for +50% crit chance",
+            ),
+            "Curse_Lose_Life_Gain_Damage" => (
+                if self.fragile { 5 } else { 38 },
+                "+70 DMG, lose half max HP each minute",
+            ),
+            "Curse_Life_On_Hit" => (
+                if self.attack { 80 } else { 20 },
+                "Attack lifesteal replaces orb healing",
+            ),
+            "Damage_Per_Legendary_Skill" => (
+                match self.legendary_talents {
+                    Some(3..) => 92,
+                    Some(2) => 78,
+                    Some(0) => 32,
+                    _ => 55,
+                },
+                "+10 DMG per Legendary talent",
+            ),
+            "Increase_Vitality_Reduce_Crit_Chance" => (
+                if self.fragile { 73 } else { 57 },
+                "+60 Vitality, 25% less healing",
+            ),
+            "Convert_Vitality_Into_AP" => (
+                if self.fragile { 17 } else { 55 },
+                "Vitality adds DMG but grants half the HP",
+            ),
+            "Destroy_Legendary_To_Damage" => (15, "Sacrifice all current and future Legendaries"),
+            "Double_Shard" => (
+                if self.fragile {
+                    16
+                } else if self.early {
+                    79
+                } else {
+                    45
+                },
+                "+50% shards, lose all at Death’s Door",
+            ),
+            "Dash_Intangible" => (
+                if self.dash && !self.fragile { 76 } else { 31 },
+                "Intangible Dash, take 15% more damage",
+            ),
             "Power_Up_Armor" => (if self.fragile { 95 } else { 61 }, "Increase armor"),
             "Ultimate_Gain_Charge" => (76, "Save an extra Ultimate charge"),
             "Clear_Dash_Cooldown_On_Defense" => (
@@ -436,7 +622,69 @@ impl Build {
             }
             _ => return None,
         };
+        // Standard collection sizes. A melody can change the requirement.
+        // https://ravenswatch.wiki.gg/wiki/Magical_Objects
+        if let Some(count) = self.stacks.and_then(|s| s.get(id)).and_then(|v| v.as_u64())
+            && let Some(item) = catalog_item(id)
+            && matches!(
+                (item.rarity.as_str(), count),
+                ("Common", 4) | ("Rare", 3) | ("Epic", 2)
+            )
+        {
+            return Some(Pick {
+                id,
+                score: (score + 24).min(99),
+                reason: collection_bonus(id).unwrap_or(reason),
+            });
+        }
         Some(Pick { id, score, reason })
+    }
+}
+
+pub fn single(row: &Row, id: &str) -> Option<(&'static str, &'static str)> {
+    let item = catalog_item(id)?;
+    if item.rarity == "Powerups" {
+        return None;
+    }
+    let build = Build::from(row);
+    let pick = build.score(&item.id)?;
+    let action = if pick.score >= 50 {
+        "Take"
+    } else if build.stars.is_some_and(|stars| stars > 0) {
+        "Consider reroll"
+    } else if item.rarity == "Cursed" {
+        "Skip"
+    } else {
+        "Take"
+    };
+    Some((action, pick.reason))
+}
+
+pub fn coverage() {
+    let empty = Row::new();
+    let base = Build::from(&empty);
+    let mut row = Row::new();
+    row.insert("active_items".into(), "".into());
+    let known = Build::from(&row);
+    for rarity in ["Common", "Rare", "Epic", "Legendary", "Cursed", "Powerups"] {
+        let mut missing = vec![];
+        let mut conditional = vec![];
+        let mut total = 0;
+        for item in CATALOG.iter().filter(|x| x.rarity == rarity) {
+            total += 1;
+            if known.score(&item.id).is_none() {
+                missing.push(item.id.as_str());
+            } else if base.score(&item.id).is_none() {
+                conditional.push(name(&item.id));
+            }
+        }
+        println!("{rarity}: {}/{total} rules", total - missing.len());
+        if !conditional.is_empty() {
+            println!("  Requires inventory: {}", conditional.join(", "));
+        }
+        if !missing.is_empty() {
+            println!("  Unranked: {}", missing.join(", "));
+        }
     }
 }
 
@@ -486,6 +734,69 @@ pub fn winner(picks: &[Pick]) -> Option<&Pick> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn catalog_has_rules_for_every_object() {
+        let row = json!({"active_items":""});
+        let build = Build::from(row.as_object().unwrap());
+        let objects: Vec<_> = CATALOG
+            .iter()
+            .filter(|item| item.rarity != "Powerups")
+            .collect();
+        assert_eq!(objects.len(), 58);
+        for item in objects {
+            assert!(build.score(&item.id).is_some(), "{}", item.id);
+        }
+    }
+
+    #[test]
+    fn all_collection_reasons_match_their_rarity() {
+        for item in CATALOG.iter() {
+            let prefix = match item.rarity.as_str() {
+                "Common" => "Set 5/5 · ",
+                "Rare" => "Set 4/4 · ",
+                "Epic" => "Set 3/3 · ",
+                _ => continue,
+            };
+            assert!(
+                collection_bonus(&item.id).unwrap().starts_with(prefix),
+                "{}",
+                item.id
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_last_copy_gets_a_collection_bonus() {
+        for (id, needed) in [
+            ("Reduce_All_DS_Price", 5),
+            ("Damage_Attack", 4),
+            ("Reduce_Primary_CD", 3),
+        ] {
+            let score = |copies, melody| {
+                let mut row = json!({"item_stacks":{(id):copies}});
+                if melody {
+                    row["melody_seen"] = json!(true);
+                }
+                Build::from(row.as_object().unwrap())
+                    .score(id)
+                    .unwrap()
+                    .score
+            };
+            let base = score(needed - 2, false);
+            assert!(score(needed - 1, false) > base);
+            assert_eq!(score(needed, false), base);
+            assert_eq!(score(needed - 1, true), base);
+        }
+    }
+
+    #[test]
+    fn ultimate_does_not_hide_legendary_talents_or_count_as_one() {
+        let row = json!({"talent_count":4,"talent_tiers":"A=3 | B=3 | C=1 | Ultimate=4"});
+        let build = Build::from(row.as_object().unwrap());
+        assert_eq!(build.legendary_talents, Some(2));
+        assert_eq!(build.upgradeable, Some(1));
+    }
+
     #[test]
     fn joker_requires_inventory_and_counts_distinct_card_types() {
         let mut r = json!({});

@@ -146,6 +146,15 @@ function M.attach(row)
         row.shop_purchases = s.purchases or 0
         row.shop_last_article, row.shop_last_price = s.last_purchase, s.last_price
     end
+    -- Stars are shared. Only attribute a spend to an item menu observed
+    -- both before and after the counter change.
+    if saved and row.selection_kind == "item_or_reward" and row.item_menu == 1
+        and row.skill_menu ~= 1 and row.rerolls then
+        if s.item_rolls == saved.rolls and row.rerolls < saved.rolls then
+            saved.rolls = row.rerolls
+        end
+        s.item_rolls = row.rerolls
+    end
     if s.batch then
         s.cards, s.rolls, s.stage = s.batch, row.rerolls, classify(s.batch, row.talent_count)
         s.batch, s.cached = nil, false

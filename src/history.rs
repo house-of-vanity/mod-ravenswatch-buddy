@@ -36,9 +36,13 @@ impl Vitals {
 // Observed dialogue aliases. Preserve the scenario key for cross-run checks.
 pub fn scenario_name(id: &str) -> Option<&'static str> {
     match id {
+        "Refugee_Scenario_Child_3" => Some("Lise"),
+        "Refugee_Scenario_Old_Woman_1" => Some("Shoe Lady"),
         "Refugee_Scenario_Old_Woman_2" => Some("Wandering Crone"),
+        "Refugee_Scenario_Woman_1" => Some("Fedelma"),
         "Refugee_Scenario_Woman_2" => Some("Elaine"),
         "Refugee_Scenario_Man_2" => Some("Wayland"),
+        "Refugee_Scenario_Man_3" => Some("Victor"),
         _ => None,
     }
 }
@@ -232,7 +236,9 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             {
                 write!(out, "  {amount}")?;
             }
-            if let Some(q) = string(quality) {
+            if action == "Camp" && string(quality) == Some("failed") {
+                write!(out, "  (closed without choosing)")?;
+            } else if let Some(q) = string(quality) {
                 write!(out, "  ({q})")?
             }
             if matches!(action, "Corpse" | "Camp")
@@ -408,4 +414,18 @@ fn activities_keep_payouts_separate_from_timers_and_failed_rewards() {
     assert_eq!(text.matches("155 shards").count(), 1);
     assert!(text.contains("100 shards") && !text.contains("199 shards"));
     assert!(text.contains("Wayland  [Refugee_Scenario_Man_2]"));
+}
+
+#[test]
+fn camp_dialogue_can_be_revisited_after_closing() {
+    let line = serde_json::json!({"version":1,"elapsed_ms":5000,"snapshot":{"status":"fresh","data":{
+        "choice_1_event":"event_end","choice_1_serial":1,"choice_1_type":"refugee","choice_1_event_name":"Refugee_Scenario_Woman_1","choice_1_status":"failed",
+        "choice_2_event":"event_end","choice_2_serial":2,"choice_2_type":"refugee","choice_2_event_name":"Refugee_Scenario_Woman_1","choice_2_status":"success"
+    }}});
+    let mut out = vec![];
+    run(line.to_string().as_bytes(), &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("Camp  Fedelma").count(), 2);
+    assert_eq!(text.matches("closed without choosing").count(), 1);
+    assert!(text.contains("(success)"));
 }

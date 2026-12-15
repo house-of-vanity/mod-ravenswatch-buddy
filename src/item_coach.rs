@@ -118,16 +118,17 @@ pub fn reward_names(row: &Row) -> Option<String> {
 pub fn reward_pick(row: &Row) -> Option<Advice> {
     let ids = reward_ids(row)?;
     if let [id] = ids.as_slice() {
-        let (title, detail) = match id.as_str() {
-            "Temp_Dmg_Per_Health_Globe" => {
-                ("Take · Hungry Grass", "Orbs add DMG until Death’s Door")
-            }
-            "Copy_Card" => ("Joker Card", "Copies the other card types you own"),
-            _ => return None,
-        };
+        let (action, reason) = crate::items::single(row, id).or_else(|| {
+            (id == "Copy_Card").then_some(("", "Copies the other card types you own"))
+        })?;
+        let name = crate::items::name(id);
         return Some(Advice {
-            title: title.into(),
-            detail: detail.into(),
+            title: if action.is_empty() {
+                name.into()
+            } else {
+                format!("{action} · {name}")
+            },
+            detail: reason.into(),
         });
     }
     ranked_pick(row, &ids)
@@ -202,6 +203,31 @@ mod tests {
         assert!(later.detail.contains("Pick talents first"));
         row["selection_blocked"] = json!(true);
         assert!(advice(&row).is_none());
+    }
+
+    #[test]
+    fn mini_boss_rewards_change_with_the_build() {
+        let mut r = json!({"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource|owner_resource|owner_resource",
+            "stock_probe":"Damage_Per_Cursed_Over_Legendary|Dash_Apply_Vulnerable|Extra_MO_Choice",
+            "chapter":0,"rerolls":1});
+        let read = |r: &Value| recommend(r.as_object().unwrap()).unwrap().title;
+        assert_eq!(read(&r), "Pick 3  ·  Tamatebako");
+        r["active_items"] = json!("Double_Shard|Curse_Life_On_Hit");
+        assert_eq!(read(&r), "Pick 1  ·  Oni Mask");
+        r["active_items"] = json!("Double_Shard|Curse_Life_On_Hit|Ultimate_Gain_Charge");
+        assert_eq!(read(&r), "Pick 3  ·  Tamatebako");
+    }
+
+    #[test]
+    fn dangerous_single_reward_checks_stars() {
+        let mut r = json!({"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource",
+            "stock_probe":"Curse_Lose_Life_Gain_Damage","rerolls":0,"revives":0});
+        let read = |r: &Value| recommend(r.as_object().unwrap()).unwrap().title;
+        assert_eq!(read(&r), "Skip · Mad Hat");
+        r["rerolls"] = json!(1);
+        assert_eq!(read(&r), "Consider reroll · Mad Hat");
     }
 
     #[test]

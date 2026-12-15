@@ -59,3 +59,13 @@ printf '%s\n' '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data"
 "$bin" coverage "$tmp/replay" | grep -q 'single offer.*Hungry Grass'
 "$bin" choices "$tmp/replay" --advice | grep -q 'Take · Hungry Grass'
 echo "Single reward coverage passed"
+
+printf 's\toverlay.rows\t[{"grant_history":"first_chapter","grant_observer":true,"grant_totals":"Damage_Attack=2|Damage_Power=1|Power_Up_Sandman_Minor_Reroll=1","item_registrations":4}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
+"$bin" inspect --state "$state" >"$tmp/replay"
+grep -q '"active_items":"Damage_Attack|Damage_Power"' "$tmp/replay"
+grep -q '"item_stacks":{"Damage_Attack":2,"Damage_Power":1}' "$tmp/replay"
+"$bin" rank-items "$tmp/replay" 'Golden Egg' 'Joker Card' >"$state"
+grep -q '^Joker Card' <(head -1 "$state")
+"$bin" item-coverage >"$state"
+grep -q '^Cursed: 14/14 rules' "$state"
+echo "Inventory and item scoring passed"

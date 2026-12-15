@@ -13,12 +13,16 @@ An offline SteamOS overlay for Ravenswatch. It shows hero stats and recommends t
 
 The overlay reads hero ranks automatically when there is one save profile. To override a rank, prefix Steam launch options with `RW_BUDDY_<HERO>_RANK=N`, for example `RW_BUDDY_SCARLET_RANK=5`. Use uppercase names with underscores, `PIPER` for Pied Piper, and `KINTARO` for Kintarō. Use hero rank, independent of the current run level.
 
+## Resuming a run
+
+Buddy reads the saved inventory automatically when a single profile matches your hero, chapter, level and starting shards. It adds new pickups as you play. If the inventory is uncertain, Buddy skips advice that depends on ownership. It never writes to the save.
+
 ## Optional recording
 
 Prefix the Steam launch options with `RW_BUDDY_RECORD=1` to save run history. Recordings default to `~/.local/state/ravenswatch-overlay/recordings/`. Review a recording with these commands.
 
 - `./ravenswatch-buddy history <recording.jsonl>` lists picks, purchases, and encounters.
-- `./ravenswatch-buddy choices <recording.jsonl>` shows offers and rerolls. Add `--advice` to recalculate suggestions. Shop pools may include hidden items.
+- `./ravenswatch-buddy choices <recording.jsonl>` shows offers and rerolls. Add `--advice` to recalculate suggestions. For an older recording that starts at a checkpoint, add `--checkpoint <Profile_1.ob>` with the matching save. Shop pools may include hidden items.
 - `./ravenswatch-buddy coverage <recording.jsonl>` lists menu openings, missing offers and later outcomes.
 - `./ravenswatch-buddy audit <recording.jsonl>` checks offers and estimated prices against recorded picks and purchases.
 
