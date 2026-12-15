@@ -6,7 +6,7 @@ trap 'rm -f "$tmp/state" "$tmp/run" "$tmp/replay"; rmdir "$tmp"' EXIT
 state="$tmp/state"
 run="$tmp/run"
 "$bin" inspect --state "$state" | grep -q '"status":"missing"'
-printf 's\toverlay.rows\t[{"hp":42}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
+printf 's\toverlay.rows\t[{"hp":42,"damage":101,"combat_run":1,"dealt_power":100,"enemy_damage_power":100,"enemy_hits_power":4,"dealt_other":1,"scenery_damage":1}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
 "$bin" record "$run" --state "$state" --seconds 2 &
 pid=$!
 for _ in {1..50}; do
@@ -21,6 +21,9 @@ grep -q '"hp":42' "$run"
 grep -q '"status":"inactive"' "$run"
 "$bin" replay "$run" --instant >"$tmp/replay"
 cmp "$run" "$tmp/replay"
+report=$("$bin" damage "$run")
+grep -q 'Recorded 101 · Game total 101' <<<"$report"
+grep -q 'power .*100.0%' <<<"$report"
 if "$bin" record "$run" --state "$state" --seconds 1 2>/dev/null; then exit 1; fi
 cmp "$run" "$tmp/replay"
 echo "Record and replay passed"
@@ -69,3 +72,11 @@ grep -q '^Joker Card' <(head -1 "$state")
 "$bin" item-coverage >"$state"
 grep -q '^Cursed: 14/14 rules' "$state"
 echo "Inventory and item scoring passed"
+
+printf '%s\n' '{"status":"fresh","data":{"combat_run":1,"hero_name":"Juliet","held_talents":"AttackBurst","dealt_power":5700,"enemy_damage_power":5700,"enemy_hits_power":57,"recent_damage_power":5700,"recent_hits_power":57,"recent_burst_power":300,"dealt_attack":4300,"enemy_damage_attack":4300,"enemy_hits_attack":43,"recent_damage_attack":4300,"recent_hits_attack":43,"recent_burst_attack":200}}' >"$state"
+"$bin" rank-items "$state" Damage_Attack Damage_Power >"$tmp/replay"
+head -1 "$tmp/replay" | grep -q '^King of Clubs Card.*57% of recent enemy damage'
+printf '%s\n' '{"status":"fresh","data":{"completed_melodies":"Lucky_Hans_Melody","grant_history":"first_chapter","grant_observer":true,"grant_totals":"Reduce_Dash_CD=1","item_registrations":1}}' >"$state"
+"$bin" rank-items "$state" Reduce_Dash_CD Reduce_All_DS_Price >"$tmp/replay"
+head -1 "$tmp/replay" | grep -Fq 'Set 2/2 · +15% move speed'
+echo "Playstyle and melody advice passed"

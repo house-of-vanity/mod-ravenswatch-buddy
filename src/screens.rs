@@ -1,4 +1,5 @@
 use crate::coach::{Advice, Row};
+use crate::melodies::Melody;
 use serde_json::Value;
 
 pub enum Screen {
@@ -59,12 +60,17 @@ pub fn classify(row: &Row) -> Screen {
             "Magic Mirror · Duplicate",
             if risky {
                 "Favor defensive copies if offered"
+            } else if Melody::LuckyHans.completed(row) {
+                "Lucky Hans · Sets need 4 Common, 3 Rare or 2 Epic copies"
             } else {
                 "Compare the next set bonus with the shard cost"
             },
         );
     }
     if class == Some("SandmanMenu") || flag("shop") {
+        if Melody::Sheherazad.completed(row) {
+            return hint("Sandman · Sheherazad", Melody::Sheherazad.info().effect);
+        }
         return Screen::Normal;
     }
     if flag("skill_menu")
@@ -92,15 +98,24 @@ pub fn classify(row: &Row) -> Screen {
         return Screen::Normal;
     }
     if class != Some("SelectionMenu") && !flag("item_menu") {
+        if class.is_none()
+            && text("selection_kind").is_none()
+            && let Some(melody) = text("melody_notice")
+                .and_then(Melody::parse)
+                .filter(|m| m.completed(row))
+        {
+            let info = melody.info();
+            return hint(info.name, info.effect);
+        }
         return Screen::Normal;
     }
     if text("stock_probe_status") == Some("awaiting_reroll") {
         return Screen::Blocked;
     }
-    let context = text("selection_context")
+    let source = text("selection_context")
         .or_else(|| text("interaction_source"))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+        .unwrap_or_default();
+    let context = source.to_ascii_lowercase();
     let trade = if risky {
         "Avoid health costs. Protect your core talents"
     } else if no_rolls {
@@ -147,15 +162,64 @@ pub fn classify(row: &Row) -> Screen {
         return hint("Wishing Well", "No verified pick");
     }
     if context.contains("melody") || context == "harpe" {
-        return hint("Melody", "Check which bonus you would replace");
+        // A recent harp event can linger when the next item menu opens.
+        if crate::item_coach::verified_ids(row).is_some() {
+            return Screen::Normal;
+        }
+        if let Some(melody) = text("melody_notice")
+            .and_then(Melody::parse)
+            .or_else(|| Melody::parse(source))
+            .filter(|m| m.completed(row))
+        {
+            let info = melody.info();
+            return hint(info.name, info.effect);
+        }
+        // A newly started melody may still be hidden in the game.
+        return hint(
+            "Melody",
+            if crate::melodies::at_limit(row) {
+                "Three melodies complete · Extra notes grant XP"
+            } else {
+                "Collect notes to complete the melody"
+            },
+        );
     }
     if context.contains("hourglass") {
         return hint(
             "Hourglass of Dreams",
-            "Check the rewards saved from the previous chapter",
+            if Melody::Otohime.completed(row) {
+                "Otohime · The hourglass empties 25% slower"
+            } else if Melody::Hansel.completed(row) {
+                "Awakening grants +8 DMG every 20s but costs rewards"
+            } else {
+                "Check the rewards saved from the previous chapter"
+            },
         );
     }
     if context.contains("fountain") || context.contains("sacrificial_idol") {
+        if Melody::Lady.completed(row)
+            && (context.contains("health_fountain")
+                || context.contains("healing_fountain")
+                || context.contains("sacrificial_idol"))
+        {
+            return hint(
+                "Lady of the Lake",
+                if context.contains("idol") {
+                    "Double DMG reward · Check the health cost"
+                } else {
+                    "Double Vitality from this fountain"
+                },
+            );
+        }
+        if !risky
+            && Melody::Galahad.completed(row)
+            && (context.contains("health_fountain") || context.contains("healing_fountain"))
+        {
+            return hint(
+                "Galahad",
+                "Full heal at dawn and dusk · Save the fountain if safe",
+            );
+        }
         return hint("Fountain", trade);
     }
     if context.contains("quest") {
@@ -181,6 +245,30 @@ pub fn classify(row: &Row) -> Screen {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn only_completed_melodies_change_contextual_hints() {
+        for (context, melody, effect) in [
+            ("Hourglass_Of_Dreams", "Otohime_Melody", "25% slower"),
+            ("sacrificial_idol", "Lady_Of_The_Lake_Melody", "Double DMG"),
+            (
+                "healing_fountain",
+                "Lady_Of_The_Lake_Melody",
+                "Double Vitality",
+            ),
+            ("mirror", "Lucky_Hans_Melody", "2 Epic"),
+        ] {
+            let mut row = json!({"selection_screen":if context=="mirror" {"MagicMirrorMenu"}else{"SelectionMenu"},
+                "selection_context":context,"pending_melody":melody});
+            let detail = |r: &Value| match classify(r.as_object().unwrap()) {
+                Screen::Hint(a) => a.detail,
+                _ => panic!("missing hint"),
+            };
+            assert!(!detail(&row).contains(effect));
+            row["completed_melodies"] = json!(melody);
+            assert!(detail(&row).contains(effect));
+        }
+    }
+
     #[test]
     fn well_ranks_verified_rewards_only() {
         let mut r = json!({"selection_screen":"SelectionMenu","item_menu":1,
@@ -232,5 +320,79 @@ mod tests {
         old["choice_2_event"] = json!("ui:close");
         old["choice_2_class"] = json!("MagicMirrorMenu");
         assert_eq!(title(&old), "normal");
+    }
+
+    #[test]
+    fn melody_completion_hints_are_exact_and_do_not_displace_offers() {
+        for (id, name, notes) in [
+            ("Fairy_Godmother", "Fairy Godmother", 4),
+            ("Galahad", "Galahad", 4),
+            ("Lady_Of_The_Lake", "Lady of the Lake", 4),
+            ("Turtle", "Tortoise", 4),
+            ("Hansel_&_Gretel", "Hansel and Gretel", 5),
+            ("Merry_Men", "Merry Men", 5),
+            ("The_Goose_Girl", "The Goose Girl", 5),
+            ("The_Tailor", "The Little Tailor", 5),
+            ("Long_John_Silver", "Long John Silver", 6),
+            ("Lucky_Hans", "Lucky Hans", 6),
+            ("Otohime", "Otohime", 6),
+            ("Sherazade", "Sheherazad", 6),
+        ] {
+            let id = format!("{id}_Melody");
+            let mut r = json!({"selection_screen":"SelectionMenu","selection_context":id,"pending_melody":id});
+            let screen = |v: &Value| classify(v.as_object().unwrap());
+            assert!(matches!(screen(&r),Screen::Hint(a) if a.title=="Melody"));
+            r["completed_melodies"] = json!(id);
+            assert_eq!(Melody::parse(&id).unwrap().info().notes, notes);
+            assert!(matches!(screen(&r),Screen::Hint(a) if a.title==name));
+            r["item_menu"] = json!(1);
+            r["selection_kind"] = json!("item_or_reward");
+            r["stock_sources"] = json!("owner_resource|owner_resource");
+            r["stock_probe"] = json!("Damage_Attack|Damage_Power");
+            assert!(matches!(screen(&r), Screen::Normal));
+        }
+    }
+
+    #[test]
+    fn completion_notice_survives_the_next_start_but_yields_to_choices() {
+        let mut r = json!({"melody_notice":"Merry_Men_Melody","completed_melodies":"Merry_Men_Melody",
+            "pending_melody":"Sherazade_Melody"});
+        let screen = |v: &Value| classify(v.as_object().unwrap());
+        assert!(matches!(screen(&r), Screen::Hint(a) if a.title=="Merry Men"));
+        r["skill_menu"] = json!(1);
+        assert!(matches!(screen(&r), Screen::Normal));
+        r["skill_menu"] = json!(0);
+        r["completed_melodies"] = json!("Unknown_Melody");
+        assert!(matches!(screen(&r), Screen::Normal));
+    }
+
+    #[test]
+    fn distinct_melodies_only_and_no_hidden_shop_inventory() {
+        let mut r = json!({"selection_screen":"SelectionMenu","selection_context":"harpe",
+            "completed_melodies":"Turtle_Melody|Tortoise_Melody|Unknown_Melody|Otohime_Melody"});
+        let screen = |v: &Value| classify(v.as_object().unwrap());
+        assert!(matches!(screen(&r),Screen::Hint(a) if !a.detail.contains("XP")));
+        r["completed_melodies"] = json!("Turtle_Melody|Otohime_Melody|Sherazade_Melody");
+        assert!(matches!(screen(&r),Screen::Hint(a) if a.detail.contains("XP")));
+        r["selection_screen"] = json!("SandmanMenu");
+        assert!(
+            matches!(screen(&r),Screen::Hint(a) if a.detail=="Sandman Dreams restock once after purchase")
+        );
+        r["selection_blocked"] = json!(true);
+        assert!(matches!(screen(&r), Screen::Blocked));
+    }
+
+    #[test]
+    fn goose_girl_can_flip_a_close_grimoire_pick_but_preserves_amount_and_safety() {
+        let mut r = json!({"selection_screen":"SelectionMenu","selection_kind":"item_or_reward","item_menu":1,
+            "stock_probe":"Power_Up_Grimoire_Crit_Chance_Low|Power_Up_Grimoire_Damage_Low|Power_Up_Grimoire_Armor_Low",
+            "stock_sources":"owner_resource|owner_resource|owner_resource","pending_melody":"Goose_Girl_Melody"});
+        let advice = |v: &Value| crate::item_coach::room_pick(v.as_object().unwrap()).unwrap();
+        assert!(advice(&r).title.contains("Luck"));
+        r["completed_melodies"] = json!("Goose_Girl_Melody");
+        assert!(advice(&r).title.contains("War"));
+        assert_eq!(advice(&r).detail, "+6 DMG · Also boosts Goose Girl wind");
+        r["revives"] = json!(0);
+        assert!(advice(&r).title.contains("Protection"));
     }
 }

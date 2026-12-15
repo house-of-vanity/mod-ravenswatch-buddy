@@ -66,7 +66,10 @@ pub fn room_pick(row: &Row) -> Option<Advice> {
     let picks = crate::items::rank(row, &ids).ok()?;
     let best = crate::items::winner(&picks)?;
     let amount = crate::items::reward_amount(best.id)?;
-    let detail = if room == "Astral" && best.id.contains("_Reroll_") {
+    let detail = if (room == "Astral" && best.id.contains("_Reroll_"))
+        || (best.id.starts_with("Power_Up_Grimoire_Damage_")
+            && crate::melodies::Melody::GooseGirl.completed(row))
+    {
         format!("{amount} · {}", best.reason)
     } else if room == "Astral"
         && best.id.contains("_Upgrade_Talents_")
@@ -120,7 +123,7 @@ pub fn reward_pick(row: &Row) -> Option<Advice> {
     let ids = reward_ids(row)?;
     if let [id] = ids.as_slice() {
         let (action, reason) = crate::items::single(row, id).or_else(|| {
-            (id == "Copy_Card").then_some(("", "Copies the other card types you own"))
+            (id == "Copy_Card").then(|| ("", "Copies the other card types you own".to_string()))
         })?;
         let name = crate::items::name(id);
         return Some(Advice {
@@ -130,7 +133,7 @@ pub fn reward_pick(row: &Row) -> Option<Advice> {
             } else {
                 format!("{action} · {name}")
             },
-            detail: reason.into(),
+            detail: reason,
         });
     }
     ranked_pick(row, &ids)
@@ -138,7 +141,7 @@ pub fn reward_pick(row: &Row) -> Option<Advice> {
 
 pub fn tied_cards(tied: &[crate::items::Pick]) -> Option<[crate::coach::Card; 2]> {
     let [a, b] = tied else { return None };
-    Some([a, b].map(|p| crate::coach::Card::new(crate::items::name(p.id), p.reason)))
+    Some([a, b].map(|p| crate::coach::Card::new(crate::items::name(p.id), &p.reason)))
 }
 
 fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
@@ -175,7 +178,7 @@ fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
     Some(Advice {
         pair: None,
         title: format!("Pick {slot}  ·  {}", crate::items::name(best.id)),
-        detail: best.reason.into(),
+        detail: best.reason.clone(),
     })
 }
 

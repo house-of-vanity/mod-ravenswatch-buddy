@@ -1,4 +1,5 @@
 use crate::inventory::{Catalog, Item};
+use crate::melodies::Melody;
 use crate::{
     Result,
     coach::{Row, owned},
@@ -157,55 +158,77 @@ fn resolve(label: &str) -> Option<&'static str> {
 #[derive(Debug)]
 pub struct Pick {
     pub id: &'static str,
-    pub reason: &'static str,
+    pub reason: String,
     score: u8,
 }
 
-// Collection effects from buildmaker.ravenswatch.com. Show the count after picking.
+fn set_size(rarity: &str, lucky: bool) -> Option<u64> {
+    let count = match rarity {
+        "Common" => 5,
+        "Rare" => 4,
+        "Epic" => 3,
+        _ => return None,
+    };
+    Some(count - u64::from(lucky))
+}
+
+// Collection effects from buildmaker.ravenswatch.com.
 fn collection_bonus(id: &str) -> Option<&'static str> {
     Some(match id {
-        "Copy_Card" => "Set 3/3 · +25% crit DMG per other card type",
-        "Damage_Per_Vitality" => "Set 5/5 · +20% crit chance",
-        "Reduce_Primary_CD" => "Set 3/3 · +40% Power damage",
-        "Reduce_Dash_CD" => "Set 3/3 · +15% move speed",
-        "Gain_Armor_From_Talents_Rarity" => "Set 4/4 · Gain 40% of armor as DMG",
-        "Gain_Shield_From_Orbs" => "Set 5/5 · +30 DMG while shielded",
-        "Primary_Gain_Charge" => "Set 3/3 · +15% Power DMG per enemy debuff",
-        "Defensive_Gain_Charge" => "Set 3/3 · Defense gives fading +40% speed",
-        "Secondary_Gain_Charge" => "Set 3/3 · Special shocks up to 3 nearby foes",
-        "Dash_Deal_Damage" => "Set 4/4 · Lightning strikes at Dash start",
-        "Defense_To_Damage" => "Set 5/5 · +50% Defense damage",
-        "Damage_Special" => "Set 4/4 · +40% Special crit chance",
-        "Dash_Crit_Chance" => "Set 5/5 · +50% crit damage",
-        "Collection_To_Damage" => "Set 4/4 · Epic sets also grant DMG",
-        "Reduce_Defensive_CD" => "Set 3/3 · +40 armor",
-        "Damage_Power" => "Set 4/4 · +40% Power crit chance",
-        "Gain_Regeneration_On_Low_Life" => "Set 4/4 · +50 DMG while regenerating",
-        "Reroll_To_Dream_Shards" => "Set 5/5 · First reroll is free",
-        "Spawn_Consumables" => "Set 5/5 · +10 DMG, +20 Vitality, +20 armor",
-        "Armor_Per_Object" => "Set 5/5 · Rare items also grant armor",
-        "Reduce_CD_And_Buff_Ultimate" => "Set 3/3 · +40% Ultimate damage",
-        "Reduce_All_DS_Price" => "Set 5/5 · Free Sandman purchase each chapter",
-        "Increase_Shield" => "Set 4/4 · +50% shields given and received",
-        "Increase_Damage_To_Boss_And_Ignore_Resistance" => "Set 5/5 · 30% of damage bypasses armor",
-        "AP_For_Dream_Shards_Stack" => "Set 4/4 · +30% Dream Shard gains",
-        "Dash_Gain_Charge" => "Set 3/3 · Dash gives 10 shield for 6s",
-        "Damage_Attack" => "Set 4/4 · +15% Attack speed",
-        "Healing_Effect" => "Set 5/5 · +30 Vitality",
-        "Gain_Passive_Heal" => "Set 4/4 · +30 DMG at full health",
-        "Reduce_Secondary_CD" => "Set 3/3 · +40% Special damage",
+        "Copy_Card" => "+25% crit DMG per other card type",
+        "Damage_Per_Vitality" => "+20% crit chance",
+        "Reduce_Primary_CD" => "+40% Power damage",
+        "Reduce_Dash_CD" => "+15% move speed",
+        "Gain_Armor_From_Talents_Rarity" => "Gain 40% of armor as DMG",
+        "Gain_Shield_From_Orbs" => "+30 DMG while shielded",
+        "Primary_Gain_Charge" => "+15% Power DMG per enemy debuff",
+        "Defensive_Gain_Charge" => "Defense gives fading +40% speed",
+        "Secondary_Gain_Charge" => "Special shocks up to 3 nearby foes",
+        "Dash_Deal_Damage" => "Lightning strikes at Dash start",
+        "Defense_To_Damage" => "+50% Defense damage",
+        "Damage_Special" => "+40% Special crit chance",
+        "Dash_Crit_Chance" => "+50% crit damage",
+        "Collection_To_Damage" => "Epic sets also grant DMG",
+        "Reduce_Defensive_CD" => "+40 armor",
+        "Damage_Power" => "+40% Power crit chance",
+        "Gain_Regeneration_On_Low_Life" => "+50 DMG while regenerating",
+        "Reroll_To_Dream_Shards" => "First reroll is free",
+        "Spawn_Consumables" => "+10 DMG, +20 Vitality, +20 armor",
+        "Armor_Per_Object" => "Rare items also grant armor",
+        "Reduce_CD_And_Buff_Ultimate" => "+40% Ultimate damage",
+        "Reduce_All_DS_Price" => "Free Sandman purchase each chapter",
+        "Increase_Shield" => "+50% shields given and received",
+        "Increase_Damage_To_Boss_And_Ignore_Resistance" => "30% of damage bypasses armor",
+        "AP_For_Dream_Shards_Stack" => "+30% Dream Shard gains",
+        "Dash_Gain_Charge" => "Dash gives 10 shield for 6s",
+        "Damage_Attack" => "+15% Attack speed",
+        "Healing_Effect" => "+30 Vitality",
+        "Gain_Passive_Heal" => "+30 DMG at full health",
+        "Reduce_Secondary_CD" => "+40% Special damage",
         _ => return None,
     })
 }
 
 struct Build<'a> {
-    stacks: Option<&'a serde_json::Value>,
+    row: &'a Row,
+    stacks: Option<&'a Row>,
+    doubled: Vec<String>,
+    uncertain_set_size: bool,
+    lucky: bool,
+    wind: bool,
+    fast: bool,
+    upcoming_consumable: bool,
+    focus: Option<crate::combat::Focus>,
     early: bool,
+    late: bool,
     balance: Option<i64>,
     extra_charges: bool,
     legendary_talents: Option<usize>,
     other_cards: Option<usize>,
     attack: bool,
+    volcanic_shots: Option<u8>,
+    speed_talent: bool,
+    healing_burst: bool,
     dash: bool,
     power: bool,
     special: bool,
@@ -220,7 +243,9 @@ struct Build<'a> {
 }
 impl<'a> Build<'a> {
     fn from(row: &'a Row) -> Self {
-        let affinity = crate::heroes::identify(row)
+        let hero = crate::heroes::identify(row);
+        let volcanic_shots = hero.and_then(|hero| hero.volcanic_shots(row));
+        let affinity = hero
             .filter(|hero| hero.name != "Pied Piper")
             .map(|hero| hero.affinities(row))
             .unwrap_or_default();
@@ -253,10 +278,35 @@ impl<'a> Build<'a> {
                     .collect::<Option<Vec<_>>>()?;
                 (Some(tiers.len() as u64) == talents).then_some(tiers)
             });
+        let lucky = Melody::LuckyHans.completed(row);
+        let focus = crate::combat::focus(row);
+        let doubled = if row.get("keyed_chest_inferred").and_then(|v| v.as_bool()) == Some(true)
+            && n("hero_count") == Some(1.)
+            && row.get("stock_probe_status").and_then(|v| v.as_str()) == Some("sampled")
+        {
+            crate::item_coach::verified_ids(row)
+                .filter(|ids| {
+                    ids.len() >= 3
+                        && ids.iter().all(|id| {
+                            catalog_item(id)
+                                .is_some_and(|item| set_size(&item.rarity, lucky).is_some())
+                        })
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Self {
-            stacks: row
-                .get("item_stacks")
-                .filter(|_| row.get("melody_seen").is_none()),
+            lucky,
+            wind: Melody::GooseGirl.completed(row),
+            fast: Melody::Tortoise.completed(row),
+            upcoming_consumable: Melody::Tailor.completed(row)
+                && matches!(row.get("level").and_then(|v| v.as_u64()), Some(6..=9)),
+            focus,
+            row,
+            stacks: row.get("item_stacks").and_then(|v| v.as_object()),
+            doubled,
+            uncertain_set_size: !lucky && row.contains_key("melody_seen"),
             talents,
             upgradeable: tiers
                 .as_ref()
@@ -265,6 +315,7 @@ impl<'a> Build<'a> {
                 .as_ref()
                 .map(|ts| ts.iter().filter(|&&t| t == 3).count()),
             early: n("chapter") == Some(0.0),
+            late: n("chapter").is_some_and(|c| c >= 2.),
             balance: row.get("active_items").and_then(|v| v.as_str()).map(|ids| {
                 ids.split('|')
                     .filter_map(catalog_item)
@@ -296,6 +347,9 @@ impl<'a> Build<'a> {
                     .filter(|id| crate::coach::item(row, id))
                     .count()
                 }),
+            volcanic_shots,
+            speed_talent: hero.is_some_and(|h| h.attack_speed_talent(row)),
+            healing_burst: volcanic_shots.is_some() && crate::heroes::attack_lifesteal(row),
             attack: affinity.contains("Attack") || has(&["Ghost Notes", "Chorus", "Low Notes"]),
             dash: affinity.contains("Dash") || has(&["Spinning Solo", "Music of the Spheres"]),
             power: affinity.contains("Power")
@@ -316,6 +370,40 @@ impl<'a> Build<'a> {
                 || has(&["Spinning Solo"])
                 || n("crit_chance").is_some_and(|v| v > 0.25),
             stars: row.get("rerolls").and_then(|v| v.as_u64()),
+        }
+    }
+
+    fn lotus(&self) -> Option<(u8, String)> {
+        let row = self.row;
+        let ace_set = row
+            .get("item_stacks")
+            .and_then(|v| v.get("Damage_Attack"))
+            .and_then(|v| v.as_u64())
+            .is_some_and(|copies| copies >= if self.lucky { 3 } else { 4 });
+        if let Some(shots) = self.volcanic_shots {
+            let dash = row
+                .get("cooldown_reduction_dash")
+                .and_then(|v| v.as_f64())
+                .is_some_and(|m| m > 0. && m <= 0.75)
+                || crate::coach::item(row, "Dash_Gain_Charge");
+            let score = 86 + 3 * (shots - 3) + 2 * u8::from(ace_set) + 2 * u8::from(dash);
+            Some((
+                score.min(96),
+                format!("{shots} shots · 5% lifesteal, no orb healing"),
+            ))
+        } else if let Some(f) = self.focus.filter(|f| f.ability == "Attack") {
+            let score = 80
+                + f.points()
+                + 4 * u8::from(f.sustained_attacks)
+                + 2 * u8::from(self.speed_talent || ace_set);
+            Some((
+                score,
+                format!("{}% Attack DMG · Lifesteal replaces orb healing", f.percent),
+            ))
+        } else if self.focus.is_none() && (self.speed_talent || ace_set) {
+            Some((84, "Faster attacks · Lifesteal replaces orb healing".into()))
+        } else {
+            None
         }
     }
 
@@ -460,6 +548,9 @@ impl<'a> Build<'a> {
                 },
                 "Copy your other card types",
             ),
+            "Damage_Attack" if self.healing_burst => {
+                (96, "Stronger bursts heal more with lifesteal")
+            }
             "Damage_Attack" if self.attack => (94, "Boost Attack damage for your build"),
             "Damage_Attack" => (64, "Increase Attack damage"),
             "Damage_Power" => (if self.power { 92 } else { 62 }, "Strengthen Power hits"),
@@ -495,6 +586,9 @@ impl<'a> Build<'a> {
                 if self.special { 88 } else { 65 },
                 "Store an extra Special charge",
             ),
+            "Reduce_Dash_CD" | "Dash_Gain_Charge" if self.healing_burst => {
+                (94, "Dash more often for lifesteal bursts")
+            }
             "Reduce_Dash_CD" => (if self.dash { 90 } else { 62 }, "Dash more frequently"),
             "Dash_Gain_Charge" => (if self.dash { 91 } else { 65 }, "Keep a spare Dash charge"),
             "Dash_Crit_Chance" => (
@@ -532,13 +626,28 @@ impl<'a> Build<'a> {
                 "Regenerate at critical health",
             ),
             "Reroll_To_Dream_Shards" => (
-                if self.stars.unwrap_or(0) > 0 { 80 } else { 35 },
-                "Gain shards when spending rerolls",
+                match (self.late, self.stars) {
+                    (_, None | Some(0)) => 35,
+                    (true, Some(1)) => 42,
+                    (true, Some(2)) => 52,
+                    (true, Some(3..=4)) => 62,
+                    (true, Some(_)) => 70,
+                    (false, Some(1)) if !self.early => 60,
+                    (false, Some(2)) if !self.early => 72,
+                    _ => 80,
+                },
+                "+25 shards per Star spent",
             ),
             "Reduce_All_DS_Price" => (70, "Lower Dream Shard prices"),
-            "AP_For_Dream_Shards_Stack" => (66, "Gain damage from shard spending"),
+            "AP_For_Dream_Shards_Stack" => (
+                if self.late { 72 } else { 66 },
+                "+1 DMG per 150 shards already spent",
+            ),
             "Collection_To_Damage" => (77, "Gain a reroll and benefit from completed sets"),
             "Increase_Damage_To_Boss_And_Ignore_Resistance" => (68, "Increase boss damage"),
+            "Spawn_Consumables" if self.upcoming_consumable && !self.fragile => {
+                (35, "Little Tailor gives a consumable next level")
+            }
             "Spawn_Consumables" => (
                 if self.fragile { 57 } else { 40 },
                 "Get consumables immediately",
@@ -553,6 +662,9 @@ impl<'a> Build<'a> {
                 if self.defense { 79 } else { 45 },
                 "Gain damage from Defense synergies",
             ),
+            "Move_Speed_Reduced_Armor" if self.fast && !self.fragile => {
+                (46, "Trade armor for speed on top of Tortoise’s +20%")
+            }
             "Move_Speed_Reduced_Armor" => (
                 if self.fragile { 18 } else { 54 },
                 "Trade armor for movement speed",
@@ -562,7 +674,7 @@ impl<'a> Build<'a> {
                 (if self.crit { 86 } else { 58 }, "Increase critical damage")
             }
             "Power_Up_Vitality" => (if self.fragile { 98 } else { 60 }, "Increase Vitality"),
-            "Power_Up_Damage" => (76, "Increase damage"),
+
             "Power_Up_Sandman_Minor_Reroll" => (
                 if self.stars.unwrap_or(0) > 0 { 62 } else { 92 },
                 "Gain a reroll",
@@ -616,32 +728,81 @@ impl<'a> Build<'a> {
             _ if id.starts_with("Power_Up_Grimoire_Crit_Damage_") => {
                 (if self.crit { 86 } else { 58 }, "Increase critical damage")
             }
-            _ if id.starts_with("Power_Up_Grimoire_Damage_") => (76, "Increase damage"),
+            _ if id == "Power_Up_Damage" || id.starts_with("Power_Up_Grimoire_Damage_") => {
+                if self.wind {
+                    (81, "Also boosts Goose Girl wind")
+                } else {
+                    (76, "Increase damage")
+                }
+            }
             _ if id.starts_with("Power_Up_Grimoire_Dream_Shard_") => {
                 (61, "Gain shards for purchases")
             }
             _ => return None,
         };
-        // Standard collection sizes. A melody can change the requirement.
-        // https://ravenswatch.wiki.gg/wiki/Magical_Objects
-        if let Some(count) = self.stacks.and_then(|s| s.get(id)).and_then(|v| v.as_u64())
-            && let Some(item) = catalog_item(id)
-            && matches!(
-                (item.rarity.as_str(), count),
-                ("Common", 4) | ("Rare", 3) | ("Epic", 2)
-            )
+        let mut points: u8 = score;
+        let mut explanation = reason.to_owned();
+        if id == "Curse_Life_On_Hit"
+            && let Some(lotus) = self.lotus()
         {
-            return Some(Pick {
-                id,
-                score: (score + 24).min(99),
-                reason: collection_bonus(id).unwrap_or(reason),
-            });
+            (points, explanation) = lotus;
         }
-        Some(Pick { id, score, reason })
+        if let Some(focus) = self.focus.filter(|_| !self.fragile) {
+            let ability = match id {
+                "Damage_Attack" => "Attack",
+                "Damage_Power" | "Reduce_Primary_CD" | "Primary_Gain_Charge" => "Power",
+                "Damage_Special" | "Reduce_Secondary_CD" | "Secondary_Gain_Charge" => "Special",
+                "Reduce_Defensive_CD" | "Defensive_Gain_Charge" => "Defense",
+                "Reduce_Dash_CD" | "Dash_Gain_Charge" => "Dash",
+                "Reduce_CD_And_Buff_Ultimate" => "Ultimate",
+                _ => "",
+            };
+            if focus.ability == ability {
+                // A sustained majority can establish card affinity without a matching starter.
+                if focus.percent >= 55
+                    && matches!(id, "Damage_Attack" | "Damage_Power" | "Damage_Special")
+                {
+                    points = points.max(87);
+                }
+                points = (points + focus.points()).min(96);
+                explanation = focus.reason();
+            }
+        }
+        let doubled = self.doubled.iter().any(|offer| offer == id);
+        let copies = if doubled { 2 } else { 1 };
+        if let Some(count) = self
+            .stacks
+            .and_then(|s| s.get(id).map_or(Some(0), |v| v.as_u64()))
+            && let Some(item) = catalog_item(id)
+            && let Some(needed) = set_size(&item.rarity, self.lucky)
+            && count < needed
+            && let Some(effect) = collection_bonus(id)
+        {
+            // An unknown melody may have reduced the threshold by one.
+            if needed - count <= copies && (!self.uncertain_set_size || count < needed - 1) {
+                points = (points + 24).min(99);
+                explanation = if self.uncertain_set_size {
+                    format!("Set complete · {effect}")
+                } else {
+                    format!("Set {needed}/{needed} · {effect}")
+                };
+            } else if id == "AP_For_Dream_Shards_Stack" && needed - count == copies + 1 {
+                points += 5;
+                explanation = format!("{} Eggs · DMG from past spending", count + copies);
+            }
+        }
+        if doubled {
+            explanation = format!("Likely ×2 · {explanation}");
+        }
+        Some(Pick {
+            id,
+            score: points,
+            reason: explanation,
+        })
     }
 }
 
-pub fn single(row: &Row, id: &str) -> Option<(&'static str, &'static str)> {
+pub fn single(row: &Row, id: &str) -> Option<(&'static str, String)> {
     let item = catalog_item(id)?;
     if item.rarity == "Powerups" {
         return None;
@@ -751,17 +912,52 @@ mod tests {
     #[test]
     fn all_collection_reasons_match_their_rarity() {
         for item in CATALOG.iter() {
-            let prefix = match item.rarity.as_str() {
-                "Common" => "Set 5/5 · ",
-                "Rare" => "Set 4/4 · ",
-                "Epic" => "Set 3/3 · ",
-                _ => continue,
-            };
+            for lucky in [false, true] {
+                let Some(size) = set_size(&item.rarity, lucky) else {
+                    continue;
+                };
+                let mut row = json!({"item_stacks":{(item.id.clone()):size-1},"active_items":""});
+                if lucky {
+                    row["completed_melodies"] = json!("Lucky_Hans_Melody");
+                }
+                let pick = Build::from(row.as_object().unwrap())
+                    .score(&item.id)
+                    .unwrap();
+                assert!(
+                    pick.reason.starts_with(&format!("Set {size}/{size} · ")),
+                    "{}",
+                    item.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lucky_hans_only_changes_thresholds_after_completion() {
+        for (id, needed) in [
+            ("Reduce_All_DS_Price", 4),
+            ("Damage_Attack", 3),
+            ("Reduce_Dash_CD", 2),
+        ] {
+            let mut row = json!({"pending_melody":"Lucky_Hans_Melody","completed_melodies":"Otohime_Melody","item_stacks":{(id):needed-1}});
+            let pick =
+                |r: &serde_json::Value| Build::from(r.as_object().unwrap()).score(id).unwrap();
+            let normal = pick(&row);
+            assert!(!normal.reason.starts_with("Set "));
+            row["completed_melodies"] = json!("Otohime_Melody|Lucky_Hans_Melody");
+            let final_copy = pick(&row);
+            assert!(final_copy.score > normal.score);
             assert!(
-                collection_bonus(&item.id).unwrap().starts_with(prefix),
-                "{}",
-                item.id
+                final_copy
+                    .reason
+                    .starts_with(&format!("Set {needed}/{needed} · "))
             );
+            row["item_stacks"][id] = json!(needed);
+            assert_eq!(pick(&row).score, normal.score);
+            row["completed_melodies"] = json!("Otohime_Melody");
+            assert!(pick(&row).reason.starts_with("Set "));
+            row["melody_seen"] = json!(true);
+            assert_eq!(pick(&row).score, normal.score);
         }
     }
 
@@ -966,5 +1162,185 @@ mod tests {
         assert_eq!(top(&r, &["Raven Claw", "Reduce_Primary_CD"]), None);
         assert_eq!(top(&r, &["Raven Claw", "?"]), None);
         assert_eq!(top(&r, &["Raven Claw", "Joker Card"]), None);
+    }
+
+    #[test]
+    fn supplemental_speed_and_upcoming_consumables_have_limited_weight() {
+        let mut r = json!({"completed_melodies":"Turtle_Melody|The_Tailor_Melody","level":5});
+        let score = |v: &serde_json::Value, id| {
+            Build::from(v.as_object().unwrap()).score(id).unwrap().score
+        };
+        assert!(score(&r, "Move_Speed_Reduced_Armor") < 50);
+        let baseline = score(&r, "Spawn_Consumables");
+        for level in [6, 9] {
+            r["level"] = json!(level);
+            assert!(score(&r, "Spawn_Consumables") < baseline);
+        }
+        r["level"] = json!(10);
+        assert_eq!(score(&r, "Spawn_Consumables"), baseline);
+        r["level"] = json!(8);
+        r["hp"] = json!(10);
+        r["max_hp"] = json!(100);
+        assert!(score(&r, "Spawn_Consumables") > baseline);
+    }
+
+    #[test]
+    fn solo_keyed_chest_can_complete_a_set_across_a_checkpoint() {
+        let mut r = json!({"hero_count":1,"item_menu":1,"selection_screen":"SelectionMenu",
+            "selection_kind":"item_or_reward","keyed_chest_inferred":true,
+            "stock_probe":"Gain_Regeneration_On_Low_Life|Dash_Deal_Damage|Reduce_Dash_CD",
+            "stock_sources":"owner_resource|owner_resource|owner_resource","stock_probe_status":"sampled",
+            "item_stacks":{"Reduce_Dash_CD":1},"melody_seen":true});
+        let wing = |v: &serde_json::Value| {
+            Build::from(v.as_object().unwrap())
+                .score("Reduce_Dash_CD")
+                .unwrap()
+        };
+        assert_eq!(
+            wing(&r).reason,
+            "Likely ×2 · Set complete · +15% move speed"
+        );
+        for (key, value) in [
+            ("hero_count", json!(2)),
+            ("hero_count", json!(null)),
+            ("keyed_chest_inferred", json!(false)),
+            ("stock_probe_status", json!("awaiting_reroll")),
+            (
+                "stock_sources",
+                json!("unknown|owner_resource|owner_resource"),
+            ),
+            (
+                "stock_probe",
+                json!("Damage_Attack|Damage_Power|Damage_Special"),
+            ),
+        ] {
+            let mut other = r.clone();
+            other[key] = value;
+            assert_eq!(wing(&other).score + 24, wing(&r).score);
+            assert!(!wing(&other).reason.contains("×2"));
+        }
+        r["item_stacks"]["Reduce_Dash_CD"] = json!(2);
+        assert!(!wing(&r).reason.contains("Set"));
+        r.as_object_mut().unwrap().remove("melody_seen");
+        assert!(wing(&r).reason.contains("Set 3/3"));
+        r["item_stacks"]["Reduce_Dash_CD"] = json!(3);
+        assert!(!wing(&r).reason.contains("Set"));
+        r["completed_melodies"] = json!("Lucky_Hans_Melody");
+        r["item_stacks"] = json!({});
+        assert!(wing(&r).reason.contains("Set 2/2"));
+    }
+
+    #[test]
+    fn lotus_values_confirmed_volcanic_shots_tiers_only() {
+        let mut r =
+            json!({"hero_name":"Juliet","held_talents":"Skill Controller Attack Controller Burst"});
+        let pick =
+            |r: &serde_json::Value, id| Build::from(r.as_object().unwrap()).score(id).unwrap();
+        let lotus = |r: &serde_json::Value| pick(r, "Curse_Life_On_Hit");
+        let generic = lotus(&r).score;
+        let mut previous = generic;
+        for tier in 0..=3 {
+            r["talent_tiers"] = json!(format!("Skill Controller Attack Controller Burst={tier}"));
+            let card = lotus(&r);
+            assert!(card.score > previous);
+            assert_eq!(
+                card.reason,
+                format!("{} shots · 5% lifesteal, no orb healing", tier + 3)
+            );
+            previous = card.score;
+        }
+        let dash = pick(&r, "Reduce_Dash_CD").score;
+        r["life_on_hit_basic"] = json!(0.05);
+        assert!(pick(&r, "Reduce_Dash_CD").score > dash);
+        assert!(pick(&r, "Damage_Attack").reason.contains("lifesteal"));
+        for tiers in [
+            "AttackBurst=4",
+            "AttackBurst=1|AttackBurst=2",
+            "PowerDoubleShot=2",
+        ] {
+            r["talent_tiers"] = json!(tiers);
+            assert_eq!(lotus(&r).score, generic);
+            assert_eq!(pick(&r, "Reduce_Dash_CD").score, dash);
+        }
+        r["talent_tiers"] = json!("AttackBurst=2");
+        r["held_talents"] = json!("PowerDoubleShot");
+        assert!(!lotus(&r).reason.contains("shots"));
+    }
+
+    #[test]
+    fn lotus_recognizes_attack_speed_across_heroes_and_extra_dashes_on_juliet() {
+        let score = |r: &serde_json::Value| {
+            Build::from(r.as_object().unwrap())
+                .score("Curse_Life_On_Hit")
+                .unwrap()
+                .score
+        };
+        for (hero, talent) in [
+            ("Pied Piper", "AttackMoveSpeed"),
+            ("Aladdin", "DefenseDash"),
+            ("Beowulf", "AttackSpeed"),
+            ("Melusine", "AttackSpeed"),
+            ("Romeo", "AttackPanache"),
+            ("Scarlet", "PassiveComboUseBonus"),
+            ("Geppetto", "AttackGroupSpeed"),
+            ("Kintaro", "AttackChainSpeed"),
+        ] {
+            assert_eq!(
+                score(&json!({"hero_name":hero,"held_talents":talent})),
+                84,
+                "{hero}"
+            );
+        }
+        let mut r = json!({"hero_name":"Juliet","held_talents":"AttackBurst","talent_tiers":"AttackBurst=2"});
+        let base = score(&r);
+        r["item_stacks"] = json!({"Damage_Attack":4});
+        assert!(score(&r) > base);
+        let set = score(&r);
+        r["cooldown_reduction_dash"] = json!(0.3164);
+        assert!(score(&r) > set);
+        r["cooldown_reduction_dash"] = json!(1.0);
+        r["active_items"] = json!("Dash_Gain_Charge");
+        assert!(score(&r) > set);
+    }
+
+    #[test]
+    fn lotus_rewards_consistent_attack_damage_on_any_hero() {
+        let mut r = json!({"hero_name":"Merlin","combat_run":1,
+            "enemy_hits_attack":60,"recent_hits_attack":60,"dealt_attack":3600,
+            "enemy_damage_attack":3600,"recent_damage_attack":3600,"recent_burst_attack":600,
+            "recent_enemy_seconds":12,"recent_attack_seconds":10});
+        let score = |r: &serde_json::Value| {
+            Build::from(r.as_object().unwrap())
+                .score("Curse_Life_On_Hit")
+                .unwrap()
+                .score
+        };
+        let sustained = score(&r);
+        r["recent_attack_seconds"] = json!(4);
+        assert!(score(&r) < sustained);
+        r["recent_burst_attack"] = json!(3600);
+        assert_eq!(score(&r), 20);
+    }
+
+    #[test]
+    fn coin_value_depends_on_chapter_stars_and_set_completion() {
+        let egg = "AP_For_Dream_Shards_Stack";
+        let coin = "Reroll_To_Dream_Shards";
+        let ids = [coin, egg, "Spawn_Consumables"].map(str::to_owned);
+        let mut r =
+            json!({"chapter":2,"level":9,"rerolls":2,"item_stacks":{(egg):2},"melody_seen":true});
+        let picks = |r: &serde_json::Value| rank(r.as_object().unwrap(), &ids).unwrap();
+        let late = picks(&r);
+        assert_eq!(winner(&late).unwrap().id, egg);
+        assert!(late[0].reason.starts_with("3 Eggs"));
+        r.as_object_mut().unwrap().remove("melody_seen");
+        r["item_stacks"][coin] = json!(4);
+        r["item_stacks"][egg] = json!(0);
+        assert_eq!(winner(&picks(&r)).unwrap().id, coin);
+        r["item_stacks"] = json!({});
+        r["chapter"] = json!(0);
+        assert_eq!(winner(&picks(&r)).unwrap().id, coin);
+        r["rerolls"] = json!(0);
+        assert_eq!(winner(&picks(&r)).unwrap().id, egg);
     }
 }

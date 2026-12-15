@@ -1,4 +1,5 @@
 local R = require "rsmm"
+local combat = require "combat"
 local M = {}
 local registrations = {}
 local saw_menu = false
@@ -38,7 +39,7 @@ local game_values = {
 -- Resolve the value records on the game thread. The loader's periodic
 -- callback can then read their live values between gameplay events.
 local tracked_stats = {
-    "status_shield", "extra_mo_choice", "extra_skill_choice", "free_reroll",
+    "hero_count", "status_shield", "extra_mo_choice", "extra_skill_choice", "free_reroll",
     "reduce_all_dream_shard_prices", "reduce_sandman_dream_shard_prices",
     "dream_shard_costs_modifier", "shield_increase", "increase_damage_taken",
     "life_on_hit", "crit_chance", "crit_damage", "max_health", "cooldown_reduction",
@@ -104,6 +105,7 @@ function M.sample()
     }
     for key, value in pairs(stats) do row[key] = value end
     row.max_health, row.cooldown_reduction_primary, row.cooldown_reduction_secondary = nil, nil, nil
+    combat.attach(row)
     return row
 end
 

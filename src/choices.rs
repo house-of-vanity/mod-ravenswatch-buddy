@@ -119,6 +119,12 @@ fn describe(row: &coach::Row) -> Option<String> {
     if let Some(n) = number("rerolls") {
         parts.push(format!("stars {n}"));
     }
+    if let Some(names) = text("completed_melodies") {
+        parts.push(format!("completed melodies  {names}"));
+    }
+    if let Some(name) = text("pending_melody") {
+        parts.push(format!("melody in progress  {name}"));
+    }
     let modifiers: &[&str] = match kind {
         "talent" => &["extra_skill_choice", "free_reroll"],
         "item_or_reward" => &["extra_mo_choice", "free_reroll"],

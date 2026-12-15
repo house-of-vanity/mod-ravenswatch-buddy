@@ -53,6 +53,15 @@ function M.invalidate()
     interrupted = "removal"
 end
 
+-- Trade dialogues can consume a copy without sending REMOVE_*.
+-- Successful dialogue alone does not distinguish trading from declining.
+function M.refugee(ev)
+    if ev.status ~= "success" or ev.type ~= "refugee" then return end
+    if ev.event_name == "Refugee_Scenario_Woman_4" or ev.event_name == "Refugee_Scenario_Child_2" then
+        interrupted = interrupted or "unresolved"
+    end
+end
+
 local function guid(lo, hi)
     if lo and hi then return string.format("0x%x:0x%x", lo, hi) end
 end

@@ -217,16 +217,62 @@ end
 for i = 1, 10 do grant(nil, 2, 555, 2, 1) end
 timers.publish()
 assert(row.grant_history == "first_chapter")
+local function melody(event, name, status)
+    handlers[event]({type="melody", event_name=name, status=status})
+    timers.publish()
+end
+melody("event_start", "Otohime_Melody")
+assert(row.pending_melody == "Otohime_Melody" and not row.completed_melodies)
+melody("event_end", "Otohime_Melody", "success")
+melody("event_start", "Lucky_Hans_Melody")
+assert(row.completed_melodies == "Otohime_Melody" and row.pending_melody == "Lucky_Hans_Melody")
+assert(row.melody_notice == "Otohime_Melody")
+-- Two visible samples, then 41 seconds behind inventory and a talent menu.
+handlers["ui:open"]({class="InventoryMenu"})
+for _ = 1, 82 do
+    timers.publish()
+    assert(row.selection_blocked and not row.melody_notice)
+end
+handlers["ui:close"]({class="InventoryMenu"})
+handlers["ui:open"]({class="SelectionMenu",flow="talent"})
+timers.publish()
+assert(not row.melody_notice)
+handlers["ui:close"]({class="SelectionMenu"})
+for _ = 1, 8 do
+    timers.publish()
+    assert(row.melody_notice == "Otohime_Melody")
+end
+melody("event_end", "Otohime_Melody", "success")
+assert(not row.melody_notice)
+melody("event_end", "Lucky_Hans_Melody", "failed")
+assert(not row.pending_melody and row.completed_melodies == "Otohime_Melody")
+for _ = 1, 2 do melody("event_end", "Lucky_Hans_Melody", "success") end
+for i = 1, 15 do handlers.sandman_buy({seq=i}) end
+timers.publish()
+assert(row.completed_melodies == "Lucky_Hans_Melody|Otohime_Melody")
+handlers["gameplay:REMOVE_MELODY"]({})
+timers.publish()
+assert(row.melody_seen and not row.completed_melodies and not row.melody_notice)
 handlers["gameplay:CHOOSE_MELODY"]({})
 timers.publish()
 assert(row.melody_seen)
 assert(row.grant_totals == "TestItem=20" and not row.grant_9_serial)
+local function dialogue(name, status)
+    handlers.event_end({type="refugee", event_name="Refugee_Scenario_" .. name, status=status})
+    timers.publish()
+end
+dialogue("Woman_4", "failed")
+dialogue("Woman_2", "success")
+assert(row.grant_history == "first_chapter")
+dialogue("Woman_4", "success")
+assert(row.grant_history == "unresolved" and row.grant_totals == "TestItem=20")
 handlers["gameplay:REMOVE_MAGICAL_OBJECT_FROM_ID"]({})
 timers.publish()
 assert(row.grant_history == "removal")
 handlers["run:end"]()
 timers.publish()
 assert(row.grant_totals == "" and row.grant_history == "partial")
+assert(not row.pending_melody and not row.completed_melodies and not row.melody_seen)
 
 -- Resume identity stays fixed when shards and levels change.
 local loaded = {chapter=1, level=5, shards=206}
@@ -240,6 +286,8 @@ loaded.shards, loaded.level = 0, 6
 grant(nil, 2, 555, 1, 0)
 timers.publish()
 assert(row.resume_level == 5 and row.resume_shards == 206 and row.grant_totals == "TestItem=1")
+dialogue("Child_2", "success")
+assert(row.grant_history == "unresolved")
 handlers["run:end"]()
 timers.publish()
 assert(not row.resume_chapter and row.grant_history == "partial")
