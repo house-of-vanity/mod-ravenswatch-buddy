@@ -1,0 +1,398 @@
+// Count menu openings independently of the events emitted when a choice is made.
+use crate::{Result, Snapshot, coach::Row, events, heroes, history, items};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{BufRead, Write},
+};
+
+#[derive(Default)]
+struct Window {
+    kind: String,
+    evidence: &'static str,
+    context: String,
+    outcome: String,
+    finished: bool,
+    stars: Option<u64>,
+    cards: Vec<String>,
+    repeated: bool,
+    cached: bool,
+    selected_outside: bool,
+    proposals: Vec<String>,
+    expected: Option<usize>,
+    gap: bool,
+    grants: BTreeMap<u64, String>,
+}
+
+fn skill_key(id: &str, tier: u64) -> String {
+    format!("{}@{tier}", id.replace(' ', ""))
+}
+
+impl Window {
+    fn comparison(&self) -> Option<&'static str> {
+        if self.proposals.is_empty() || self.cards.is_empty() {
+            return None;
+        }
+        if self.gap || self.expected.is_some_and(|n| n != self.proposals.len()) {
+            return Some("incomplete events");
+        }
+        if self.cards == self.proposals {
+            return Some("match");
+        }
+        if self.kind == "talent"
+            && self.proposals.len() < self.cards.len()
+            && self.proposals.iter().all(|id| self.cards.contains(id))
+        {
+            return Some("subset of candidates");
+        }
+        let (mut first, mut second) = (self.cards.clone(), self.proposals.clone());
+        first.sort_unstable();
+        second.sort_unstable();
+        Some(if first == second {
+            "different order"
+        } else {
+            "different cards or tiers"
+        })
+    }
+
+    fn sample(&mut self, row: &Row) {
+        let text = |k: &str| row.get(k).and_then(Value::as_str);
+        if self.finished || row.get("selection_blocked") == Some(&Value::Bool(true)) {
+            return;
+        }
+        let Some(kind) = text("selection_kind") else {
+            return;
+        };
+        self.kind = kind.into();
+        self.cached = row.get("candidates_cached").and_then(Value::as_bool) == Some(true);
+        if let Some(context) = text("selection_context").or_else(|| text("interaction_source")) {
+            self.context = context.into();
+        }
+        let mut cards = Vec::new();
+        self.evidence = match kind {
+            "shop" | "mirror"
+                if self.evidence == "pool only"
+                    || text("stock_probe").is_some_and(|s| s.contains([';', '|'])) =>
+            {
+                "pool only"
+            }
+            "talent" => {
+                let key = if row.contains_key("candidate_count") {
+                    "candidate"
+                } else {
+                    "offer"
+                };
+                let n = row
+                    .get(&format!("{key}_count"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let mut named = true;
+                if (1..=6).contains(&n) {
+                    for i in 1..=n {
+                        if let Some(id) = text(&format!("{key}_{i}"))
+                            && let Some(tier @ 0..=4) =
+                                row.get(&format!("{key}_tier_{i}")).and_then(Value::as_u64)
+                            && (tier < 4 || text("talent_stage") == Some("ultimate"))
+                        {
+                            named &= heroes::display(row, id).is_some();
+                            cards.push(skill_key(id, tier));
+                        }
+                    }
+                }
+                if n == 0 {
+                    "no cards"
+                } else if !named
+                    || n as usize != cards.len()
+                    || text("talent_stage") == Some("unverified")
+                {
+                    "partial"
+                } else {
+                    "talent candidates"
+                }
+            }
+            "item_or_reward" => {
+                if let Some(ids) = crate::item_coach::verified_ids(row) {
+                    cards = ids;
+                    if cards.iter().any(|id| items::name(id) == id) {
+                        "unknown ID"
+                    } else if cards.len() == 1 {
+                        "single offer"
+                    } else {
+                        "item offers"
+                    }
+                } else if text("stock_probe_status") == Some("awaiting_reroll") {
+                    "pending reroll"
+                } else if text("stock_probe").is_some_and(|s| s.contains(';')) {
+                    "multiple pools"
+                } else {
+                    "unconfirmed"
+                }
+            }
+            _ => "no cards",
+        };
+        if let Some(stars) = row.get("rerolls").and_then(Value::as_u64) {
+            if self.stars.is_some_and(|prev| prev > stars)
+                && !cards.is_empty()
+                && cards == self.cards
+            {
+                self.repeated = true;
+            }
+            self.stars = Some(stars);
+        }
+        self.cards = cards;
+    }
+}
+
+pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
+    let mut windows = BTreeMap::<(u64, u64), Window>::new();
+    let mut totals = BTreeMap::new();
+    let mut missing = BTreeSet::new();
+    let mut comparisons = BTreeMap::new();
+    let (mut session, mut last) = (0, 0);
+    for event in events(input) {
+        let Snapshot::Fresh(row) = event?.snapshot else {
+            continue;
+        };
+        let latest = (1..=12)
+            .filter_map(|i| row.get(&format!("choice_{i}_serial"))?.as_u64())
+            .max();
+        if latest.is_some_and(|s| s < last) {
+            session += 1;
+            last = 0;
+        }
+        for i in 1..=12 {
+            let field = |key| row.get(&format!("choice_{i}_{key}"));
+            let text = |key| field(key).and_then(Value::as_str);
+            let Some(serial) = field("serial").and_then(Value::as_u64) else {
+                continue;
+            };
+            if serial <= last {
+                continue;
+            }
+            if last > 0 && serial - last > 1 {
+                for w in windows.values_mut().filter(|w| !w.finished) {
+                    w.gap = true;
+                }
+            }
+            last = serial;
+            let kind = text("event");
+            if kind == Some("ui:open")
+                && matches!(
+                    text("class"),
+                    Some("SelectionMenu" | "MagicMirrorMenu" | "SandmanMenu")
+                )
+            {
+                let window = windows.entry((session, serial)).or_default();
+                window.kind = text("class").unwrap_or_default().into();
+            }
+            let Some(owner) = field("screen_serial").and_then(Value::as_u64) else {
+                continue;
+            };
+            let Some(w) = windows.get_mut(&(session, owner)) else {
+                continue;
+            };
+            match kind {
+                Some("skill_proposed") => {
+                    w.finished = true;
+                    w.expected = field("skill_count")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize);
+                    let tier = match text("skill_rarity") {
+                        Some("Common") => 0,
+                        Some("Rare") => 1,
+                        Some("Epic") => 2,
+                        Some("Legendary") => 3,
+                        Some("None") => 4,
+                        _ => {
+                            w.gap = true;
+                            continue;
+                        }
+                    };
+                    w.proposals
+                        .push(skill_key(text("skill_name").unwrap_or("?"), tier));
+                }
+                Some("object_proposed") => {
+                    w.finished = true;
+                    w.proposals
+                        .push(text("object_name").unwrap_or("?").to_owned());
+                }
+                Some("event_end") if text("type") == Some("refugee") => {
+                    let id = text("event_name").unwrap_or("unknown");
+                    w.outcome = history::scenario_name(id).unwrap_or(id).to_owned();
+                    w.finished = true;
+                }
+                Some("skill_selected" | "object_selected") => {
+                    let name = text("skill_name")
+                        .or_else(|| text("object_name"))
+                        .unwrap_or("unknown");
+                    if kind == Some("object_selected")
+                        && matches!(w.evidence, "item offers" | "single offer")
+                    {
+                        w.selected_outside = !w.cards.iter().any(|id| id == name);
+                    }
+                    w.outcome = heroes::display(&row, name)
+                        .unwrap_or_else(|| items::name(name))
+                        .to_owned();
+                    w.finished = true;
+                }
+                Some("ui:close")
+                    if matches!(
+                        text("class"),
+                        Some("SelectionMenu" | "SandmanMenu" | "MagicMirrorMenu")
+                    ) =>
+                {
+                    w.finished = true
+                }
+                _ => (),
+            }
+        }
+        for i in 1..=8 {
+            let field = |key| row.get(&format!("grant_{i}_{key}"));
+            let Some(owner) = field("screen_serial").and_then(Value::as_u64) else {
+                continue;
+            };
+            let Some(serial) = field("serial").and_then(Value::as_u64) else {
+                continue;
+            };
+            if let Some(window) = windows.get_mut(&(session, owner)) {
+                let resource = field("resource").and_then(Value::as_str);
+                let label = resource.map(items::name).unwrap_or("unidentified");
+                window.grants.insert(serial, label.to_owned());
+            }
+        }
+        if let Some(serial) = row.get("selection_serial").and_then(Value::as_u64) {
+            let w = windows.entry((session, serial)).or_default();
+            w.sample(&row);
+            if w.evidence == "item offers" {
+                for id in items::unranked(&row, &w.cards) {
+                    missing.insert(items::name(id).to_owned());
+                }
+            }
+        }
+    }
+    for ((_, serial), w) in &windows {
+        let evidence = if w.evidence.is_empty() {
+            "no earlier sample"
+        } else {
+            w.evidence
+        };
+        *totals.entry(evidence).or_insert(0) += 1;
+        write!(out, "#{serial}  {}  [{evidence}]", w.kind)?;
+        if w.evidence == "single offer" {
+            write!(out, "  {}", items::name(&w.cards[0]))?;
+        }
+        if !w.context.is_empty() {
+            write!(out, "  context {}", w.context)?;
+        }
+        if !w.outcome.is_empty() {
+            write!(out, "  outcome {}", w.outcome)?;
+        }
+        if let Some(result) = w.comparison() {
+            *comparisons.entry(result).or_insert(0) += 1;
+            write!(out, "  proposals: {result}")?;
+        }
+        for name in w.grants.values() {
+            write!(out, "  grant during menu: {name}")?;
+        }
+        if w.cached {
+            write!(out, "  cached")?;
+        }
+        if w.selected_outside {
+            write!(out, "  selection absent from last observation")?;
+        }
+        if w.repeated {
+            write!(out, "  unchanged cards after Star spend")?;
+        }
+        writeln!(out)?;
+    }
+    writeln!(out, "{} menu openings", windows.len())?;
+    for (status, n) in totals {
+        writeln!(out, "  {status}: {n}")?;
+    }
+    for (status, n) in comparisons {
+        writeln!(out, "  proposals {status}: {n}")?;
+    }
+    if !missing.is_empty() {
+        writeln!(
+            out,
+            "Unranked items: {}",
+            missing.into_iter().collect::<Vec<_>>().join(", ")
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn report(rows: &[Value]) -> String {
+        let input = rows
+            .iter()
+            .map(|row| {
+                json!({"version":1,"elapsed_ms":500,
+            "snapshot":{"status":"fresh","data":row}})
+                .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut out = Vec::new();
+        run(input.as_bytes(), &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn late_scenario_does_not_count_as_preview() {
+        let open = json!({"choice_1_event":"ui:open","choice_1_class":"SelectionMenu","choice_1_serial":5,
+            "selection_serial":5,"selection_kind":"other"});
+        let end = json!({"choice_1_event":"event_end","choice_1_type":"refugee","choice_1_screen_serial":5,
+            "choice_1_event_name":"Refugee_Scenario_Man_2","choice_1_serial":6,
+            "selection_kind":"other","selection_serial":5,"selection_context":"late"});
+        let s = report(&[open, end.clone(), end]);
+        assert!(s.contains("#5  other  [no cards]  outcome Wayland") && !s.contains("late"));
+        assert_eq!(s.matches("Wayland").count(), 1);
+    }
+
+    #[test]
+    fn single_offers_pools_and_missing_samples_stay_distinct() {
+        let s = report(&[
+            json!({"selection_kind":"shop","selection_serial":4,"stock_probe":"Healing_Effect;Copy_Card"}),
+            json!({"selection_kind":"item_or_reward","selection_serial":7,"item_menu":1,
+                "selection_screen":"SelectionMenu","stock_probe":"Temp_Dmg_Per_Health_Globe","stock_sources":"owner_resource"}),
+            json!({"choice_1_serial":9,"choice_1_class":"SelectionMenu","choice_1_event":"ui:open",
+                "choice_2_serial":10,"choice_2_class":"SelectionMenu","choice_2_event":"ui:close","choice_2_screen_serial":9}),
+        ]);
+        assert!(s.contains("3 menu openings") && s.contains("single offer: 1"));
+        assert!(s.contains("pool only: 1") && s.contains("no earlier sample: 1"));
+    }
+
+    #[test]
+    fn proposals_compare_against_the_previous_frame_even_when_selection_arrives_first() {
+        let open = json!({"selection_serial":3,"selection_kind":"talent","hero_name":"Juliet","candidate_count":2,
+            "candidate_1":"Skill Controller Attack Controller Burst","candidate_tier_1":1,
+            "candidate_2":"Skill Controller Passive Bonus Object","candidate_tier_2":0});
+        let mut result = json!({"hero_name":"Juliet",
+            "choice_1_serial":4,"choice_1_screen_serial":3,"choice_1_event":"skill_selected",
+            "choice_1_skill_name":"SkillControllerAttackControllerBurst",
+            "choice_2_serial":5,"choice_2_screen_serial":3,"choice_2_event":"skill_proposed",
+            "choice_2_skill_name":"SkillControllerAttackControllerBurst","choice_2_skill_rarity":"Rare","choice_2_skill_count":1});
+        assert!(report(&[open.clone(), result.clone()]).contains("subset of candidates"));
+        result["choice_2_skill_rarity"] = json!("Epic");
+        assert!(report(&[open, result]).contains("different cards or tiers"));
+    }
+
+    #[test]
+    fn unchanged_paid_roll_survives_deduplication() {
+        let mut row = json!({"selection_kind":"item_or_reward","selection_serial":7,"item_menu":1,
+            "selection_screen":"SelectionMenu","stock_probe":"Damage_Power|Healing_Effect",
+            "stock_sources":"owner_resource|owner_resource","rerolls":2});
+        let before = row.clone();
+        row["rerolls"] = json!(1);
+        let pick = json!({"choice_1_serial":8,"choice_1_event":"object_selected","choice_1_screen_serial":7,
+            "choice_1_object_name":"Damage_Attack"});
+        let output = report(&[before, row.clone(), row, pick]);
+        assert!(output.contains("unchanged cards after Star spend"));
+        assert!(output.contains("selection absent from last observation"));
+    }
+}

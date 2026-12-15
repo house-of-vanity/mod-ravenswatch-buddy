@@ -1,0 +1,321 @@
+use crate::{Result, Snapshot, coach, events, items};
+use serde_json::Value;
+use std::io::{BufRead, Write};
+
+fn talent_cards(row: &coach::Row) -> String {
+    let candidate = row.contains_key("candidate_count");
+    let (prefix, count) = if candidate {
+        ("candidate", "candidate_count")
+    } else {
+        ("offer", "offer_count")
+    };
+    let n = row.get(count).and_then(Value::as_u64).unwrap_or(0).min(6);
+    let mut names = Vec::new();
+    for i in 1..=n {
+        let id = row
+            .get(&format!("{prefix}_{i}"))
+            .and_then(Value::as_str)
+            .unwrap_or("?");
+        let name =
+            crate::heroes::display(row, id).unwrap_or(id.trim_start_matches("Skill Controller "));
+        if let Some(reason) = crate::heroes::restriction(row, id) {
+            names.push(format!("{name} ({reason})"));
+            continue;
+        }
+        let tier = match row
+            .get(&format!("{prefix}_tier_{i}"))
+            .and_then(Value::as_u64)
+        {
+            Some(0) => "Common",
+            Some(1) => "Rare",
+            Some(2) => "Epic",
+            Some(3) => "Legendary",
+            Some(4) if row.get("talent_stage").and_then(Value::as_str) == Some("ultimate") => {
+                "Ultimate"
+            }
+            _ => "?",
+        };
+        names.push(format!("{name} ({tier})"));
+    }
+    names.join(" / ")
+}
+
+// Older collectors only recorded UI transitions and menu flags.
+fn legacy_menu(row: &coach::Row) -> Option<(u64, &'static str)> {
+    let flag = |k| row.get(k).and_then(Value::as_u64) == Some(1);
+    let kind = match (flag("skill_menu"), flag("item_menu"), flag("shop")) {
+        (true, false, false) => "talent",
+        (false, true, false) => "item_or_reward",
+        (false, false, true) => "shop",
+        _ => return None,
+    };
+    for i in (1..=12).rev() {
+        let field = |key| row.get(&format!("choice_{i}_{key}"));
+        match field("event").and_then(Value::as_str) {
+            Some("ui:open") => {
+                let class = field("class")?.as_str()?;
+                if class
+                    != if kind == "shop" {
+                        "SandmanMenu"
+                    } else {
+                        "SelectionMenu"
+                    }
+                {
+                    return None;
+                }
+                return Some((field("serial")?.as_u64()?, kind));
+            }
+            Some("ui:close") => return None,
+            _ => (),
+        }
+    }
+    None
+}
+
+fn describe(row: &coach::Row) -> Option<String> {
+    let text = |key| row.get(key).and_then(Value::as_str);
+    let number = |key| row.get(key).and_then(Value::as_u64);
+    if row.get("selection_blocked") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    let (serial, kind) = match (number("selection_serial"), text("selection_kind")) {
+        (Some(serial), Some(kind)) => (serial, kind),
+        (None, None) => legacy_menu(row)?,
+        _ => return None,
+    };
+    let mut parts = vec![format!("#{serial} {kind}")];
+    if let Some(hero) = crate::heroes::identify(row) {
+        parts.push(hero.name.clone());
+    }
+    if let Some(context) = text("selection_context").or_else(|| text("interaction_source")) {
+        parts.push(context.to_owned());
+    }
+    for (field, label) in [
+        ("interaction_request", "request"),
+        ("interaction_local", "local"),
+        ("interaction_success", "success"),
+        ("menu_references", "menu IDs"),
+    ] {
+        if let Some(value) = text(field).filter(|v| !matches!(*v, "unresolved" | "no_known_ids")) {
+            parts.push(format!("{label}  {value}"));
+        }
+    }
+    if kind == "shop"
+        && let Some(bought) = text("shop_bought_ids")
+    {
+        let names = bought
+            .split('|')
+            .map(items::name)
+            .collect::<Vec<_>>()
+            .join(" / ");
+        parts.push(format!("previously bought  {names}"));
+    }
+    if let Some(n) = number("rerolls") {
+        parts.push(format!("stars {n}"));
+    }
+    let modifiers: &[&str] = match kind {
+        "talent" => &["extra_skill_choice", "free_reroll"],
+        "item_or_reward" => &["extra_mo_choice", "free_reroll"],
+        "shop" | "mirror" => &[
+            "reduce_all_dream_shard_prices",
+            "reduce_sandman_dream_shard_prices",
+            "dream_shard_costs_modifier",
+        ],
+        _ => &[],
+    };
+    for key in modifiers {
+        if let Some(value) = row.get(*key).and_then(Value::as_f64).filter(|n| *n != 0.0) {
+            parts.push(format!("{key}={value}"));
+        }
+    }
+    if kind == "talent" {
+        if row.get("candidates_cached").and_then(Value::as_bool) == Some(true) {
+            parts.push("cached".into());
+        }
+        let cards = talent_cards(row);
+        if !cards.is_empty() {
+            parts.push(format!(
+                "{} candidates  {cards}",
+                text("talent_stage").unwrap_or("talent")
+            ));
+        }
+    } else {
+        if let Some(probe) = text("stock_probe") {
+            let cards = probe
+                .split(';')
+                .map(|group| {
+                    group
+                        .split('|')
+                        .map(|id| {
+                            let name = items::name(id);
+                            if kind == "shop"
+                                && let Some(price) = items::shop_price(id)
+                            {
+                                if let Some(cost) =
+                                    items::estimated_price(row, price).filter(|&v| v != price)
+                                {
+                                    return format!("{name} (~{cost}, {price} base)");
+                                }
+                                return format!("{name} ({price} base)");
+                            }
+                            match items::reward_amount(id) {
+                                Some(amount) => format!("{name} ({amount})"),
+                                None => name.to_owned(),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" / ")
+                })
+                .collect::<Vec<_>>()
+                .join(" + ");
+            let label = if matches!(kind, "shop" | "mirror") {
+                "pool"
+            } else {
+                "probe"
+            };
+            parts.push(format!("{label}  {cards}"));
+        } else if let Some(status) = text("stock_probe_status") {
+            parts.push(status.to_owned());
+        }
+        if let Some(refs) = text("shop_owner_refs") {
+            parts.push(format!("owner references  {refs}"));
+        }
+        if let Some(refs) = text("merchant_refs") {
+            parts.push(format!("references  {refs}"));
+        }
+        if let Some(article) = text("shop_last_article") {
+            parts.push(format!(
+                "purchase {}  {}",
+                number("shop_purchases").unwrap_or(1),
+                items::name(article)
+            ));
+            if let Some(price) = number("shop_last_price") {
+                parts.push(format!("{price} shards"));
+            }
+        }
+    }
+    Some(parts.join("  "))
+}
+
+pub fn run(input: impl BufRead, mut out: impl Write, advice: bool) -> Result<()> {
+    let mut previous = None;
+    for event in events(input) {
+        let event = event?;
+        let current = match &event.snapshot {
+            Snapshot::Fresh(row) => describe(row).map(|mut line| {
+                if advice {
+                    line.push_str("  |  current advice  ");
+                    match crate::hud::advice(&event.snapshot) {
+                        Some((title, detail)) => line.push_str(&format!("{title}  {detail}")),
+                        None => line.push_str("none"),
+                    }
+                }
+                line
+            }),
+            Snapshot::Inactive => None,
+            _ => continue,
+        };
+        if current != previous
+            && let Some(line) = &current
+        {
+            let sec = event.elapsed_ms / 1000;
+            writeln!(out, "{:02}:{:02}  {line}", sec / 60, sec % 60)?;
+        }
+        if current.is_some() || matches!(event.snapshot, Snapshot::Inactive) {
+            previous = current;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn juliet_starter_restrictions() {
+        let row = serde_json::json!({"hero_name":"Juliet","hero_rank":4,"candidate_count":4,
+            "candidate_1":"SpecialQuestDreamShard","candidate_2":"AttackBurst",
+            "candidate_3":"PowerQuestExplode","candidate_4":"PassiveBonusObject"});
+        let cards = talent_cards(row.as_object().unwrap());
+        assert!(cards.contains("Guns & Roses (requires Romeo in co-op)"));
+        assert!(cards.contains("Wedding Gifts (unlocks at rank 5)"));
+    }
+
+    #[test]
+    fn legacy_flags_require_a_matching_open_menu() {
+        let mut row = json!({"item_menu":1,"choice_1_event":"ui:open","choice_1_class":"SelectionMenu","choice_1_serial":9});
+        let read = |r: &Value| describe(r.as_object().unwrap());
+        assert_eq!(read(&row).as_deref(), Some("#9 item_or_reward"));
+        row["skill_menu"] = json!(1);
+        assert!(read(&row).is_none());
+        row["skill_menu"] = json!(0);
+        row["choice_2_event"] = json!("ui:open");
+        row["choice_2_class"] = json!("InventoryMenu");
+        row["choice_2_serial"] = json!(10);
+        assert!(read(&row).is_none());
+        row["choice_2_event"] = json!("ui:close");
+        assert!(read(&row).is_none());
+    }
+
+    #[test]
+    fn replay_advice_changes_without_reordering_the_offer() {
+        let mut row = json!({"selection_screen":"SelectionMenu","selection_serial":74,"selection_kind":"item_or_reward",
+            "item_menu":1,"talent_count":1,"rerolls":3,
+            "stock_probe":"Power_Up_Astral_Relearn_Talents_High|Power_Up_Astral_Upgrade_Talents_High|Power_Up_Astral_Reroll_High",
+            "stock_sources":"owner_resource|owner_resource|owner_resource"});
+        let line = |r: &Value| json!({"elapsed_ms":7000,"version":1,"snapshot":{"status":"fresh","data":r}});
+        let first = line(&row);
+        row["talent_count"] = json!(5);
+        let later = line(&row);
+        let input = format!("{first}\n{first}\n{later}");
+        let mut out = vec![];
+        run(input.as_bytes(), &mut out, true).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("current advice  Astral · Vision of Fate"));
+        assert!(lines[1].contains("current advice  Astral · Vision of Enlightenment"));
+        let mut plain = vec![];
+        run(input.as_bytes(), &mut plain, false).unwrap();
+        assert_eq!(String::from_utf8(plain).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn separate_merchant_pool_from_purchases() {
+        let row = json!({"selection_serial":9, "selection_kind":"shop",
+            "stock_probe":"Healing_Effect;Reduce_All_DS_Price", "shop_last_article":"Healing_Effect",
+            "shop_last_price":84,"shop_purchases":2,"reduce_sandman_dream_shard_prices":0.2});
+        let text = describe(row.as_object().unwrap()).unwrap();
+        assert!(text.contains("pool  Mermaid Tears (100 base) + Dreamcatcher (100 base)"));
+        assert!(text.contains("purchase 2  Mermaid Tears  84 shards"));
+        assert!(text.contains("reduce_sandman_dream_shard_prices=0.2"));
+    }
+
+    #[test]
+    fn report_same_balance_changes_and_skip_blocked_menus() {
+        let mut row = json!({"selection_serial":7,"selection_kind":"item_or_reward","rerolls":2,
+            "stock_probe":"Healing_Effect|Reduce_All_DS_Price"});
+        let line = |r: &Value| {
+            json!({"elapsed_ms":7000,"version":1,"snapshot":{"status":"fresh","data":r}})
+                .to_string()
+        };
+        let first = line(&row);
+        row["stock_probe"] = json!("Damage_Per_Vitality|Armor_Per_Object");
+        let roll = line(&row);
+        row["selection_blocked"] = json!(true);
+        let mut out = Vec::new();
+        run(
+            format!("{first}\n{first}\n{roll}\n{}\n{roll}", line(&row)).as_bytes(),
+            &mut out,
+            false,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.lines().count(), 2);
+        assert!(
+            text.contains("Mermaid Tears / Dreamcatcher")
+                && text.contains("Ogre Blood / Green Armor")
+        );
+    }
+}

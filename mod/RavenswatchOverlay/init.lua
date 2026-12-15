@@ -3,16 +3,20 @@ local collector = require "collector"
 local inventory = require "inventory"
 local offers = require "offers"
 local screens = require "screens"
-local captured
+local placements = require "placements"
+local evidence = require "menu_evidence"
+local captured, roster
 local candidates = {}
 
 -- A tier assignment can be a roll or an upgrade. Only associate it with the current menu.
 if R.debug and R.debug.observe then
     local ok, armed = pcall(R.debug.observe, "SkillController_SetTier", "vpi",
         function(_, controller, tier)
-            local name = candidates[controller]
-            if name and tier and tier >= 0 and tier <= 3 then
-                screens.tier(name, tier)
+            local candidate = candidates[controller]
+            local name = candidate and candidate.name
+            local ultimate = name and name:gsub("[%s_]", ""):match("^SkillControllerUltimatePower[12]$")
+            if name and tier and tier >= 0 and (tier <= 3 or (tier == 4 and ultimate)) then
+                screens.tier(name, tier, candidate.category)
                 R.log("[buddy] tier observation", name, tier)
             end
         end)
@@ -21,13 +25,14 @@ end
 
 R.health.checkpoint("per_mod:RavenswatchOverlay")
 R.overlay.clear()
+placements.start()
 
 -- Preserve bursts between snapshots without guessing offer boundaries.
 local recent, held, last_count, tiers = {}, nil, nil, nil
 local serial, pickup_requests = 0, 0
 local function reset()
     recent, held, last_count, tiers = {}, nil, nil, nil
-    captured, candidates = nil, {}
+    captured, candidates, roster = nil, {}, nil
     screens.reset()
     pickup_requests = 0
     offers.clear()
@@ -35,6 +40,29 @@ local function reset()
 end
 R.on("run:start", reset)
 R.on("run:end", reset)
+
+local function sample_screen(current, opening_ptr)
+    if not current then return end
+    if opening_ptr then evidence.sample(current, opening_ptr)
+    else pcall(evidence.refresh, current) end
+    local ok, result = pcall(function()
+        return offers.sample(current.class, current.serial, R.reroll.get(), opening_ptr)
+    end)
+    if not ok then
+        offers.clear()
+        if not current.probe_error then R.log("[buddy] probe failed", tostring(result)) end
+        current.probe_error = true
+    else
+        current.probe_error = nil
+    end
+    local status = not ok and "error" or (result and "sampled" or "waiting")
+    if result == "menu_missing" or result == "menu_flag_off" or result == "no_drop_link"
+        or result == "catalog_unavailable" or result == "unavailable" then status = result end
+    if current.probe_status ~= status then
+        R.log("[buddy] probe status", current.serial, status)
+        current.probe_status = status
+    end
+end
 
 local function observe(event, fields)
     R.on(event, function(ev)
@@ -47,9 +75,22 @@ local function observe(event, fields)
         screens.event(event, ev, serial)
         local current = screens.current()
         if current ~= before then offers.clear() end
-        local owner = event == "ui:close" and before or current
+        if event == "ui:open" and current and current.serial == serial then
+            sample_screen(current, ev.ptr)
+        elseif event == "ui:close" and current and current ~= before then
+            -- A paused parent may not receive another scheduled sample.
+            sample_screen(current)
+        end
+        local owner = current
+        if event == "ui:close" then owner = before end
         local entry = { event = event, seq = ev.seq, serial = serial, time = os.time(),
             screen_serial = owner and owner.serial, screen_class = owner and owner.class }
+        placements.observe(entry, ev)
+        if event == "sandman_buy" or (current and current.class == "MagicMirrorMenu"
+            and (event == "object_selected" or event:find("DUPLICATE_RANDOM_"))) then
+            offers.clear()
+            if current then current.checked = nil end
+        end
         if event:find("SKILL") or event == "skill_selected" or event == "sandman_buy" then
             last_count = nil
         end
@@ -90,6 +131,10 @@ observe("ui:close", { "kind", "class" })
 observe("gameplay:POWER_UP_COLLECT_REQUEST", { "card" })
 observe("gameplay:GIVE_MAGICAL_OBJECT", { "mo_guid_lo", "mo_guid_hi" })
 for _, event in ipairs({
+    "CROWS_MAP_REVEAL", "MINIMAP_PING",
+    "ACTIVITY_START", "ACTIVITY_SUCCESS", "ACTIVITY_FAILED",
+    "SOLO_ACTIVITY_START", "SOLO_ACTIVITY_SUCCESS", "SOLO_ACTIVITY_FAILED",
+    "TELEPORT_SUBMAP_ENTER", "TELEPORT_SUBMAP_EXIT", "BOSS_DEFEATED",
     "STORY_QUEST_FINISHED", "LOCAL_INTERACTION_SUCCESS", "REMOVE_MELODY",
     "OPEN_CHEST", "CHOOSE_MELODY", "ALTAR_OF_HEROES_PAID",
     "GAIN_REROLL", "GAIN_INGREDIENT", "RESET_SKILLS", "UPGRADE_RANDOM_SKILL",
@@ -106,6 +151,23 @@ for _, event in ipairs(R.events.known("gameplay")) do
         observe("gameplay:" .. event, {})
     end
 end
+if R.interact and R.interact.on and R.interact.name then
+    R.interact.on("*", function(ev)
+        if ev.phase == "failed" or ev.phase == "canceled" or ev.phase == "reject" then
+            screens.interaction(nil, true)
+            return
+        end
+        if ev.phase ~= "request" and ev.phase ~= "local_success" and ev.phase ~= "success" then return end
+        -- The request payload can fall back to the hero when the target is missing.
+        local ok, name = false, nil
+        if ev.entity then ok, name = pcall(R.interact.name, ev.entity) end
+        local source = ok and type(name) == "string" and #name <= 160
+            and name:gsub("\\", "/"):match("^[%w_./%-]+$") or nil
+        R.log("[buddy] interaction", ev.phase, ev.seq or 0, source or "unresolved")
+        if ev.phase == "local_success" then screens.interaction(source) end
+        screens.trace_interaction(ev.phase, source)
+    end)
+end
 R.log("[buddy] choice listeners ready")
 
 local function refresh_held()
@@ -113,49 +175,57 @@ local function refresh_held()
     local hero = R.entity.hero()
     if not hero then return end
     if hero ~= captured then
-        captured, held, tiers, last_count, candidates = hero, nil, nil, nil, {}
+        captured, held, tiers, last_count, candidates, roster = hero, nil, nil, nil, {}, nil
     end
     local count = R.talent.owned()
-    if not count or count == last_count then return end
-    local names, levels, unheld = {}, {}, {}
+    if not count or (count == last_count and roster) then return end
+    local names, levels, unheld, controllers = {}, {}, {}, {}
     for _, talent in ipairs(R.talent.controllers()) do
-        if talent.ptr and not talent.held then unheld[talent.ptr] = talent.name end
+        if type(talent.name) == "string" and (talent.name:match("^Skill%s*Controller[%w ]+$")
+            or talent.name:match("^Skill_[%w_]+$")) then
+            controllers[#controllers + 1] = talent.name
+        end
+        if talent.ptr and not talent.held then unheld[talent.ptr] = {name=talent.name, category=talent.category} end
         if talent.held and talent.name then
             names[#names + 1] = talent.name
             levels[#levels + 1] = talent.name .. "=" .. tostring(talent.tier)
         end
     end
+    if #controllers >= 8 then
+        table.sort(controllers)
+        roster = table.concat(controllers, "|")
+    end
     candidates = unheld
     if #names == count then last_count = count end
+    local previous = tiers
     table.sort(names)
     table.sort(levels)
     tiers = table.concat(levels, " | ")
     held = table.concat(names, " | ")
-    R.log("[buddy] held", count, held)
+    if previous ~= tiers then R.log("[buddy] held", count, held) end
 end
 
+R.schedule.every_main(0.5, collector.refresh_records)
 R.schedule.every_main(0.5, function()
-    collector.refresh_records()
-    local current = screens.current()
-    if current then
-        local ok = pcall(offers.sample, current.class, current.serial, R.reroll.get())
-        if not ok then offers.clear() end
-    end
+    sample_screen(screens.current())
 end)
 R.schedule.every_main(2, refresh_held)
 R.schedule.every_main(1, inventory.refresh)
 R.schedule.every(0.5, function()
+    placements.flush()
     local snapshot = collector.sample()
     if snapshot then
         snapshot.pickup_requests = pickup_requests
-        screens.attach(snapshot)
-        if screens.current() then offers.attach(snapshot) end
         inventory.attach(snapshot, recent)
         if captured == R.entity.hero() then
+            snapshot.hero_controllers = roster
             snapshot.held_talents = held
             snapshot.talent_tiers = tiers
             snapshot.talent_count = last_count
         end
+        placements.attach(snapshot)
+        screens.attach(snapshot)
+        if screens.current() then offers.attach(snapshot, screens.current()) end
         for i, entry in ipairs(recent) do
             for key, value in pairs(entry) do
                 snapshot["choice_" .. i .. "_" .. key] = value

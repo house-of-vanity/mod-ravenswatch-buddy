@@ -1,32 +1,103 @@
 use crate::{Result, Snapshot, coach, events};
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     io::{BufRead, Write},
 };
 
+#[derive(Clone, Copy)]
+struct Vitals {
+    ms: u64,
+    hp: f64,
+    max_hp: f64,
+    power: f64,
+}
+
+impl Vitals {
+    fn read(row: &coach::Row, ms: u64) -> Option<Self> {
+        let n = |k| row.get(k).and_then(Value::as_f64);
+        Some(Self {
+            ms,
+            hp: n("hp")?,
+            max_hp: n("max_hp")?,
+            power: n("attack_power")?,
+        })
+    }
+
+    fn idol_change(self, after: Self) -> bool {
+        after.ms.saturating_sub(self.ms) <= 1500
+            && self.max_hp > 0.
+            && self.max_hp == after.max_hp
+            && (after.hp - (self.hp - self.max_hp / 2.).max(1.)).abs() < 0.02
+            && (after.power - self.power - 0.05).abs() < 0.0001
+    }
+}
+
+// Observed dialogue aliases. Preserve the scenario key for cross-run checks.
+pub fn scenario_name(id: &str) -> Option<&'static str> {
+    match id {
+        "Refugee_Scenario_Old_Woman_2" => Some("Wandering Crone"),
+        "Refugee_Scenario_Woman_2" => Some("Elaine"),
+        "Refugee_Scenario_Man_2" => Some("Wayland"),
+        _ => None,
+    }
+}
+
+fn shard_reward(id: &str, reward: &Value) -> Option<u64> {
+    if id == "stingy_jack" {
+        return reward
+            .as_str()?
+            .split(';')
+            .find_map(|s| s.strip_prefix("Reward:")?.parse().ok());
+    }
+    id.starts_with("cauldron_").then_some(())?;
+    reward.as_u64().or_else(|| reward.as_str()?.parse().ok())
+}
+
 pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
-    let catalog: HashMap<String, Value> = serde_json::from_str(include_str!("../data/items.json"))?;
-    let names: HashMap<_, _> = catalog
-        .values()
-        .filter_map(|v| Some((v["id"].as_str()?, v["name"].as_str()?)))
-        .collect();
     let mut seen = HashSet::new();
     let mut feathers = None;
+    let mut previous_menu = None;
+    let mut generation = None;
+    let mut last_vitals: Option<Vitals> = None;
+    let mut idol: Option<Vitals> = None;
     for event in events(input) {
         let event = event?;
         let Snapshot::Fresh(row) = event.snapshot else {
             feathers = None;
+            previous_menu = None;
+            last_vitals = None;
+            idol = None;
             continue;
         };
         let sec = event.elapsed_ms / 1000;
         let stamp = format!("{:02}:{:02}", sec / 60, sec % 60);
+        if let Some(id) = row.get("map_generation").and_then(Value::as_u64)
+            && id != 0
+            && generation.replace(id) != Some(id)
+            && let Some(named) = row.get("map_named_tiles").and_then(Value::as_u64)
+        {
+            write!(out, "{stamp}  Map {id}  {named} named tiles")?;
+            if let Some(misses) = row.get("map_misses").and_then(Value::as_u64) {
+                write!(out, "  {misses} unreadable")?;
+            }
+            writeln!(out)?;
+        }
+        let mut reveals = 0;
+        let mut dispatchers = HashSet::new();
+        let mut labelled = 0;
         if let Some(n) = row.get("revives").and_then(Value::as_u64)
             && let Some(prev) = feathers.replace(n)
             && prev != n
         {
             writeln!(out, "{stamp}  Feathers  {prev} → {n}")?;
         }
+        let power = row.get("attack_power").and_then(Value::as_f64);
+        let before = previous_menu.take();
+        previous_menu = row
+            .get("selection_serial")
+            .and_then(Value::as_u64)
+            .zip(power);
         for i in 1..=12 {
             let field = |key: &str| row.get(&format!("choice_{i}_{key}"));
             let string = |key: &str| field(key).and_then(Value::as_str);
@@ -37,9 +108,31 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 continue;
             };
             let (action, key, quality) = match kind {
+                "gameplay:ALTAR_OF_HEROES_PAID" | "altar_revive" => {
+                    ("Altar of Heroes", "event", "status")
+                }
+                "gameplay:CROWS_MAP_REVEAL" | "gameplay:MINIMAP_PING" => ("Map", "event", "status"),
+                "gameplay:USE_BLOOD_FOUNTAIN" => ("Sacrificial Idol", "event", "status"),
+                "event_end"
+                    if string("event_name").is_some_and(|id| id.starts_with("grimoire_")) =>
+                {
+                    ("Grimoire", "event_name", "status")
+                }
+                "event_start" | "event_end"
+                    if string("event_name")
+                        .is_some_and(|id| id.starts_with("cauldron_") || id == "stingy_jack") =>
+                {
+                    ("Activity", "event_name", "status")
+                }
                 "skill_selected" => ("Talent", "skill_name", "skill_rarity"),
                 "object_selected" => ("Reward", "object_name", "object_quality"),
                 "sandman_buy" => ("Sandman", "article_name", "article_rarity"),
+                "event_end"
+                    if string("event_name")
+                        .is_some_and(|s| s.starts_with("Refugee_Scenario_Corpse")) =>
+                {
+                    ("Corpse", "event_name", "status")
+                }
                 "event_end" if string("type") == Some("refugee") => {
                     ("Camp", "event_name", "status")
                 }
@@ -56,7 +149,6 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 | "gameplay:UPGRADE_RANDOM_SKILL"
                 | "gameplay:UPGRADE_SPECIFIC_SKILL"
                 | "gameplay:USE_HEAL_FOUNTAIN"
-                | "gameplay:USE_BLOOD_FOUNTAIN"
                 | "gameplay:STORY_QUEST_FINISHED" => ("Effect", "event", "status"),
                 event
                     if event.starts_with("gameplay:DUPLICATE_RANDOM_")
@@ -75,13 +167,51 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             )) {
                 continue;
             }
-            let name = coach::talent(id)
-                .or_else(|| names.get(id).copied())
-                .unwrap_or(id);
+            if kind == "gameplay:CROWS_MAP_REVEAL" {
+                reveals += 1;
+                if let Some(label) = field("dispatcher_label").and_then(Value::as_u64) {
+                    labelled += 1;
+                    dispatchers.insert((field("generation").and_then(Value::as_u64), label));
+                }
+                continue;
+            }
+            if kind == "gameplay:USE_BLOOD_FOUNTAIN" {
+                // Recording omits identical samples. Start the window at activation.
+                idol = last_vitals.map(|v| Vitals {
+                    ms: event.elapsed_ms,
+                    ..v
+                });
+            }
+            let name = if matches!(action, "Talent" | "Sandman") {
+                crate::heroes::display(&row, id).unwrap_or_else(|| crate::items::name(id))
+            } else {
+                crate::items::name(id)
+            };
             let label = match action {
+                "Corpse" if id == "Refugee_Scenario_Corpse_Reward_Rand_Dmg_Vulnerable" => {
+                    "Damage or Vulnerable".into()
+                }
+                "Corpse" => id
+                    .trim_start_matches("Refugee_Scenario_Corpse_")
+                    .replace('_', " "),
+                "Activity" => format!(
+                    "{}  {}",
+                    id.replace('_', " "),
+                    if kind == "event_start" {
+                        "started"
+                    } else {
+                        "ended"
+                    }
+                ),
+                "Camp" if let Some(alias) = scenario_name(id) => format!("{alias}  [{id}]"),
                 "Camp" => name
                     .trim_start_matches("Refugee_Scenario_")
                     .replace('_', " "),
+                "Altar of Heroes" if id == "altar_revive" => "Revive".into(),
+                "Altar of Heroes" => "Payment".into(),
+                "Map" => "Ping".into(),
+                "Grimoire" => id.trim_start_matches("grimoire_").replace('_', " "),
+                "Sacrificial Idol" => "Used".into(),
                 "Mirror" => "Opened".into(),
                 "Effect" => name
                     .trim_start_matches("gameplay:")
@@ -90,11 +220,65 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 _ => name.to_owned(),
             };
             write!(out, "{stamp}  {action}  {label}")?;
+            if action == "Activity"
+                && kind == "event_end"
+                && string("status") == Some("success")
+                && let Some(n) = field("reward").and_then(|v| shard_reward(id, v))
+            {
+                write!(out, "  {n} shards")?;
+            }
+            if action == "Reward"
+                && let Some(amount) = crate::items::reward_amount(id)
+            {
+                write!(out, "  {amount}")?;
+            }
             if let Some(q) = string(quality) {
                 write!(out, "  ({q})")?
             }
+            if matches!(action, "Corpse" | "Camp")
+                && let Some((menu, old)) = before
+                && field("screen_serial").and_then(Value::as_u64) == Some(menu)
+                && let Some(new) = power
+                && (new - old).abs() >= 0.0001
+            {
+                write!(
+                    out,
+                    "  Attack power modifier {:.2}% → {:.2}%",
+                    old * 100.,
+                    new * 100.
+                )?;
+            }
             if let Some(price) = field("article_price").and_then(Value::as_u64) {
-                write!(out, "  {price} shards")?
+                write!(out, "  {price} shards")?;
+                if kind == "sandman_buy"
+                    && let Some(base) = crate::items::purchase_base(id, string(quality))
+                    && price != u64::from(base)
+                {
+                    write!(out, "  (base {base})")?;
+                }
+            }
+            writeln!(out)?;
+        }
+        // The stat update can arrive one publication after the interaction.
+        last_vitals = Vitals::read(&row, event.elapsed_ms);
+        if let (Some(old), Some(new)) = (idol.take(), last_vitals) {
+            if old.idol_change(new) {
+                writeln!(
+                    out,
+                    "{stamp}  Idol effect  HP {:.2} → {:.2}  Attack power modifier {:.2}% → {:.2}%",
+                    old.hp,
+                    new.hp,
+                    old.power * 100.,
+                    new.power * 100.
+                )?;
+            } else if new.ms - old.ms < 1500 && new.hp == old.hp && new.power == old.power {
+                idol = Some(old);
+            }
+        }
+        if reveals > 0 {
+            write!(out, "{stamp}  Map reveal events  {reveals}")?;
+            if labelled == reveals {
+                write!(out, "  Distinct dispatchers  {}", dispatchers.len())?;
             }
             writeln!(out)?;
         }
@@ -111,4 +295,117 @@ fn ignores_proposals_and_repeated_slots() {
     let mut out = vec![];
     run(format!("{line}\n{line}\n").as_bytes(), &mut out).unwrap();
     assert_eq!(out, b"00:05  Talent  Low Notes\n");
+}
+
+#[test]
+fn corpse_records_observed_change_once_for_the_same_menu() {
+    let line = |data: Value| {
+        serde_json::json!({"version":1,"elapsed_ms":948440,
+        "snapshot":{"status":"fresh","data":data}})
+    };
+    let end = line(
+        serde_json::json!({"attack_power":0.1,"choice_1_event":"event_end",
+        "choice_1_event_name":"Refugee_Scenario_Corpse_Reward_Rand_Dmg_Vulnerable",
+        "choice_1_type":"refugee","choice_1_screen_serial":38,"choice_1_serial":39,"choice_1_status":"success"}),
+    );
+    for menu in [37, 38] {
+        let start = line(serde_json::json!({"selection_serial":menu,"attack_power":0}));
+        let mut out = vec![];
+        run(format!("{start}\n{end}\n{end}").as_bytes(), &mut out).unwrap();
+        let delta = if menu == 38 {
+            "  Attack power modifier 0.00% → 10.00%"
+        } else {
+            ""
+        };
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("15:48  Corpse  Damage or Vulnerable  (success){delta}\n")
+        );
+    }
+}
+
+#[test]
+fn altar_payment_does_not_assume_a_feather() {
+    let line = serde_json::json!({"version":1,"elapsed_ms":5000,"snapshot":{"status":"fresh","data":{
+        "choice_1_event":"gameplay:ALTAR_OF_HEROES_PAID","choice_1_serial":5,
+        "choice_2_event":"altar_revive","choice_2_serial":6
+    }}});
+    let mut out = vec![];
+    run(format!("{line}\n{line}\n").as_bytes(), &mut out).unwrap();
+    assert_eq!(
+        out,
+        b"00:05  Altar of Heroes  Payment\n00:05  Altar of Heroes  Revive\n"
+    );
+}
+
+#[test]
+fn reveal_events_are_not_marker_counts() {
+    let line = serde_json::json!({"version":1,"elapsed_ms":5000,"snapshot":{"status":"fresh","data":{
+        "map_generation":1,"map_named_tiles":139,"map_misses":0,
+        "choice_1_event":"gameplay:CROWS_MAP_REVEAL","choice_1_serial":5,"choice_1_dispatcher_label":1,
+        "choice_2_event":"gameplay:CROWS_MAP_REVEAL","choice_2_serial":6,"choice_2_dispatcher_label":1,
+        "choice_3_event":"gameplay:CROWS_MAP_REVEAL","choice_3_serial":7,"choice_3_dispatcher_label":2
+    }}});
+    let mut out = vec![];
+    run(format!("{line}\n{line}\n").as_bytes(), &mut out).unwrap();
+    assert_eq!(out,b"00:05  Map 1  139 named tiles  0 unreadable\n00:05  Map reveal events  3  Distinct dispatchers  2\n");
+}
+
+#[test]
+fn keep_actual_shop_cost_separate_from_base() {
+    let line = serde_json::json!({"version":1,"elapsed_ms":5000,"snapshot":{"status":"fresh","data":{
+        "choice_1_event":"sandman_buy","choice_1_serial":5,"choice_1_article_name":"Power_Up_Sandman_Minor_Reroll","choice_1_article_price":36,
+        "choice_2_event":"sandman_buy","choice_2_serial":6,"choice_2_article_name":"SkillControllerPrimaryWideSpread","choice_2_article_price":117,"choice_2_article_rarity":"Legendary"
+    }}});
+    let mut out = vec![];
+    run(line.to_string().as_bytes(), &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("36 shards  (base 50)") && text.contains("117 shards  (base 160)"));
+}
+
+#[test]
+fn idol_change_requires_matching_stats_and_recent_activation() {
+    let line = |ms, hp, power, active| {
+        let mut data = serde_json::json!({"hp":hp,"max_hp":99,"attack_power":power});
+        if active {
+            data["choice_1_event"] = serde_json::json!("gameplay:USE_BLOOD_FOUNTAIN");
+            data["choice_1_serial"] = serde_json::json!(12);
+        }
+        serde_json::json!({"version":1,"elapsed_ms":ms,"snapshot":{"status":"fresh","data":data}})
+    };
+    for (hp, after, ms, expected) in [
+        (95.4, 45.9, 1000, true),
+        (33., 1., 1000, true),
+        (95.4, 41., 1000, false),
+        (95.4, 45.9, 5000, false),
+    ] {
+        let input = format!(
+            "{}\n{}\n{}",
+            line(0, hp, 0.1, false),
+            line(500, hp, 0.1, true),
+            line(ms, after, 0.15, true)
+        );
+        let mut out = vec![];
+        run(input.as_bytes(), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("Sacrificial Idol").count(), 1);
+        assert_eq!(text.contains("10.00% → 15.00%"), expected);
+    }
+}
+
+#[test]
+fn activities_keep_payouts_separate_from_timers_and_failed_rewards() {
+    let line = serde_json::json!({"version":1,"elapsed_ms":5000,"snapshot":{"status":"fresh","data":{
+        "choice_1_event":"event_start","choice_1_serial":1,"choice_1_event_name":"cauldron_medium",
+        "choice_2_event":"event_end","choice_2_serial":2,"choice_2_event_name":"cauldron_medium","choice_2_status":"success","choice_2_reward":"155",
+        "choice_3_event":"event_end","choice_3_serial":3,"choice_3_event_name":"stingy_jack","choice_3_status":"success","choice_3_reward":"Reward:100;Timer:43",
+        "choice_4_event":"event_end","choice_4_serial":4,"choice_4_event_name":"cauldron_easy","choice_4_status":"failed","choice_4_reward":199,
+        "choice_5_event":"event_end","choice_5_serial":5,"choice_5_event_name":"Refugee_Scenario_Man_2","choice_5_type":"refugee"
+    }}});
+    let mut out = vec![];
+    run(format!("{line}\n{line}\n").as_bytes(), &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("155 shards").count(), 1);
+    assert!(text.contains("100 shards") && !text.contains("199 shards"));
+    assert!(text.contains("Wayland  [Refugee_Scenario_Man_2]"));
 }

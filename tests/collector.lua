@@ -1,0 +1,38 @@
+package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
+local function zero() return 0 end
+local stats = {status_shield = 1, extra_mo_choice = 1, extra_skill_choice = -1, free_reroll = 0,
+    reduce_all_dream_shard_prices = 0.1, reduce_sandman_dream_shard_prices = 0.2,
+    dream_shard_costs_modifier = 0.9}
+local playing = true
+local register, handlers = nil, {}
+package.loaded.rsmm = {
+    debug = {observe = function(_, _, cb) register = cb; return true end},
+    on = function(name, cb) handlers[name] = cb end, game = {get = zero, cached = zero},
+    stat = {get = function(name) return stats[name] end, cached = zero},
+    run = {playing = function() return playing end}, entity = {hero = function() return 1 end},
+    hp = {get = zero, max = zero}, xp = {level = zero}, damage = {engine_totals = function() end},
+    reroll = {get = zero}, shards = {get = zero},
+}
+local collector = require "collector"
+collector.refresh_records()
+local row = collector.sample()
+for key, value in pairs(stats) do assert(row[key] == value, key) end
+stats.free_reroll = 1
+assert(collector.sample().free_reroll == 0)
+collector.refresh_records()
+assert(collector.sample().free_reroll == 1)
+playing = false
+collector.refresh_records()
+assert(not collector.sample())
+playing = true
+assert(not collector.sample().extra_mo_choice)
+
+register(nil, 2, 55, 1)
+register(nil, 1, 66, 0)
+register(nil, 1, 77, 257)
+register(nil, 1, 88, nil)
+row = collector.sample()
+assert(not row.item_count and row.item_registrations == 3)
+assert(row.item_registrations_flagged == 1 and row.item_registrations_unknown == 1)
+handlers["run:start"]()
+assert(not collector.sample().item_registrations)

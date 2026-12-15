@@ -1,4 +1,4 @@
-use crate::coach::{Advice, Row, owned};
+use crate::coach::{Advice, Row};
 use serde_json::Value;
 
 fn reward_room(row: &Row) -> bool {
@@ -21,65 +21,164 @@ fn reward_room(row: &Row) -> bool {
     false
 }
 
+pub(crate) fn verified_ids(row: &Row) -> Option<Vec<String>> {
+    let text = |key| row.get(key).and_then(Value::as_str);
+    if text("selection_screen") != Some("SelectionMenu")
+        || text("selection_kind") != Some("item_or_reward")
+        || row.get("item_menu")?.as_u64()? != 1
+        || row.get("selection_blocked") == Some(&Value::Bool(true))
+        || row.get("stock_probe_error") == Some(&Value::Bool(true))
+        || row.get("shop").and_then(Value::as_u64) == Some(1)
+        || row.get("skill_menu").and_then(Value::as_u64) == Some(1)
+    {
+        return None;
+    }
+    let ids: Vec<_> = text("stock_probe")?.split('|').map(str::to_owned).collect();
+    if !(1..=6).contains(&ids.len())
+        || !text("stock_sources")?
+            .split('|')
+            .eq(ids.iter().map(|_| "owner_resource"))
+        || ids
+            .iter()
+            .any(|id| id.is_empty() || id.contains([';', '?']))
+    {
+        return None;
+    }
+    Some(ids)
+}
+
+pub fn room_pick(row: &Row) -> Option<Advice> {
+    let ids = verified_ids(row)?;
+    let (kind, tier) = ids.first()?.rsplit_once('_')?;
+    let room = if kind.starts_with("Power_Up_Astral_") {
+        "Astral"
+    } else if kind.starts_with("Power_Up_Grimoire_") {
+        "Grimoire"
+    } else {
+        return None;
+    };
+    let prefix = format!("Power_Up_{room}_");
+    if !ids.iter().all(|id| {
+        id.starts_with(&prefix) && id.ends_with(tier) && crate::items::reward_name(id).is_some()
+    }) {
+        return None;
+    }
+    let picks = crate::items::rank(row, &ids).ok()?;
+    let best = crate::items::winner(&picks)?;
+    let amount = crate::items::reward_amount(best.id)?;
+    let detail = if room == "Astral" && best.id.contains("_Reroll_") {
+        format!("{amount} · {}", best.reason)
+    } else if room == "Astral"
+        && best.id.contains("_Upgrade_Talents_")
+        && matches!((row.get("level").and_then(Value::as_u64), row.get("talent_count").and_then(Value::as_u64)), (Some(level),Some(count)) if level > count && level <= 10)
+    {
+        format!("{amount} · Pick talents first")
+    } else {
+        amount
+    };
+    Some(Advice {
+        title: format!("{room} · {}", crate::items::name(best.id)),
+        detail,
+    })
+}
+
+fn reward_ids(row: &Row) -> Option<Vec<String>> {
+    let ids = verified_ids(row)?;
+    if ids.iter().any(|id| id.starts_with("Power_Up_"))
+        && !ids.iter().all(|id| {
+            matches!(
+                id.as_str(),
+                "Power_Up_Critical_Chance"
+                    | "Power_Up_Critical_Damage"
+                    | "Power_Up_Vitality"
+                    | "Power_Up_Armor"
+                    | "Power_Up_Damage"
+                    | "Power_Up_Sandman_Minor_Reroll"
+            )
+        })
+    {
+        return None;
+    }
+    Some(ids)
+}
+
+pub fn reward_names(row: &Row) -> Option<String> {
+    let ids = reward_ids(row)?;
+    let mut names = Vec::new();
+    for id in &ids {
+        let name = crate::items::name(id);
+        if name == id || names.contains(&name) {
+            return None;
+        }
+        names.push(name);
+    }
+    Some(names.join(" / "))
+}
+
+pub fn reward_pick(row: &Row) -> Option<Advice> {
+    let ids = reward_ids(row)?;
+    if let [id] = ids.as_slice() {
+        let (title, detail) = match id.as_str() {
+            "Temp_Dmg_Per_Health_Globe" => {
+                ("Take · Hungry Grass", "Orbs add DMG until Death’s Door")
+            }
+            "Copy_Card" => ("Joker Card", "Copies the other card types you own"),
+            _ => return None,
+        };
+        return Some(Advice {
+            title: title.into(),
+            detail: detail.into(),
+        });
+    }
+    ranked_pick(row, &ids)
+}
+
+fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
+    let ranked = crate::items::rank(row, ids).ok()?;
+    let best = match crate::items::top_choices(&ranked) {
+        [only] => only,
+        [] => return None,
+        tied => {
+            let detail = if tied.len() == 2 {
+                format!(
+                    "{}  /  {}",
+                    crate::items::name(tied[0].id),
+                    crate::items::name(tied[1].id)
+                )
+            } else {
+                let slots = tied
+                    .iter()
+                    .map(|p| {
+                        ids.iter()
+                            .position(|id| id == p.id)
+                            .map(|i| (i + 1).to_string())
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                format!("Slots {}", slots.join(", "))
+            };
+            return Some(Advice {
+                title: "Item selection  ·  Equal top scores".into(),
+                detail,
+            });
+        }
+    };
+    let slot = ids.iter().position(|id| id == best.id)? + 1;
+    Some(Advice {
+        title: format!("Pick {slot}  ·  {}", crate::items::name(best.id)),
+        detail: best.reason.into(),
+    })
+}
+
 pub fn recommend(row: &Row) -> Option<Advice> {
     let n = |key: &str| row.get(key).and_then(Value::as_u64);
     let shop =
         n("shop") == Some(1) || row.get("selection_kind").and_then(Value::as_str) == Some("shop");
     let item = n("item_menu") == Some(1)
         || row.get("selection_kind").and_then(Value::as_str) == Some("item_or_reward");
-    if n("skill_menu") == Some(1) || !(shop || item) || (!shop && reward_room(row)) {
+    if n("skill_menu") == Some(1) || shop || !item || reward_room(row) {
         return None;
     }
-    let skills = owned(row);
-    if !skills.contains(&"Virtuoso") {
-        let detail = if n("revives").is_some_and(|v| v <= 1) {
-            "Look for Fairy Dust or Dragon Hide"
-        } else if n("rerolls").is_some_and(|v| v > 0) {
-            "Look for Leprechaun Coin if you plan to reroll"
-        } else {
-            "Look for Dreamcatcher before spending shards"
-        };
-        return Some(Advice {
-            title: if shop { "Shop targets" } else { "Item targets" }.into(),
-            detail: detail.into(),
-        });
-    }
-    let dash = skills.contains(&"Spinning Solo") || skills.contains(&"Music of the Spheres");
-    let attack = skills.contains(&"Ghost Notes") || skills.contains(&"Chorus");
-    let defense = n("revives").is_some_and(|v| v <= 1);
-    let common = if defense {
-        "Mermaid Tears"
-    } else if dash {
-        "Eternal Rose"
-    } else if n("rerolls").unwrap_or(0) > 0 {
-        "Leprechaun Coin"
-    } else {
-        "Dreamcatcher"
-    };
-    let rare = if defense {
-        "Fairy Dust"
-    } else if attack {
-        "Ace of Spades Card"
-    } else {
-        "King of Clubs Card"
-    };
-    let epic = if dash
-        && row
-            .get("power_cooldown_multiplier")
-            .and_then(Value::as_f64)
-            .is_some_and(|v| v < 1.)
-    {
-        "Charmstone"
-    } else if skills.contains(&"Chorus") {
-        "Raven Beak"
-    } else {
-        "Raven Claw"
-    };
-    let label = if shop { "Shop targets" } else { "Item targets" };
-    Some(Advice {
-        title: format!("{label}  ·  Common: {common}"),
-        detail: format!("Rare: {rare}   /   Epic: {epic}"),
-    })
+    reward_pick(row)
 }
 
 #[cfg(test)]
@@ -87,14 +186,50 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn only_during_item_or_shop_menu() {
-        let mut r = json!({"held_talents":"Skill Controller Attack Move Speed | Skill Controller Primary Evasion | Skill Controller Attack Ghost Notes","item_menu":1,"power_cooldown_multiplier":0.75,"choice_1_object_name":"Old choice"});
+    fn early_shrine_and_pending_talent_advice() {
+        let mut row = json!({"level":3, "talent_count":1,"rerolls":3, "selection_screen":"SelectionMenu",
+            "selection_kind":"item_or_reward","item_menu":1,
+            "stock_probe":"Power_Up_Astral_Relearn_Talents_High|Power_Up_Astral_Upgrade_Talents_High|Power_Up_Astral_Reroll_High",
+            "stock_sources":"owner_resource|owner_resource|owner_resource"});
+        let advice = |r: &Value| room_pick(r.as_object().unwrap());
+        let early = advice(&row).unwrap();
+        assert_eq!(early.title, "Astral · Vision of Fate");
+        assert!(early.detail.contains("+4 Stars of Fate"));
+        row["level"] = json!(5);
+        row["talent_count"] = json!(4);
+        let later = advice(&row).unwrap();
+        assert_eq!(later.title, "Astral · Vision of Enlightenment");
+        assert!(later.detail.contains("Pick talents first"));
+        row["selection_blocked"] = json!(true);
+        assert!(advice(&row).is_none());
+    }
+
+    #[test]
+    fn single_cursed_reward_requires_a_verified_source() {
+        let mut r = json!({"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource",
+            "stock_probe":"Temp_Dmg_Per_Health_Globe"});
         let read = |r: &Value| recommend(r.as_object().unwrap());
-        let advice = read(&r).unwrap();
-        assert!(advice.title.contains("Eternal Rose"));
-        assert!(
-            advice.detail.contains("Ace of Spades Card") && advice.detail.contains("Charmstone")
-        );
+        assert_eq!(read(&r).unwrap().title, "Take · Hungry Grass");
+        r["stock_sources"] = json!("unknown");
+        assert!(read(&r).is_none());
+    }
+
+    #[test]
+    fn red_chest_tie_only_shows_offered_leaders() {
+        let r = json!({"hero_name":"Juliet","item_menu":1,"selection_screen":"SelectionMenu",
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource|owner_resource|owner_resource",
+            "stock_probe":"Reduce_Dash_CD|Secondary_Gain_Charge|Reduce_Secondary_CD",
+            "held_talents":"Skill Controller Attack Controller Burst | Skill Controller Attack Controller Ignite | Skill Controller Passive More Ammo | Skill Controller Special Heal"});
+        let advice = recommend(r.as_object().unwrap()).unwrap();
+        assert_eq!(advice.detail, "Raven Wing  /  Raven Beak");
+    }
+
+    #[test]
+    fn no_catalog_targets_for_missing_offers_or_shop() {
+        let mut r = json!({"item_menu":1,"choice_1_object_name":"Old choice"});
+        let read = |r: &Value| recommend(r.as_object().unwrap());
+        assert!(read(&r).is_none());
         r["choice_1_event"] = json!("event_end");
         r["choice_1_event_name"] = json!("grimoire_medium");
         r["choice_2_event"] = json!("ui:open");
@@ -104,11 +239,14 @@ mod tests {
         assert!(read(&r).is_none());
         r["shop"] = json!(1);
         r["revives"] = json!(1);
-        assert!(read(&r).unwrap().detail.contains("Fairy Dust"));
+        assert!(read(&r).is_none());
         r["skill_menu"] = json!(1);
         assert!(read(&r).is_none());
         r["skill_menu"] = json!(0);
-        r["held_talents"] = json!("");
-        assert!(read(&r).unwrap().detail.contains("Fairy Dust"));
+        r["shop"] = json!(0);
+        r["selection_kind"] = json!("shop");
+        r["stock_probe"] = json!("Spawn_Consumables");
+        r["item_menu"] = json!(1);
+        assert!(read(&r).is_none());
     }
 }

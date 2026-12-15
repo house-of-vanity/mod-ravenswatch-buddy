@@ -101,7 +101,15 @@ pub fn rank(owned: &[&str], choices: Option<[&str; 2]>) -> super::Result<()> {
         return Err("Only Pied Piper with Virtuoso is supported".into());
     }
     println!("{}", owned.join(" / "));
+    let rank = crate::coach::hero_rank(&crate::coach::Row::new(), "PIPER");
     if let Some([a, b]) = choices {
+        if rank.is_some()
+            && [a, b]
+                .iter()
+                .any(|n| !crate::coach::eligible(n, owned, rank))
+        {
+            return Err("Check talent names, ownership and hero rank".into());
+        }
         if a == b || owned.contains(&a) || owned.contains(&b) {
             return Err("Expected two distinct unowned talents".into());
         }
@@ -119,7 +127,7 @@ pub fn rank(owned: &[&str], choices: Option<[&str; 2]>) -> super::Result<()> {
         let mut targets: Vec<_> = catalog
             .keys()
             .map(String::as_str)
-            .filter(|n| !owned.contains(n) && priority(n, owned).0 > 0)
+            .filter(|n| crate::coach::eligible(n, owned, rank) && priority(n, owned).0 > 0)
             .collect();
         targets.sort_by_key(|n| std::cmp::Reverse(priority(n, owned).0));
         if !targets.is_empty() {

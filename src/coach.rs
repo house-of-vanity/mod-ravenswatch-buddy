@@ -1,5 +1,17 @@
 use serde_json::{Map, Value};
 
+pub const TARGETS: [&str; 9] = [
+    "Sniper",
+    "Spinning Solo",
+    "Quintuplets",
+    "Extra Measure",
+    "Music of the Spheres",
+    "Ghost Notes",
+    "Chorus",
+    "Grand Finale",
+    "Perfect Harmony",
+];
+
 pub type Row = Map<String, Value>;
 
 pub fn talent(id: &str) -> Option<&'static str> {
@@ -7,6 +19,9 @@ pub fn talent(id: &str) -> Option<&'static str> {
     let key = compact.strip_prefix("SkillController").unwrap_or(&compact);
     Some(match key {
         "AttackMoveSpeed" => "Virtuoso",
+        "DefensiveArmorQuest" => "Sound Barrier",
+        "SecondaryChill" => "Freezing Trap",
+        "TraitMoreControllablePets" => "Horde",
         "PrimaryEvasion" => "Spinning Solo",
         "PrimaryWideSpread" => "Quintuplets",
         "BasicPrimaryLongShots" => "Sniper",
@@ -28,6 +43,35 @@ pub fn talent(id: &str) -> Option<&'static str> {
         "Ultimate1Dash" => "Jig",
         _ => return None,
     })
+}
+
+// Hero rank is persistent. Run level and rolled slots never prove an unlock.
+pub fn eligible(name: &str, owned: &[&str], rank: Option<u64>) -> bool {
+    let minimum = rank.unwrap_or_else(|| {
+        owned
+            .iter()
+            .filter_map(|n| crate::heroes::unlock_rank(n))
+            .max()
+            .unwrap_or(1)
+    });
+    !owned.contains(&name) && crate::heroes::unlock_rank(name).is_some_and(|r| r <= minimum)
+}
+
+pub fn hero_rank(row: &Row, hero: &str) -> Option<u64> {
+    row.get("hero_rank")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            std::env::var(format!("RW_BUDDY_{hero}_RANK"))
+                .ok()?
+                .parse()
+                .ok()
+        })
+        .filter(|r| (1..=10).contains(r))
+        .or_else(|| {
+            row.get(&format!("profile_rank_{hero}"))?
+                .as_u64()
+                .filter(|n| (1..=10).contains(n))
+        })
 }
 
 pub fn priority(name: &str, owned: &[&str]) -> (u8, &'static str) {
@@ -72,6 +116,11 @@ pub struct Advice {
 }
 
 pub fn owned(row: &Row) -> Vec<&'static str> {
+    if row.contains_key("hero_unresolved")
+        || crate::heroes::identify(row).is_some_and(|h| h.name != "Pied Piper")
+    {
+        return Vec::new();
+    }
     row.get("held_talents")
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -117,50 +166,79 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
 
 // Evaluate only the currently open offer. Analytics arrive at confirmation.
 pub fn recommend(row: &Row) -> Option<Advice> {
-    if row.get("skill_menu")?.as_u64()? != 1 || row.get("offer_count")?.as_u64()? != 2 {
+    if row.get("skill_menu")?.as_u64()? != 1 {
+        return None;
+    }
+    let hero = crate::heroes::identify(row);
+    if let Some(h) = hero
+        && (h.name != "Pied Piper" || !owned(row).contains(&"Virtuoso"))
+    {
+        return crate::heroes::recommend(h, row);
+    }
+    let stage = row.get("talent_stage").and_then(Value::as_str);
+    if stage == Some("starting")
+        || (stage.is_none() && row.contains_key("candidate_1") && !row.contains_key("offer_count"))
+    {
+        return None;
+    }
+    let count = row.get("offer_count")?.as_u64()?;
+    if !(2..=6).contains(&count) || matches!(stage, Some("ultimate" | "unverified")) {
         return None;
     }
     let owned = owned(row);
     if !owned.contains(&"Virtuoso") {
         return None;
     }
-    let a = talent(row.get("offer_1")?.as_str()?)?;
-    let b = talent(row.get("offer_2")?.as_str()?)?;
-    if a == b {
-        return None;
+    let rank = hero_rank(row, "PIPER");
+    let mut cards = Vec::new();
+    for slot in 1..=count {
+        let name = talent(row.get(&format!("offer_{slot}"))?.as_str()?)?;
+        if cards.iter().any(|&(_, n, _)| n == name)
+            || (rank.is_some() && !eligible(name, &owned, rank))
+        {
+            return None;
+        }
+        let tier = row.get(&format!("offer_tier_{slot}"))?.as_u64()?;
+        cards.push((slot, name, score(row, &owned, name, tier)?));
     }
-    let first = score(row, &owned, a, row.get("offer_tier_1")?.as_u64()?)?;
-    let second = score(row, &owned, b, row.get("offer_tier_2")?.as_u64()?)?;
-    let (slot, best, (points, reason)) = if first.0 >= second.0 {
-        (1, a, first)
-    } else {
-        (2, b, second)
-    };
+    cards.sort_by_key(|(_, _, (points, _))| std::cmp::Reverse(*points));
+    let (slot, best, (points, reason)) = cards[0];
     let inferred = row.get("offer_source").and_then(Value::as_str) == Some("tier_inference");
-    if points < 50 && row.get("rerolls").and_then(Value::as_u64).unwrap_or(0) > 0 {
+    let better_target = TARGETS.iter().any(|&n| {
+        !cards.iter().any(|&(_, name, _)| n == name)
+            && eligible(n, &owned, rank)
+            && u16::from(priority(n, &owned).0) > points
+    });
+    let can_roll = row.get("rerolls").and_then(Value::as_u64).unwrap_or(0) > 0;
+    if better_target && points < 50 && can_roll {
         return Some(Advice {
             title: if inferred {
-                format!("Possible pair · Consider {best}")
+                format!("If offered · Consider {best}")
             } else {
                 format!("Reroll  ·  Or keep {best}")
             },
             detail: if item(row, "Reroll_To_Dream_Shards") {
                 "Weak synergy. Leprechaun Coin returns shards"
             } else {
-                "Neither pick strengthens your Power combo"
+                "These picks add little to your Power combo"
             }
             .into(),
         });
     }
-    if first.0 == second.0 {
+    if cards[1].2.0 == points {
         return Some(Advice {
             title: if inferred {
-                "Possible pair · Even match"
+                "Possible tie"
             } else {
                 "Even match"
             }
             .into(),
-            detail: format!("{a}  /  {b}"),
+            detail: cards
+                .iter()
+                .take_while(|(_, _, (p, _))| *p == points)
+                .map(|(_, n, _)| *n)
+                .collect::<Vec<_>>()
+                .join("  /  "),
         });
     }
     Some(Advice {
@@ -177,6 +255,37 @@ pub fn recommend(row: &Row) -> Option<Advice> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn rank_is_independent_of_run_level() {
+        let row = json!({"skill_menu":1,"level":9,"candidate_1":"Skill Controller Power Chilled",
+            "candidate_2":"Skill Controller Attack Panache","candidate_3":"Skill Controller Defense Quest",
+            "candidate_4":"Skill Controller Special Quest Dream Shard"});
+        assert!(
+            recommend(row.as_object().unwrap())
+                .unwrap()
+                .title
+                .contains("Kiss the Bride")
+        );
+        assert!(!eligible("Ice Rose", &[], Some(2)));
+        assert!(eligible("Secret Weapon", &[], Some(2)));
+        assert!(!eligible("Ice Rose", &[], None));
+        assert!(eligible("Ice Rose", &[], Some(5)));
+        assert!(!eligible("Ghost Notes", &["Virtuoso"], None));
+        assert!(eligible("Ghost Notes", &["Virtuoso"], Some(9)));
+    }
+    #[test]
+    fn three_talent_candidates_are_ranked_without_claiming_slot_order() {
+        let mut v = json!({"skill_menu":1,"talent_stage":"level_up","held_talents":"AttackMoveSpeed",
+            "candidate_1":"BasicBigShots","offer_count":3,"offer_source":"tier_inference",
+            "offer_1":"BasicBigShots","offer_2":"SpecialImplosive","offer_3":"PrimaryWideSpread",
+            "offer_tier_1":0,"offer_tier_2":0,"offer_tier_3":1});
+        assert_eq!(
+            recommend(v.as_object().unwrap()).unwrap().title,
+            "If offered · Quintuplets"
+        );
+        v["offer_3"] = json!("Unknown");
+        assert!(recommend(v.as_object().unwrap()).is_none());
+    }
     #[test]
     fn reroll_replaces_and_close_clears() {
         let mut row = json!({"skill_menu":1,"offer_count":2,"held_talents":"Skill Controller Primary Evasion | Skill Controller Attack Move Speed","active_items":"Reduce_Secondary_CD|Reroll_To_Dream_Shards","offer_1":"Skill Controller Basic Big Shots","offer_2":"Skill Controller Trait Pets Within Special","offer_tier_1":0,"offer_tier_2":0,"rerolls":1});

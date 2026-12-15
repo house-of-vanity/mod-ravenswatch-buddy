@@ -1,6 +1,8 @@
 -- Keep nested menus separate. A confirmed interaction belongs to its own screen.
 local M = {}
-local stack, pending = {}, nil
+local stack, pending, interaction = {}, nil, nil
+local saved, trace
+local purchases = {}
 local choices = { SelectionMenu = true, SandmanMenu = true, MagicMirrorMenu = true }
 local blockers = { InventoryMenu = true, EscapeGameMenu = true, SocialOptionsMenu = true }
 local hints = {
@@ -10,7 +12,20 @@ local hints = {
 }
 
 function M.reset()
-    stack, pending = {}, nil
+    saved, trace, purchases = nil, nil, {}
+    stack, pending, interaction = {}, nil, nil
+end
+
+function M.trace_interaction(phase, source)
+    if phase == "request" or not trace or os.time() - trace.time > 2 then
+        trace = {time=os.time()}
+    end
+    trace[phase] = source or "unresolved"
+end
+
+function M.interaction(name, canceled)
+    if canceled then trace = nil end
+    interaction = name and {name = name, time = os.time()} or nil
 end
 
 function M.current()
@@ -24,6 +39,12 @@ function M.event(event, ev, serial)
     if event == "gameplay:GAME_END_NEXT_CHAPTER" or
         (event == "ui:open" and (ev.kind == "loading" or ev.class == "MainMenu")) then
         M.reset()
+    elseif event == "skill_selected" or event == "gameplay:RESET_SKILLS"
+        or event == "gameplay:ADD_RANDOM_ULTI_SKILL" then
+        saved = nil
+        for _, menu in ipairs(stack) do
+            menu.cards, menu.batch = nil, nil
+        end
     elseif event == "ui:open" or event == "ui:close" then
         local class = ev.class
         if not (choices[class] or blockers[class] or ev.kind == "modal") then return end
@@ -35,53 +56,126 @@ function M.event(event, ev, serial)
             if class == "SelectionMenu" and pending and now - pending.time <= 4 then
                 context = pending.name
             end
-            pending = nil
-            stack[#stack + 1] = { class = class, serial = serial, context = context, flow = ev.flow }
+            local source = interaction and now - interaction.time <= 2 and interaction.name or nil
+            local phases = trace and now - trace.time <= 2 and trace or nil
+            pending, interaction, trace = nil, nil, nil
+            stack[#stack + 1] = { class = class, serial = serial, context = context, flow = ev.flow, source = source, trace = phases }
         end
+    elseif current and event == "sandman_buy" and current.class == "SandmanMenu" then
+        local article = ev.article_name
+        if type(article) == "string" and article:match("^[%w_]+$") and not article:match("^SkillController") then
+            purchases[article] = true
+        end
+        current.purchases = (current.purchases or 0) + 1
+        current.last_purchase, current.last_price = ev.article_name, ev.article_price
     elseif event == "event_start" or event == "event_end" then
         if current then
             if ev.type == "refugee" or ev.type == "melody" then
                 current.context = ev.event_name
             end
-        elseif ev.type ~= "refugee" and ev.status ~= "failed" then
+        elseif (ev.type ~= "refugee" or event == "event_start") and ev.status ~= "failed" then
             pending = {name = ev.event_name, time = now}
         end
-    elseif hints[event] and not current then
-        pending = {name = hints[event], time = now}
+    elseif hints[event] then
+        if current and current.class == "SelectionMenu" then
+            current.context = current.context or hints[event]
+        elseif not current then
+            pending = {name = hints[event], time = now}
+        end
     end
 end
 
--- Only one isolated pair between samples is eligible. Slot order is unknown.
-function M.tier(name, tier)
+-- Tier assignments reveal candidates but not display order or unlock status.
+function M.tier(name, tier, category)
     local s = M.current()
     if not s or s.class ~= "SelectionMenu" then return end
+    saved = nil
     s.batch = s.batch or {}
-    if #s.batch < 3 then s.batch[#s.batch + 1] = {name = name, tier = tier} end
+    if #s.batch < 7 then
+        s.batch[#s.batch + 1] = {name = name, tier = tier, category = category}
+    end
+end
+
+local function classify(batch, count)
+    if #batch > 6 then return end
+    local seen, ultimate = {}, true
+    for _, card in ipairs(batch) do
+        if seen[card.name] then return end
+        seen[card.name] = true
+        local name = card.name:gsub(" ", "")
+        ultimate = ultimate and name:match("^SkillControllerUltimatePower%d+$") ~= nil
+    end
+    if ultimate then return "ultimate" end
+    if count == 0 then return "starting" end
+    if #batch == 2 or (count and count > 0 and #batch > 2) then return "level_up" end
+    return "unverified"
 end
 
 function M.attach(row)
+    if saved and ((row.talent_count and saved.count ~= row.talent_count)
+        or (row.held_talents and saved.held ~= row.held_talents)
+        or (row.hero_name and saved.hero ~= row.hero_name)) then
+        saved = nil
+        for _, menu in ipairs(stack) do menu.cards = nil end
+    end
     local s = M.current()
     if not s then
         if #stack > 0 then row.selection_blocked = true end
         return
     end
+    row.interaction_source = s.source
+    row.menu_references = s.references
+    if s.trace then
+        row.interaction_request = s.trace.request
+        row.interaction_success = s.trace.success
+        row.interaction_local = s.trace.local_success
+    end
+    row.stock_probe_error = s.probe_error
+    row.stock_probe_status = s.probe_status or "not_sampled"
     row.selection_screen, row.selection_serial = s.class, s.serial
     row.selection_context, row.selection_flow = s.context, s.flow
     row.selection_kind = s.class == "MagicMirrorMenu" and "mirror"
         or s.class == "SandmanMenu" and "shop"
         or (s.flow == "talent" or row.skill_menu == 1) and "talent"
         or (s.flow == "chest" or row.item_menu == 1) and "item_or_reward" or "other"
+    if s.class == "SandmanMenu" then
+        local bought = {}
+        for id in pairs(purchases) do bought[#bought+1] = id end
+        table.sort(bought)
+        if #bought > 0 then row.shop_bought_ids = table.concat(bought, "|") end
+        row.shop_purchases = s.purchases or 0
+        row.shop_last_article, row.shop_last_price = s.last_purchase, s.last_price
+    end
     if s.batch then
-        local b = s.batch
-        s.batch, s.pair = nil, nil
-        if row.selection_kind == "talent" and #b == 2 and b[1].name ~= b[2].name then
-            s.pair, s.rolls = b, row.rerolls
+        s.cards, s.rolls, s.stage = s.batch, row.rerolls, classify(s.batch, row.talent_count)
+        s.batch, s.cached = nil, false
+        if row.selection_kind == "talent" and s.stage and s.stage ~= "unverified"
+            and row.talent_count and row.rerolls then
+            saved = {cards=s.cards, stage=s.stage, rolls=s.rolls, count=row.talent_count,
+                held=row.held_talents, hero=row.hero_name}
+        end
+    elseif row.selection_kind == "talent" and saved then
+        -- Reopening the same unspent level does not assign tiers again.
+        if saved.rolls ~= row.rerolls then
+            saved = nil
+        elseif row.skill_menu == 1 and row.item_menu ~= 1 and row.talent_count == saved.count
+            and row.held_talents == saved.held and row.hero_name == saved.hero then
+            if not s.cards then s.cached = true end
+            s.cards, s.rolls, s.stage = saved.cards, saved.rolls, saved.stage
         end
     end
-    if row.selection_kind ~= "talent" or s.rolls ~= row.rerolls then s.pair = nil end
-    if s.pair then
-        row.offer_source, row.offer_count = "tier_inference", 2
-        for i, card in ipairs(s.pair) do
+    if row.selection_kind ~= "talent" or s.rolls ~= row.rerolls then s.cards = nil end
+    if not s.cards or not s.stage then return end
+    row.candidates_cached = s.cached or nil
+    row.talent_stage, row.candidate_count = s.stage, #s.cards
+    for i, card in ipairs(s.cards) do
+        row["candidate_" .. i] = card.name
+        row["candidate_tier_" .. i] = card.tier
+        row["candidate_category_" .. i] = card.category
+    end
+    if s.stage == "level_up" or s.stage == "ultimate" then
+        row.offer_source, row.offer_count = "tier_inference", #s.cards
+        for i, card in ipairs(s.cards) do
             row["offer_" .. i], row["offer_tier_" .. i] = card.name, card.tier
         end
     end

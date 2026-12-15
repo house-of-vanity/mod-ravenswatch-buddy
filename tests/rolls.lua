@@ -1,0 +1,95 @@
+-- Exercise menu discovery, runtime owner validation and publication together.
+package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
+local names = {"Damage_Per_Vitality", "Dash_Crit_Chance", "Healing_Effect", "Reduce_All_DS_Price"}
+local menu, holder, first = 100000, 200000, 300000
+local cards, now = {1, 2, 3, 4}, 1
+os.time = function() return now end
+local function component(i) return first + i * 16 end
+local function arrays(p, opts)
+    local target, off, values
+    if opts.data_off == 0x230 then
+        target, off, values = holder, menu + 0x138 - p, {}
+        for i, index in ipairs(cards) do values[i] = component(index) end
+    else
+        assert(opts.data_off == 0x190)
+        target, off, values = p + 8, 8, {p}
+    end
+    if #values == 0 or #values > opts.max_count or off >= opts.max_off then return {} end
+    for i, value in ipairs(values) do
+        if not opts.check_entry(value, target, i - 1) then return {} end
+    end
+    return {{off=off, holder=target, count=#values}}
+end
+package.loaded.rsmm = {
+    game = {cached = function() return 1 end}, log = function() end,
+    ui = {open = function() return {{class="SelectionMenu", ptr=menu}} end},
+    debug = {find_arrays=arrays, find_u32=function() return {} end},
+    give = {
+        count=function() return #names end, owned_count=function() return #names end,
+        guid_at=function(i) return i, 0 end,
+        owned=function()
+            local i = 0
+            return function()
+                i = i + 1
+                if i <= #names then return i - 1, i, 0, component(i) end
+            end
+        end,
+    },
+    rtti = {name=function(p)
+        if p == holder then return "oCDtEntityCpntMagicalObjectsDrop" end
+        if p % 16 == 8 then return "oCEntity" end
+        return "oCDtEntityCpntMagicalObject"
+    end},
+}
+package.loaded.inventory = {
+    resource=function(p) return names[(p - first - 8) // 16] end,
+    catalog_id=function() end, prototype=function() return nil, "unknown" end,
+    label=tostring, progress=function() return "ready" end,
+}
+local offers = require "offers"
+local function sample()
+    now = now + 1
+    offers.sample("SelectionMenu", 1, 0)
+    local row = {selection_kind="item_or_reward", selection_serial=1, rerolls=0}
+    offers.attach(row)
+    return row.stock_probe, row.stock_sources
+end
+local ids, sources = sample()
+assert(ids == table.concat(names, "|"))
+assert(sources == "owner_resource|owner_resource|owner_resource|owner_resource")
+cards = {4, 3, 2, 1}
+assert(sample() == "Reduce_All_DS_Price|Healing_Effect|Dash_Crit_Chance|Damage_Per_Vitality")
+cards = {}
+for _ = 1, 4 do assert(sample() == "no_drop_link") end
+now = now + 3
+cards = {2, 1}
+assert(sample() == "Dash_Crit_Chance|Damage_Per_Vitality")
+cards = {1, 5}
+assert(sample() == "Damage_Per_Vitality|?")
+
+-- A paid roll can leave the old array in place across several snapshots.
+local state = {}
+local function publish(stars)
+    now = now + 1
+    offers.sample("SelectionMenu", 2, stars)
+    local row = {selection_kind="item_or_reward", selection_serial=2, rerolls=stars}
+    offers.attach(row, state)
+    return row
+end
+cards = {1, 2, 3}
+assert(publish(3).stock_probe)
+assert(publish(2).stock_probe_status == "awaiting_reroll")
+assert(not publish(2).stock_probe)
+cards = {}
+assert(not publish(2).stock_probe)
+cards = {1, 2, 3}
+assert(not publish(2).stock_probe)
+cards = {3, 4, 1}
+assert(publish(2).stock_probe == "Healing_Effect|Reduce_All_DS_Price|Damage_Per_Vitality")
+
+-- Free roll with a repeated item, then a paid roll in the same menu.
+cards = {3, 2, 4}
+assert(publish(2).stock_probe == "Healing_Effect|Dash_Crit_Chance|Reduce_All_DS_Price")
+assert(not publish(1).stock_probe)
+cards = {1, 4, 2}
+assert(publish(1).stock_probe == "Damage_Per_Vitality|Reduce_All_DS_Price|Dash_Crit_Chance")

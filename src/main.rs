@@ -1,9 +1,14 @@
 mod advisor;
+mod audit;
+mod choices;
 mod coach;
+mod coverage;
+mod heroes;
 mod history;
 mod hud;
 mod inventory;
 mod item_coach;
+mod items;
 mod screens;
 mod telemetry;
 use clap::{Parser, Subcommand};
@@ -45,11 +50,16 @@ enum Command {
         output: PathBuf,
         #[arg(long)]
         font: Option<PathBuf>,
+        /// Preview a supplied item list independently of live detection.
+        #[arg(long,num_args=2..=6)]
+        items: Vec<String>,
         #[arg(long, default_value_t = 1920)]
         width: u16,
     },
     /// Read saved item stacks and registered power-ups from a profile.
     Inventory { profile: PathBuf },
+    /// Read persistent hero ranks from a saved profile.
+    Ranks { profile: PathBuf },
     /// Recognize Virtuoso talents in a 16:9 Gamescope PNG.
     Advise { frame: PathBuf },
     /// Rank a pair of talents or suggest build targets offline.
@@ -59,6 +69,16 @@ enum Command {
         #[arg(long, num_args = 2)]
         choices: Option<Vec<String>>,
     },
+    /// Compare known items against a fresh snapshot, offline.
+    RankItems {
+        snapshot: PathBuf,
+        #[arg(required=true,num_args=2..=6)]
+        choices: Vec<String>,
+    },
+    /// Count captured menu openings and separate early evidence from outcomes.
+    Coverage { input: PathBuf },
+    /// Compare offers and estimated shop prices with recorded outcomes.
+    Audit { input: PathBuf },
     /// Print the current telemetry status and any fresh hero data.
     Inspect {
         #[arg(long)]
@@ -72,7 +92,14 @@ enum Command {
         #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
         seconds: Option<u64>,
     },
-    /// List recorded picks, purchases and feather changes.
+    /// List observed choices and rerolls, including discarded offers.
+    Choices {
+        input: PathBuf,
+        /// Recalculate HUD advice using only each recorded snapshot.
+        #[arg(long)]
+        advice: bool,
+    },
+    /// List recorded picks, purchases, encounters and map events.
     History { input: PathBuf },
     /// Print recorded events using their original timing.
     Replay {
@@ -101,12 +128,16 @@ fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 fn sample(path: &std::path::Path) -> Result<Snapshot> {
-    Ok(inspect(
+    let mut snapshot = inspect(
         path,
         SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_secs_f64(),
-    )?)
+    )?;
+    if let Snapshot::Fresh(row) = &mut snapshot {
+        heroes::annotate(row);
+    }
+    Ok(snapshot)
 }
 
 fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
@@ -114,8 +145,17 @@ fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
         .map_err(|e| format!("Cannot create {}: {e}", output.display()))?;
     let start = Instant::now();
     let mut previous = None;
+    let mut ranks = None;
     loop {
-        let snapshot = sample(&path)?;
+        let mut snapshot = sample(&path)?;
+        if let Snapshot::Fresh(row) = &mut snapshot {
+            heroes::attach_rank(
+                row,
+                ranks.get_or_insert_with(|| inventory::local_ranks(&path)),
+            );
+        } else {
+            ranks = None;
+        }
         if previous.as_ref() != Some(&snapshot) {
             let event = Event {
                 version: 1,
@@ -191,10 +231,37 @@ fn run() -> Result<()> {
             output,
             font,
             width,
+            items,
         } => {
             let snapshot = serde_json::from_reader(File::open(input)?)?;
-            hud::Renderer::new(width, font.as_deref())?.preview(&snapshot, &output)?;
+            hud::Renderer::new(width, font.as_deref())?.preview(&snapshot, &output, &items)?;
         }
+        Command::Coverage { input } => {
+            coverage::run(BufReader::new(File::open(input)?), io::stdout().lock())?
+        }
+        Command::Audit { input } => {
+            audit::run(BufReader::new(File::open(input)?), io::stdout().lock())?
+        }
+        Command::RankItems { snapshot, choices } => {
+            let Snapshot::Fresh(row) = serde_json::from_reader(File::open(snapshot)?)? else {
+                return Err("Expected a fresh snapshot".into());
+            };
+            let picks = items::rank(&row, &choices)?;
+            if items::winner(&picks).is_none() {
+                println!("Top choices tied")
+            }
+            for p in picks {
+                if let Some(amount) = items::reward_amount(p.id) {
+                    println!("{}  ·  {amount}  ·  {}", items::name(p.id), p.reason)
+                } else {
+                    println!("{}  ·  {}", items::name(p.id), p.reason)
+                }
+            }
+        }
+        Command::Ranks { profile } => println!(
+            "{}",
+            serde_json::to_string_pretty(&inventory::ranks(&profile)?)?
+        ),
         Command::Inventory { profile } => inventory::inspect(&profile)?,
         Command::Rank { owned, choices } => advisor::rank(
             &owned.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -209,6 +276,11 @@ fn run() -> Result<()> {
             output,
             seconds,
         } => record(state_path(state)?, output, seconds)?,
+        Command::Choices { input, advice } => choices::run(
+            BufReader::new(File::open(input)?),
+            io::stdout().lock(),
+            advice,
+        )?,
         Command::History { input } => {
             history::run(BufReader::new(File::open(input)?), io::stdout().lock())?
         }
