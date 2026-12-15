@@ -1,3 +1,6 @@
+mod checkpoint;
+pub use checkpoint::Checkpoint;
+
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
 
@@ -154,14 +157,19 @@ fn registrations<'a>(buf: &[u8], catalog: &'a Catalog, class: u32) -> Option<Vec
     Some(items)
 }
 
-pub fn inspect(path: &Path) -> super::Result<()> {
-    let catalog: Catalog = serde_json::from_str(include_str!("../data/items.json"))?;
-    let buf = std::fs::read(path)?;
-    let mut candidates = (0..buf.len()).filter_map(|i| stacks(&buf[i..], &catalog));
+fn saved_stacks<'a>(buf: &[u8], catalog: &'a Catalog) -> super::Result<Vec<Stack<'a>>> {
+    let mut candidates = (0..buf.len()).filter_map(|i| stacks(&buf[i..], catalog));
     let owned = candidates.next().ok_or("No recognized saved inventory")?;
     if candidates.next().is_some() {
         return Err("Ambiguous saved inventory".into());
     }
+    Ok(owned)
+}
+
+pub fn inspect(path: &Path) -> super::Result<()> {
+    let catalog: Catalog = serde_json::from_str(include_str!("../data/items.json"))?;
+    let buf = std::fs::read(path)?;
+    let owned = saved_stacks(&buf, &catalog)?;
     let class = class_index(&buf, "HeroMOPersistentData");
     let talents = serde_json::from_str(include_str!("../data/piper_skills.json"))?;
     let mut groups = (0..buf.len())

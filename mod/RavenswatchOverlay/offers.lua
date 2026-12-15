@@ -37,7 +37,7 @@ end
 
 -- The e04d Sandman controller holds seven drop components. A chest may
 -- instead own its SelectionMenu indirectly, so a missing link is normal.
-local function probe(menu, shop)
+local function probe(menu, shop, retry)
     local entries, groups, seen = {}, {}, {}
     local keys, methods, details = {}, {}, {}
     local inspect
@@ -64,13 +64,20 @@ local function probe(menu, shop)
         if ids and #ids == row.count and not seen[row.holder]
             and (not shop or row.off >= 0x138) then
             local names, tokens, origins = {}, {}, {}
-            inspect = inspect or runtime.reader(inventory)
+            if not inspect then
+                if retry then
+                    inspect = function(def) return runtime.owner_resource(def, inventory) end
+                else
+                    inspect = runtime.reader(inventory)
+                end
+            end
             local checks = {}
             for i, def in ipairs(ids) do
                 local detail, id, entity = inspect(def)
                 if shop and entity and id then owners[entity] = id end
                 checks[i] = detail
                 local origin = "owner_resource"
+                if not id and retry then return nil end
                 if not id then id, origin = inventory.prototype(def) end
                 names[i], tokens[i], origins[i] = id or "?", inventory.label(def), origin
             end
@@ -81,6 +88,10 @@ local function probe(menu, shop)
             links[#links + 1] = {off = row.off, holder = row.holder, ids = ids}
             seen[row.holder] = true
         end
+    end
+    if retry then
+        if #groups == 1 then return groups[1], keys[1], methods[1], details[1], links end
+        return nil
     end
     watched = #links > 0 and links or nil
     if #groups == 0 then return "no_drop_link" end
@@ -164,16 +175,55 @@ function M.sample(screen, serial, rerolls, opening_ptr)
     return "menu_missing"
 end
 
+-- Gameplay callbacks can stop while a selection is paused. Resolve only
+-- typed owners from a freshly enumerated, unambiguous menu on publish.
+local function retry_roll()
+    local ptr
+    for _, ui in ipairs(R.ui.open() or {}) do
+        if ui.class == "SelectionMenu" then
+            if ptr then return nil end
+            ptr = ui.ptr
+        elseif ui.kind == "modal" or ui.kind == "menu" then
+            return nil
+        end
+    end
+    if ptr and ptr ~= 0 then return probe(ptr, false, true) end
+end
+
 -- The star counter can update before the drop array. Keep the last complete
 -- list on the menu itself so clearing the probe cache cannot erase it.
 local function check_roll(row, menu)
     if not menu or row.selection_kind ~= "item_or_reward" then return end
     if row.rerolls and menu.stars and row.rerolls < menu.stars then
-        menu.waiting = true
+        menu.waiting, menu.retry_ids, menu.retries = true, nil, 0
     end
     menu.stars = row.rerolls or menu.stars
     local ids = row.stock_probe
-    if ids and row.stock_sources and not ids:find("?", 1, true) and ids ~= menu.previous_ids then
+    local function changed(value, origins)
+        return value and origins and not value:find("[?;]") and value ~= menu.previous_ids
+    end
+    if menu.waiting and not changed(ids, row.stock_sources) and menu.retries < 8
+        and row.selection_screen == "SelectionMenu" and row.item_menu == 1
+        and row.skill_menu ~= 1 and not row.stock_probe_error and row.selection_serial then
+        menu.retries = menu.retries + 1
+        local ok, fresh, tokens, origins, detail, links = pcall(retry_roll)
+        if ok and changed(fresh, origins) and menu.previous_ids
+            and select(2, fresh:gsub("|", "")) == select(2, menu.previous_ids:gsub("|", "")) then
+            if menu.retry_ids == fresh then
+                watched = links
+                last, attempts, checked = key(row.selection_serial, row.rerolls), 0, nil
+                report, labels, sources, diagnostics = fresh, tokens, origins, detail
+                ids, row.stock_probe, row.stock_labels = fresh, fresh, tokens
+                row.stock_sources, row.stock_runtime = origins, detail
+                row.stock_probe_status = "sampled"
+                R.log("[buddy] reroll recovered", row.selection_serial, fresh)
+            end
+            menu.retry_ids = fresh
+        else
+            menu.retry_ids = nil
+        end
+    end
+    if changed(ids, row.stock_sources) then
         menu.previous_ids, menu.waiting = ids, false
     end
     if menu.waiting then

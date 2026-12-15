@@ -1,0 +1,309 @@
+use super::{Catalog, class_index, melodies, registrations, saved_stacks, single_profile, word};
+use crate::coach::Row;
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub struct Checkpoint {
+    hero: String,
+    chapter: u32,
+    level: u32,
+    shards: u32,
+    items: Value,
+    unknown_melody: bool,
+}
+
+// Object indices vary across saves. Ambiguous records can belong to other players.
+fn record<'a>(buf: &'a [u8], name: &str) -> Option<&'a [u8]> {
+    let class = class_index(buf, name)?;
+    let mut matches = buf
+        .windows(8)
+        .enumerate()
+        .filter(|(_, s)| word(s) == Some(0xaabb1111) && word(&s[4..]) == Some(class));
+    let (offset, _) = matches.next()?;
+    matches.next().is_none().then_some(&buf[offset + 8..])
+}
+
+fn definition(data: &[u8]) -> Option<(&str, &[u8])> {
+    let data = data.strip_prefix(b"\x0b\0\0\0Definitions")?;
+    let n = word(data)? as usize;
+    Some((
+        std::str::from_utf8(data.get(4..4 + n)?).ok()?,
+        &data[4 + n..],
+    ))
+}
+
+fn hero_key(name: &str) -> String {
+    name.trim_start_matches("The ")
+        .replace([' ', '_', '-'], "")
+        .to_ascii_lowercase()
+}
+
+impl Checkpoint {
+    pub fn local(state: &Path) -> Option<Self> {
+        Self::read(&single_profile(state)?).ok()
+    }
+
+    pub fn read(path: &Path) -> crate::Result<Self> {
+        let bytes = std::fs::read(path)?;
+        Self::parse(&bytes).ok_or_else(|| "No unambiguous supported checkpoint".into())
+    }
+
+    fn parse(buf: &[u8]) -> Option<Self> {
+        let run = record(buf, "oCDtCurrentRunProfileData")?;
+        let score = record(buf, "HeroScoreData")?;
+        let level = word(score)?;
+        if !(1..=10).contains(&level)
+            || !run.ends_with(score)
+            || !buf.ends_with(&0xaabb2222u32.to_le_bytes())
+        {
+            return None;
+        }
+        let header = &run[..run.len() - score.len()];
+        let path = header
+            .windows(15)
+            .position(|w| w == b"\x0b\0\0\0Definitions")?;
+        let (name, _) = definition(&header[path..])?;
+        let stem = name.strip_prefix("Heroes\\")?.strip_suffix(".herodef.ot")?;
+        let hero = hero_key(stem.split("_Update").next()?);
+        let (mode, fields) = definition(record(buf, "GameModeDefault")?)?;
+        let chapter = word(fields.get(4..)?)?;
+        if mode != "GameModes\\All_Chapters.gamemodedefaultdef.ot"
+            || !(1..=2).contains(&chapter)
+            || word(fields.get(8..)?)? != 0xaabb2222
+        {
+            return None;
+        }
+        let controller = record(buf, "oCDtEntityCpntHeroControllerPersistentData")?;
+        let shards = f32::from_le_bytes(controller.get(29..33)?.try_into().ok()?);
+        if !shards.is_finite() || shards < 0. || shards.fract() != 0. {
+            return None;
+        }
+
+        let catalog: Catalog = serde_json::from_str(include_str!("../../data/items.json")).ok()?;
+        let owned = saved_stacks(score, &catalog).ok()?;
+        let class = class_index(buf, "HeroMOPersistentData")?;
+        let mut groups = (0..buf.len()).filter_map(|i| registrations(&buf[i..], &catalog, class));
+        let registered = groups.next()?;
+        if groups.next().is_some()
+            || owned
+                .iter()
+                .any(|s| !registered.iter().any(|i| i.id == s.item.id))
+            || registered
+                .iter()
+                .any(|i| i.rarity != "Powerups" && !owned.iter().any(|s| s.item.id == i.id))
+        {
+            return None;
+        }
+        let items = owned
+            .into_iter()
+            .map(|s| (s.item.id.clone(), json!(s.quantity)))
+            .collect::<Row>();
+        let unknown_melody = melodies(buf).is_some_and(|m| m.contains(&"Unknown melody"));
+        Some(Self {
+            hero,
+            chapter,
+            level,
+            shards: shards as u32,
+            items: Value::Object(items),
+            unknown_melody,
+        })
+    }
+
+    // Older recordings label the whole resumed chapter as partial. Only
+    // reconstruct its opening fields when explicitly given a matching save.
+    pub fn matches_opening(&self, row: &Row) -> bool {
+        row.get("grant_totals").and_then(Value::as_str) == Some("")
+            && !row.contains_key("item_registrations")
+            && row.get("chapter").and_then(Value::as_u64) == Some(self.chapter.into())
+            && row.get("level").and_then(Value::as_u64) == Some(self.level.into())
+            && row.get("shards").and_then(Value::as_u64) == Some(self.shards.into())
+    }
+
+    pub fn mark_resume(&self, row: &mut Row) {
+        row.insert("grant_history".into(), "resumed".into());
+        row.insert("resume_chapter".into(), self.chapter.into());
+        row.insert("resume_level".into(), self.level.into());
+        row.insert("resume_shards".into(), self.shards.into());
+    }
+
+    pub fn attach(&self, row: &mut Row) -> bool {
+        let Some(hero) = crate::heroes::identify(row) else {
+            return false;
+        };
+        if row.get("grant_history").and_then(Value::as_str) != Some("resumed")
+            || hero_key(&hero.name) != self.hero
+            || row.get("resume_chapter").and_then(Value::as_u64) != Some(self.chapter.into())
+            || row.get("resume_level").and_then(Value::as_u64) != Some(self.level.into())
+            || row.get("resume_shards").and_then(Value::as_u64) != Some(self.shards.into())
+        {
+            return false;
+        }
+        if let Some(recorded) = row.get("checkpoint_items") {
+            return recorded == &self.items;
+        }
+        row.insert("checkpoint_items".into(), self.items.clone());
+        if self.unknown_melody {
+            row.insert("melody_seen".into(), true.into());
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grants;
+
+    fn profile() -> Vec<u8> {
+        fn number(b: &mut Vec<u8>, n: u32) {
+            b.extend(n.to_le_bytes());
+        }
+        fn string(b: &mut Vec<u8>, text: &str) {
+            number(b, text.len() as u32);
+            b.extend(text.as_bytes());
+        }
+        fn begin(b: &mut Vec<u8>, class: u32) {
+            number(b, 0xaabb1111);
+            number(b, class);
+        }
+        let classes = [
+            "oCDtEntityCpntHeroControllerPersistentData",
+            "GameModeDefault",
+            "HeroMOPersistentData",
+            "oCDtCurrentRunProfileData",
+            "HeroScoreData",
+        ];
+        let end = 0xaabb2222;
+        let jack = 0x2e0c614f7b33c845a829eb2629378773u128.to_be_bytes();
+        let mut b = vec![0; 16];
+        begin(&mut b, classes.len() as u32);
+        for class in classes {
+            string(&mut b, class);
+            b.extend([0; 16]);
+        }
+        begin(&mut b, 0);
+        b.extend([0; 29]);
+        b.extend(206f32.to_le_bytes());
+        number(&mut b, end);
+        begin(&mut b, 1);
+        string(&mut b, "Definitions");
+        string(&mut b, "GameModes\\All_Chapters.gamemodedefaultdef.ot");
+        number(&mut b, 123);
+        number(&mut b, 1);
+        number(&mut b, end);
+        number(&mut b, 1);
+        begin(&mut b, 2);
+        b.extend(jack);
+        number(&mut b, 0);
+        number(&mut b, end);
+        begin(&mut b, 3);
+        string(&mut b, "Definitions");
+        string(&mut b, "Heroes\\Snow_Queen_Update6.herodef.ot");
+        begin(&mut b, 4);
+        number(&mut b, 5);
+        number(&mut b, 1);
+        b.extend(jack);
+        number(&mut b, 1);
+        number(&mut b, 3);
+        number(&mut b, end);
+        number(&mut b, end);
+        b
+    }
+
+    fn resumed() -> Row {
+        json!({"hero_name":"The Snow Queen","grant_history":"resumed","grant_observer":true,
+            "resume_level":5,"resume_chapter":1,"resume_shards":206,"grant_totals":"",
+            "level":6,"chapter":1,"shards":103})
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    #[test]
+    fn saved_copies_and_live_grants_have_separate_counts() {
+        let checkpoint = Checkpoint::parse(&profile()).unwrap();
+        let mut row = resumed();
+        assert!(checkpoint.attach(&mut row));
+        grants::annotate(&mut row);
+        assert_eq!(row["item_stacks"], json!({"Damage_Special":3}));
+        row.insert(
+            "grant_totals".into(),
+            json!("Damage_Special=1|Power_Up_Sandman_Minor_Reroll=1|Damage_Attack=2"),
+        );
+        row.insert("item_registrations".into(), json!(4));
+        for _ in 0..2 {
+            grants::annotate(&mut row);
+            assert_eq!(
+                row["item_stacks"],
+                json!({"Damage_Special":4,"Damage_Attack":2})
+            );
+        }
+        row.insert("item_registrations".into(), json!(5));
+        grants::annotate(&mut row);
+        assert_eq!(row["inventory_status"], "registration_mismatch");
+        assert!(!row.contains_key("active_items"));
+    }
+
+    #[test]
+    fn reject_other_runs_and_uncertain_grants() {
+        let checkpoint = Checkpoint::parse(&profile()).unwrap();
+        for (key, value) in [
+            ("hero_name", json!("Scarlet")),
+            ("resume_level", json!(6)),
+            ("resume_chapter", json!(2)),
+            ("resume_shards", json!(0)),
+            ("grant_history", json!("first_chapter")),
+            ("grant_history", json!("removal")),
+            ("grant_history", json!("unresolved")),
+            ("grant_history", json!("partial")),
+        ] {
+            let mut row = resumed();
+            row.insert(key.into(), value);
+            assert!(!checkpoint.attach(&mut row), "{key}");
+            assert!(!row.contains_key("checkpoint_items"));
+        }
+    }
+
+    #[test]
+    fn legacy_advice_needs_a_matching_opening_before_the_first_grant() {
+        let checkpoint = Checkpoint::parse(&profile()).unwrap();
+        let event = |data: Value| json!({"elapsed_ms":100,"version":1,"snapshot":{"status":"fresh","data":data}});
+        let opening = event(json!({"grant_history":"partial","grant_observer":true,
+            "chapter":1,"level":5,"shards":206,"grant_totals":""}));
+        let offer = event(json!({"grant_history":"partial","grant_observer":true,
+            "chapter":1,"level":6,"shards":100,"hero_name":"The Snow Queen",
+            "grant_totals":"Damage_Attack=1","item_registrations":1,
+            "selection_screen":"SelectionMenu","item_menu":1,"selection_serial":1,
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource|owner_resource",
+            "stock_probe":"Damage_Special|Damage_Attack"}));
+        let input = format!("{opening}\n{offer}");
+        let mut output = vec![];
+        crate::choices::run(input.as_bytes(), &mut output, true, Some(&checkpoint)).unwrap();
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .contains("Set 4/4 · +40% Special crit chance")
+        );
+        assert!(
+            crate::choices::run(
+                offer.to_string().as_bytes(),
+                std::io::sink(),
+                true,
+                Some(&checkpoint)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn reject_invalid_save_and_mismatched_registered_types() {
+        let mut b = profile();
+        assert!(Checkpoint::parse(&b[..b.len() - 1]).is_none());
+        let index = b
+            .windows(16)
+            .position(|v| v == 0x2e0c614f7b33c845a829eb2629378773u128.to_be_bytes())
+            .unwrap();
+        b[index..index + 16].copy_from_slice(&0xc8de1682dbc70349b45df89f77073dd5u128.to_be_bytes());
+        assert!(Checkpoint::parse(&b).is_none());
+    }
+}

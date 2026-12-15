@@ -1,5 +1,5 @@
 use super::{Panel, Renderer};
-use crate::{Result, sample, telemetry::Snapshot};
+use crate::{LiveProfile, Result, telemetry::Snapshot};
 use std::{path::Path, thread, time::Duration};
 use x11rb::{
     connection::Connection,
@@ -68,11 +68,11 @@ pub fn run(path: &Path, font: Option<&Path>, gamescope: bool) -> Result<()> {
         .check()?;
     conn.create_gc(gc, pix, &CreateGCAux::new().graphics_exposures(0))?
         .check()?;
-    let mut ranks = crate::inventory::Ranks::new();
+    let mut profile = LiveProfile::default();
     let mut previous = None;
     let mut last_status = None;
     loop {
-        let mut snapshot = sample(path).unwrap_or(Snapshot::Invalid);
+        let snapshot = profile.sample(path).unwrap_or(Snapshot::Invalid);
         let status = std::mem::discriminant(&snapshot);
         if last_status != Some(status) {
             eprintln!(
@@ -86,13 +86,7 @@ pub fn run(path: &Path, font: Option<&Path>, gamescope: bool) -> Result<()> {
                     Snapshot::Future => "future timestamp",
                 }
             );
-            if matches!(snapshot, Snapshot::Fresh(_)) {
-                ranks = crate::inventory::local_ranks(path);
-            }
             last_status = Some(status);
-        }
-        if let Snapshot::Fresh(row) = &mut snapshot {
-            crate::heroes::attach_rank(row, &ranks);
         }
         let panel = Panel::from(&snapshot);
         let mut redraw = false;

@@ -197,10 +197,35 @@ fn describe(row: &coach::Row) -> Option<String> {
     Some(parts.join("  "))
 }
 
-pub fn run(input: impl BufRead, mut out: impl Write, advice: bool) -> Result<()> {
+pub fn run(
+    input: impl BufRead,
+    mut out: impl Write,
+    advice: bool,
+    checkpoint: Option<&crate::inventory::Checkpoint>,
+) -> Result<()> {
     let mut previous = None;
+    let mut start = None;
+    let mut matched = false;
     for event in events(input) {
-        let event = event?;
+        let mut event = event?;
+        if let Snapshot::Fresh(row) = &mut event.snapshot {
+            if let Some(saved) = checkpoint {
+                if row.get("grant_history").and_then(Value::as_str) == Some("partial") {
+                    let matches = *start.get_or_insert_with(|| saved.matches_opening(row));
+                    if matches {
+                        saved.mark_resume(row);
+                    }
+                } else {
+                    start = None;
+                }
+                matched |= saved.attach(row);
+            }
+            if advice {
+                crate::grants::annotate(row);
+            }
+        } else if matches!(event.snapshot, Snapshot::Inactive) {
+            start = None;
+        }
         let current = match &event.snapshot {
             Snapshot::Fresh(row) => describe(row).map(|mut line| {
                 if advice {
@@ -224,6 +249,9 @@ pub fn run(input: impl BufRead, mut out: impl Write, advice: bool) -> Result<()>
         if current.is_some() || matches!(event.snapshot, Snapshot::Inactive) {
             previous = current;
         }
+    }
+    if checkpoint.is_some() && !matched {
+        return Err("No matching resumed run for this checkpoint".into());
     }
     Ok(())
 }
@@ -270,14 +298,14 @@ mod tests {
         let later = line(&row);
         let input = format!("{first}\n{first}\n{later}");
         let mut out = vec![];
-        run(input.as_bytes(), &mut out, true).unwrap();
+        run(input.as_bytes(), &mut out, true, None).unwrap();
         let text = String::from_utf8(out).unwrap();
         let lines: Vec<_> = text.lines().collect();
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("current advice  Astral · Vision of Fate"));
         assert!(lines[1].contains("current advice  Astral · Vision of Enlightenment"));
         let mut plain = vec![];
-        run(input.as_bytes(), &mut plain, false).unwrap();
+        run(input.as_bytes(), &mut plain, false, None).unwrap();
         assert_eq!(String::from_utf8(plain).unwrap().lines().count(), 1);
     }
 
@@ -309,6 +337,7 @@ mod tests {
             format!("{first}\n{first}\n{roll}\n{}\n{roll}", line(&row)).as_bytes(),
             &mut out,
             false,
+            None,
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
