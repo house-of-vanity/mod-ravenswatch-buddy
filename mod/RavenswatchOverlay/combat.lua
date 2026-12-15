@@ -1,0 +1,89 @@
+local R = require "rsmm"
+local M = {}
+local kinds = {attack=true, power=true, special=true, defense=true,
+    trait=true, ultimate=true, dash=true, other=true}
+local counters, run = nil, 0
+local window, next_hit
+local limit = 100
+
+local function add(key, amount)
+    counters[key] = (counters[key] or 0) + amount
+end
+
+-- Store a bounded window so recordings and the HUD share the same sample.
+local function recent(kind, amount)
+    local slot = window[next_hit] or {}
+    slot.kind, slot.amount, slot.second = kind, amount, os.time()
+    window[next_hit] = slot
+    next_hit = next_hit % limit + 1
+end
+
+local function observe(hit)
+    if not counters or hit.is_local ~= true or hit.kind ~= "dealt" then return end
+    local amount = hit.amount
+    if type(amount) ~= "number" or not (amount > 0 and amount < math.huge) then return end
+    local kind = kinds[hit.damage_kind] and hit.damage_kind or "other"
+    add("dealt_" .. kind, amount)
+    if hit.is_enemy == true then
+        add("enemy_damage_" .. kind, amount)
+        add("enemy_hits_" .. kind, 1)
+        recent(kind, amount)
+    elseif hit.is_enemy == false then
+        add("scenery_damage", amount)
+    else
+        add("unknown_target_damage", amount)
+    end
+end
+
+-- Keep our own run totals. Other mods may share the SDK meter.
+local function connect()
+    if not R.damage or not R.damage.on or not R.damage.enable then return false end
+    if not R.damage.enable() then return false end
+    R.damage.on(observe)
+    return true
+end
+local ok, enabled = pcall(connect)
+if ok and enabled then
+    R.on("run:start", function()
+        run = run + 1
+        window, next_hit = {}, 1
+        counters = {combat_run=run}
+    end)
+    R.on("run:end", function() counters, window = nil, nil end)
+end
+
+function M.attach(row)
+    if not counters then return end
+    for key, value in pairs(counters) do row[key] = value end
+    -- Group simultaneous hits so one area attack cannot dominate a sample.
+    local totals, active = {}, {}
+    for _, hit in ipairs(window) do
+        active[hit.second] = true
+        local t = totals[hit.kind]
+        if not t then
+            t = {amount=0, hits=0, burst=0, seconds={}}
+            totals[hit.kind] = t
+        end
+        t.amount, t.hits = t.amount + hit.amount, t.hits + 1
+        local burst = (t.seconds[hit.second] or 0) + hit.amount
+        t.seconds[hit.second] = burst
+        t.burst = math.max(t.burst, burst)
+    end
+    -- Enemy hits can share a timestamp (bursts or multiple targets).
+    local function seconds(buckets)
+        local n = 0
+        for _ in pairs(buckets) do n = n + 1 end
+        return n
+    end
+    if totals.attack then
+        row.recent_attack_seconds = seconds(totals.attack.seconds)
+        row.recent_enemy_seconds = seconds(active)
+    end
+    for kind, t in pairs(totals) do
+        row["recent_damage_" .. kind] = t.amount
+        row["recent_hits_" .. kind] = t.hits
+        row["recent_burst_" .. kind] = t.burst
+    end
+end
+
+return M

@@ -206,6 +206,7 @@ pub fn recommend(row: &Row) -> Option<Advice> {
         return None;
     }
     let rank = hero_rank(row, "PIPER");
+    let focus = crate::combat::focus(row);
     let mut cards = Vec::new();
     for slot in 1..=count {
         let name = talent(row.get(&format!("offer_{slot}"))?.as_str()?)?;
@@ -215,10 +216,17 @@ pub fn recommend(row: &Row) -> Option<Advice> {
             return None;
         }
         let tier = row.get(&format!("offer_tier_{slot}"))?.as_u64()?;
-        cards.push((name, score(row, &owned, name, tier)?));
+        let (points, reason) = score(row, &owned, name, tier)?;
+        let scored =
+            if let Some(f) = focus.filter(|f| crate::heroes::piper_matches(name, f.ability)) {
+                (points + u16::from(f.points()), f.reason())
+            } else {
+                (points, reason.to_owned())
+            };
+        cards.push((name, scored));
     }
     cards.sort_by_key(|(_, (points, _))| std::cmp::Reverse(*points));
-    let (best, (points, reason)) = cards[0];
+    let (best, (points, ref reason)) = cards[0];
     let inferred = row.get("offer_source").and_then(Value::as_str) == Some("tier_inference");
     let better_target = TARGETS.iter().any(|&n| {
         !cards.iter().any(|&(name, _)| n == name)
@@ -244,8 +252,12 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     }
     if cards[1].1.0 == points {
         return Some(Advice {
-            pair: (cards.get(2).is_none_or(|c| c.1.0 != points))
-                .then(|| [Card::new(best, reason), Card::new(cards[1].0, cards[1].1.1)]),
+            pair: (cards.get(2).is_none_or(|c| c.1.0 != points)).then(|| {
+                [
+                    Card::new(best, reason),
+                    Card::new(cards[1].0, &cards[1].1.1),
+                ]
+            }),
             title: "Equal picks".into(),
             detail: cards
                 .iter()

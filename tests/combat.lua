@@ -1,0 +1,64 @@
+package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
+local handlers, hit = {}
+local second = 1
+os.time = function() return second end
+local R = {
+    on = function(name, cb) handlers[name] = cb end,
+    damage = {enable = function() return true end, on = function(cb) hit = cb end},
+}
+package.loaded.rsmm = R
+local combat = require "combat"
+local function sample()
+    local row = {}
+    combat.attach(row)
+    return row
+end
+assert(not sample().combat_run)
+handlers["run:start"]()
+hit{kind="dealt", is_local=false, damage_kind="attack", amount=100, is_enemy=true}
+hit{kind="taken", is_local=true, damage_kind="attack", amount=20}
+hit{kind="dealt", is_local=true, damage_kind="attack", amount=0/0}
+hit{kind="dealt", is_local=true, damage_kind="power", amount=50, is_enemy=true}
+hit{kind="dealt", is_local=true, damage_kind="power", amount=1, is_enemy=false}
+hit{kind="dealt", is_local=true, damage_kind="power", amount=10}
+hit{kind="dealt", is_local=true, damage_kind="new", amount=4, is_enemy=true}
+local row = sample()
+assert(row.combat_run == 1 and not row.dealt_attack)
+assert(row.dealt_power == 61 and row.enemy_damage_power == 50 and row.enemy_hits_power == 1)
+assert(row.scenery_damage == 1 and row.unknown_target_damage == 10 and row.enemy_damage_other == 4)
+assert(row.recent_damage_power == 50 and row.recent_burst_power == 50)
+for i = 1, 99 do
+    second = 1 + i // 10
+    hit{kind="dealt", is_local=true, damage_kind="special", amount=3, is_enemy=true}
+end
+row = sample()
+assert(row.enemy_damage_power == 50 and not row.recent_damage_power)
+assert(row.recent_burst_special == 30)
+assert(row.recent_hits_special == 99 and row.recent_hits_other == 1)
+second = 20
+hit{kind="dealt", is_local=true, damage_kind="special", amount=60, is_enemy=true}
+row = sample()
+assert(not row.recent_hits_other and row.recent_burst_special == 60 and row.recent_damage_special == 357)
+assert(sample().recent_hits_special == 100)
+handlers["run:end"]()
+assert(not sample().combat_run)
+handlers["run:start"]()
+assert(sample().combat_run == 2 and not sample().dealt_power and not sample().recent_damage_special)
+for i = 1, 10 do
+    second = 30 + i
+    for _ = 1, 3 do
+        hit{kind="dealt", is_local=true, damage_kind="attack", amount=10, is_enemy=true}
+    end
+end
+second = 95
+hit{kind="dealt", is_local=true, damage_kind="power", amount=10, is_enemy=true}
+row = sample()
+assert(row.recent_attack_seconds == 10 and row.recent_enemy_seconds == 11)
+assert(row.recent_hits_attack == 30)
+for _ = 1, 100 do
+    hit{kind="dealt", is_local=true, damage_kind="special", amount=10, is_enemy=true}
+end
+assert(not sample().recent_attack_seconds)
+R.damage.enable = function() error("unavailable") end
+package.loaded.combat = nil
+assert(require("combat").attach({}) == nil)

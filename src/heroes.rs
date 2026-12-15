@@ -40,6 +40,10 @@ fn key(raw: &str) -> String {
     let raw = raw.strip_prefix("Skill_").unwrap_or(raw);
     let compact: String = raw.chars().filter(char::is_ascii_alphanumeric).collect();
     let raw = compact.strip_prefix("SkillController").unwrap_or(&compact);
+    // Juliet’s live controller is singular, while the asset name is plural.
+    if raw.eq_ignore_ascii_case("DefenseMoreShot") {
+        return "defensemoreshots".into();
+    }
     for (prefix, ability) in [
         ("Primary", "Power"),
         ("Secondary", "Special"),
@@ -61,6 +65,30 @@ fn words<'a>(row: &'a Row, field: &str) -> impl Iterator<Item = &'a str> {
         .split('|')
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn piper_matches(name: &str, ability: &str) -> bool {
+    HEROES
+        .iter()
+        .find(|h| h.name == "Pied Piper")
+        .and_then(|h| h.talents.iter().find(|t| t.name == name))
+        .is_some_and(|t| t.tags.iter().any(|tag| tag == ability))
+}
+
+// https://ravenswatch.wiki.gg/wiki/Attack_Speed
+// These can increase cadence. Most require a trigger during combat.
+fn grants_attack_speed(name: &str) -> bool {
+    matches!(
+        name,
+        "Virtuoso"
+            | "Blademaster"
+            | "Adrenaline"
+            | "Air Dash"
+            | "Wisp Surge"
+            | "Family Meeting"
+            | "Panache"
+            | "Frenzy"
+    )
 }
 
 impl Hero {
@@ -89,11 +117,36 @@ impl Hero {
         words(row, "held_talents").filter_map(|s| self.lookup(s))
     }
 
+    // https://ravenswatch.wiki.gg/wiki/Juliet/Talents
+    pub fn volcanic_shots(&self, row: &Row) -> Option<u8> {
+        if self.name != "Juliet" || !self.held(row).any(|t| t.name == "Volcanic Shots") {
+            return None;
+        }
+        let mut tiers = words(row, "talent_tiers").filter_map(|entry| {
+            let (id, tier) = entry.rsplit_once('=')?;
+            (self.lookup(id)?.name == "Volcanic Shots").then_some(tier.trim())
+        });
+        let tier = tiers.next()?.parse::<u8>().ok()?;
+        (tiers.next().is_none() && tier <= 3).then(|| 3 + tier)
+    }
+
+    pub fn attack_speed_talent(&self, row: &Row) -> bool {
+        self.held(row).any(|t| grants_attack_speed(&t.name))
+    }
+
     pub fn affinities(&self, row: &Row) -> HashSet<&str> {
         self.held(row)
             .flat_map(|t| t.tags.iter().map(String::as_str))
             .collect()
     }
+}
+
+pub fn attack_lifesteal(row: &Row) -> bool {
+    coach::item(row, "Curse_Life_On_Hit")
+        || row
+            .get("life_on_hit_basic")
+            .and_then(|v| v.as_f64())
+            .is_some_and(|v| v > 0.)
 }
 
 // Use the whole roster when available. The same controller key can occur on
@@ -291,6 +344,8 @@ fn pairing(hero: &str, held: &str, card: &str) -> Option<&'static str> {
 // A rank-based list is not proof of which cards were displayed.
 pub const ULTIMATE_CANDIDATES: &str = "Ultimate candidates";
 
+pub const UNLOCKED_UPGRADES: &str = "Unlocked upgrades";
+
 pub fn ultimate(row: &Row) -> Option<Advice> {
     let h = identify(row)?;
     let rank = h.rank(row);
@@ -350,7 +405,7 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
             .filter(|t| t.stage == 3 && t.key.starts_with(&prefix))
             .map(|t| t.name.as_str())
             .collect();
-        ("Unlocked upgrades", names)
+        (UNLOCKED_UPGRADES, names)
     } else {
         return None;
     };
@@ -359,7 +414,7 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
     }
     Some(Advice {
         pair: match (label, names.as_slice()) {
-            (ULTIMATE_CANDIDATES, [left, right]) => {
+            (ULTIMATE_CANDIDATES | UNLOCKED_UPGRADES, [left, right]) => {
                 Some([coach::Card::new(left, ""), coach::Card::new(right, "")])
             }
             _ => None,
@@ -422,6 +477,9 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
         return None;
     }
     let held: Vec<_> = hero.held(row).collect();
+    let focus = crate::combat::focus(row);
+    let lifesteal = attack_lifesteal(row);
+    let healing_burst = lifesteal && hero.volcanic_shots(row).is_some();
     let rank = hero.rank(row);
     let mut seen = HashSet::new();
     let mut cards = Vec::new();
@@ -477,12 +535,30 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
                 }
             }
         }
+        if let Some(f) = focus.filter(|f| t.stage == 1 && t.tags.iter().any(|tag| tag == f.ability))
+        {
+            points += u64::from(f.points());
+            reason = f.reason();
+        }
         if let Some(combo) = held
             .iter()
             .find_map(|other| pairing(&hero.name, &other.name, &t.name))
         {
             points += 18;
             reason = combo.into();
+        }
+        if lifesteal && grants_attack_speed(&t.name) {
+            points += 6;
+            reason = "Faster attacks can sustain lifesteal".into();
+        }
+        if healing_burst && matches!(t.name.as_str(), "Defensive Reload" | "Large Chambers") {
+            points += 6;
+            reason = if t.name == "Defensive Reload" {
+                "Defense reloads your next lifesteal burst"
+            } else {
+                "More ammo for Volcanic Shots lifesteal"
+            }
+            .into();
         }
         if reason.is_empty() {
             reason = format!("{} · Higher rarity", hero.name);
@@ -561,6 +637,22 @@ mod tests {
             row["hero_name"] = json!(hero);
             assert_eq!(display(row.as_object().unwrap(), id), Some(name));
         }
+    }
+
+    #[test]
+    fn juliet_rank_seven_unlocks_match_live_controllers() {
+        let mut row = json!({"hero_name":"Juliet","hero_rank":6,"offer_count":2,
+            "offer_1":"Skill Controller Defense More Shot","offer_tier_1":0,
+            "offer_2":"Skill Controller Trait AOE","offer_tier_2":0});
+        let hero = identify(row.as_object().unwrap()).unwrap();
+        assert!(ranked_offers(hero, row.as_object().unwrap()).is_none());
+        row["hero_rank"] = json!(7);
+        let cards = ranked_offers(hero, row.as_object().unwrap()).unwrap();
+        assert_eq!(cards[0].1.name, "Blind Shots");
+        assert_eq!(cards[1].1.name, "Heartbeat");
+        assert_eq!(hero.lookup("DefenseMoreShots").unwrap().name, "Blind Shots");
+        row["offer_2"] = json!("Skill Controller Power Cone Damage");
+        assert!(ranked_offers(hero, row.as_object().unwrap()).is_none());
     }
 
     #[test]
@@ -659,6 +751,19 @@ mod tests {
     }
 
     #[test]
+    fn wild_waltz_upgrades_respect_hero_rank() {
+        let mut row = json!({"hero_name":"Juliet","hero_rank":6,"level":10,"talent_count":9,
+            "held_talents":"Skill Controller Ultimate Power 1","talent_stage":"level_up",
+            "offer_count":2,"offer_1":"SkillControllerUltimate1Upgrade1","offer_2":"SkillControllerUltimate1Upgrade2"});
+        let single = ultimate(row.as_object().unwrap()).unwrap();
+        assert_eq!(single.detail, "Passion Dance");
+        assert!(single.pair.is_none());
+        row["hero_rank"] = json!(9);
+        let pair = ultimate(row.as_object().unwrap()).unwrap().pair.unwrap();
+        assert_eq!(pair.map(|c| c.name), ["Flashy Ending", "Passion Dance"]);
+    }
+
+    #[test]
     fn upgrade_names_require_the_held_ultimate_and_a_complete_pair() {
         let mut r = json!({"hero_name":"Juliet","hero_rank":6,"level":10,"talent_count":9,
             "held_talents":"Skill Controller Ultimate Power 2","talent_stage":"level_up",
@@ -688,5 +793,25 @@ mod tests {
         assert!(text.contains("Wild Waltz") && text.contains("Poison Flask"));
         row["offer_2"] = json!("UltimatePower1");
         assert!(ultimate(row.as_object().unwrap()).is_none());
+    }
+
+    #[test]
+    fn lotus_breaks_ammo_tie_only_with_an_active_burst() {
+        let mut r = json!({"hero_name":"Juliet","held_talents":"AttackBurst","talent_tiers":"AttackBurst=2",
+            "skill_menu":1,"offer_count":2,"offer_1":"PassiveMoreAmmo","offer_tier_1":0,
+            "offer_2":"AttackIgnite","offer_tier_2":0});
+        let cards = |v: &serde_json::Value| {
+            let row = v.as_object().unwrap();
+            ranked_offers(identify(row).unwrap(), row).unwrap()
+        };
+        let before = cards(&r);
+        assert_eq!(before[0].0, before[1].0);
+        r["active_items"] = json!("Curse_Life_On_Hit");
+        let after = cards(&r);
+        assert!(after[0].0 > after[1].0);
+        assert_eq!(after[0].1.name, "Large Chambers");
+        assert!(after[0].2.contains("lifesteal"));
+        r["offer_1"] = json!("DefenseReload");
+        assert!(cards(&r)[0].2.contains("lifesteal"));
     }
 }

@@ -178,3 +178,59 @@ pending_level()
 row({item_menu=1, talent_count=1, rerolls=1})
 reopen()
 assert(not row({skill_menu=1, talent_count=1, rerolls=1}).offer_1)
+
+-- A shrine can grant Stars and close between two collector samples.
+for _, sampled in ipairs({true, false}) do
+    pending_level()
+    row({item_menu=1, talent_count=1, rerolls=2})
+    fire("gameplay:GAIN_REROLL")
+    if sampled then
+        assert(not row({item_menu=1, talent_count=1, rerolls=6}).offer_1)
+    end
+    fire("ui:close", "SelectionMenu")
+    fire("ui:open", "SelectionMenu")
+    local cards = row({skill_menu=1, talent_count=1, rerolls=6})
+    assert(cards.candidates_cached and cards.offer_1 == "First" and cards.offer_2 == "Second")
+    assert(not row({skill_menu=1, talent_count=1, rerolls=5}).offer_1)
+end
+
+-- A grant cannot explain a decrease or a second unrelated change.
+pending_level()
+fire("gameplay:GAIN_REROLL")
+assert(not row({skill_menu=1, talent_count=1, rerolls=1}).offer_1)
+pending_level()
+fire("gameplay:GAIN_REROLL")
+row({talent_count=1, rerolls=6})
+assert(not row({skill_menu=1, talent_count=1, rerolls=7}).offer_1)
+
+-- Unlocking a chest and opening the reward are separate interactions.
+local function unlock_chest()
+    s.reset()
+    fire("gameplay:LOCAL_INTERACTION_SUCCESS")
+    fire("key_used")
+    fire("gameplay:GAIN_INGREDIENT")
+end
+local function chest_menu()
+    fire("gameplay:LOCAL_INTERACTION_SUCCESS")
+    fire("ui:open", "SelectionMenu")
+    return row({item_menu=1, rerolls=4})
+end
+unlock_chest()
+fire("ui:open", "EscapeGameMenu")
+fire("ui:close", "EscapeGameMenu")
+assert(chest_menu().keyed_chest_inferred)
+assert(row({item_menu=1, rerolls=2}).keyed_chest_inferred)
+fire("ui:close", "SelectionMenu")
+assert(not chest_menu().keyed_chest_inferred)
+for _, interrupt in ipairs({"event_start", "gameplay:ACTIVITY_START", "health_fountain",
+    "gameplay:GAME_END_NEXT_CHAPTER", "gameplay:LOCAL_INTERACTION_SUCCESS"}) do
+    unlock_chest()
+    fire(interrupt)
+    assert(not chest_menu().keyed_chest_inferred)
+end
+local clock = os.time
+local start = clock()
+unlock_chest()
+os.time = function() return start + 35 end
+assert(not chest_menu().keyed_chest_inferred)
+os.time = clock

@@ -90,22 +90,27 @@ impl Renderer {
             .title
             .split_once('·')
             .map_or(("", panel.title.as_str()), |(a, b)| (a.trim(), b.trim()));
+        let single_label = match title {
+            crate::heroes::ULTIMATE_CANDIDATES => Some("Ultimate candidate"),
+            crate::heroes::UNLOCKED_UPGRADES => Some("Unlocked upgrade"),
+            _ => None,
+        };
         let mut entries = Vec::new();
         let label = if let Some(pair) = &panel.pair {
             for card in pair {
                 entries.push((card.name.as_str(), card.reason.as_str()));
             }
-            if title == crate::heroes::ULTIMATE_CANDIDATES {
+            if single_label.is_some() {
                 title
             } else if tag == "Preview" {
                 "PREVIEW"
             } else {
                 "EQUAL PICKS"
             }
-        } else if title == crate::heroes::ULTIMATE_CANDIDATES {
+        } else if let Some(label) = single_label {
             self.icons.get(&panel.hero, &panel.detail)?;
             entries.push((panel.detail.as_str(), ""));
-            "Ultimate candidate"
+            label
         } else {
             if !panel.highlight {
                 return None;

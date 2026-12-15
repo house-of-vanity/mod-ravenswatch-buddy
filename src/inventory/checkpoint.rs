@@ -51,8 +51,11 @@ impl Checkpoint {
     fn parse(buf: &[u8]) -> Option<Self> {
         let run = record(buf, "oCDtCurrentRunProfileData")?;
         let score = record(buf, "HeroScoreData")?;
-        let level = word(score)?;
+        // HeroScoreData's first field can stay at 5 across chapter transitions.
+        let group = record(buf, "oCDtEntityCpntGroupLevelPersistentData")?;
+        let level = word(group.get(17..)?)?;
         if !(1..=10).contains(&level)
+            || word(group.get(25..)?)? != 0xaabb2222
             || !run.ends_with(score)
             || !buf.ends_with(&0xaabb2222u32.to_le_bytes())
         {
@@ -172,6 +175,7 @@ mod tests {
             "HeroMOPersistentData",
             "oCDtCurrentRunProfileData",
             "HeroScoreData",
+            "oCDtEntityCpntGroupLevelPersistentData",
         ];
         let end = 0xaabb2222;
         let jack = 0x2e0c614f7b33c845a829eb2629378773u128.to_be_bytes();
@@ -190,6 +194,11 @@ mod tests {
         string(&mut b, "GameModes\\All_Chapters.gamemodedefaultdef.ot");
         number(&mut b, 123);
         number(&mut b, 1);
+        number(&mut b, end);
+        begin(&mut b, 5);
+        b.extend([0; 17]);
+        number(&mut b, 5);
+        number(&mut b, 0);
         number(&mut b, end);
         number(&mut b, 1);
         begin(&mut b, 2);
@@ -217,6 +226,24 @@ mod tests {
         .as_object()
         .unwrap()
         .clone()
+    }
+
+    #[test]
+    fn use_group_level_even_when_score_header_is_unchanged() {
+        let mut b = profile();
+        let offset = b.len()
+            - record(&b, "oCDtEntityCpntGroupLevelPersistentData")
+                .unwrap()
+                .len()
+            + 17;
+        b[offset..offset + 4].copy_from_slice(&8u32.to_le_bytes());
+        let checkpoint = Checkpoint::parse(&b).unwrap();
+        let mut row = resumed();
+        assert!(!checkpoint.attach(&mut row));
+        row.insert("resume_level".into(), json!(8));
+        assert!(checkpoint.attach(&mut row));
+        b[offset..offset + 4].copy_from_slice(&0u32.to_le_bytes());
+        assert!(Checkpoint::parse(&b).is_none());
     }
 
     #[test]

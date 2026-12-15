@@ -41,6 +41,7 @@ pub fn scenario_name(id: &str) -> Option<&'static str> {
         "Refugee_Scenario_Old_Woman_2" => Some("Wandering Crone"),
         "Refugee_Scenario_Woman_1" => Some("Fedelma"),
         "Refugee_Scenario_Woman_2" => Some("Elaine"),
+        "Refugee_Scenario_Woman_4" => Some("Maria"),
         "Refugee_Scenario_Man_2" => Some("Wayland"),
         "Refugee_Scenario_Man_3" => Some("Victor"),
         _ => None,
@@ -140,6 +141,9 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 "event_end" if string("type") == Some("refugee") => {
                     ("Camp", "event_name", "status")
                 }
+                "event_start" if string("type") == Some("melody") => {
+                    ("Melody started", "event_name", "status")
+                }
                 "event_end" if string("type") == Some("melody") => {
                     ("Melody", "event_name", "status")
                 }
@@ -150,6 +154,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 | "gameplay:RESET_SKILLS"
                 | "gameplay:WISHING_WELL_FILLED"
                 | "gameplay:CHOOSE_MELODY"
+                | "gameplay:REMOVE_MELODY"
                 | "gameplay:UPGRADE_RANDOM_SKILL"
                 | "gameplay:UPGRADE_SPECIFIC_SKILL"
                 | "gameplay:USE_HEAL_FOUNTAIN"
@@ -207,6 +212,16 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                         "ended"
                     }
                 ),
+                "Melody"
+                    if string("status") == Some("success")
+                        && let Some(melody) = crate::melodies::Melody::parse(id) =>
+                {
+                    let info = melody.info();
+                    format!(
+                        "{} ({} notes) · {}  [{id}]",
+                        info.name, info.notes, info.effect
+                    )
+                }
                 "Camp" if let Some(alias) = scenario_name(id) => format!("{alias}  [{id}]"),
                 "Camp" => name
                     .trim_start_matches("Refugee_Scenario_")
@@ -428,4 +443,21 @@ fn camp_dialogue_can_be_revisited_after_closing() {
     assert_eq!(text.matches("Camp  Fedelma").count(), 2);
     assert_eq!(text.matches("closed without choosing").count(), 1);
     assert!(text.contains("(success)"));
+}
+
+#[test]
+fn melody_effect_is_logged_once_and_only_on_success() {
+    let line = serde_json::json!({"version":1,"elapsed_ms":5000,"snapshot":{"status":"fresh","data":{
+        "choice_1_event":"event_start","choice_1_serial":1,"choice_1_type":"melody","choice_1_event_name":"Merry_Men_Melody",
+        "choice_2_event":"event_end","choice_2_serial":2,"choice_2_type":"melody","choice_2_event_name":"Merry_Men_Melody","choice_2_status":"failed",
+        "choice_3_event":"event_end","choice_3_serial":3,"choice_3_type":"melody","choice_3_event_name":"Merry_Men_Melody","choice_3_status":"success"
+    }}});
+    let mut out = vec![];
+    run(format!("{line}\n{line}\n").as_bytes(), &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("150 shards").count(), 1);
+    assert!(
+        text.contains("Merry Men (5 notes)")
+            && text.contains("150 shards  [Merry_Men_Melody]  (success)")
+    );
 }

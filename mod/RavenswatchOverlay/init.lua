@@ -29,13 +29,13 @@ placements.start()
 
 -- Preserve bursts between snapshots without guessing offer boundaries.
 local recent, held, last_count, tiers = {}, nil, nil, nil
-local melody_seen
+local melodies = require "melodies"
 local serial, pickup_requests = 0, 0
 local function reset(started)
     recent, held, last_count, tiers = {}, nil, nil, nil
     captured, candidates, roster = nil, {}, nil
     screens.reset()
-    melody_seen = nil
+    melodies.reset()
     pickup_requests = 0
     offers.clear()
     inventory.reset(started)
@@ -68,7 +68,8 @@ end
 
 local function observe(event, fields)
     R.on(event, function(ev)
-        if event == "gameplay:CHOOSE_MELODY" then melody_seen = true end
+        melodies.observe(event, ev)
+        if event == "event_end" then inventory.refugee(ev) end
         if event:match("^gameplay:REMOVE_.*OBJECT") then inventory.invalidate() end
         if event == "gameplay:POWER_UP_COLLECT_REQUEST" then
             pickup_requests = pickup_requests + 1
@@ -215,11 +216,11 @@ R.schedule.every_main(0.5, function()
 end)
 R.schedule.every_main(2, refresh_held)
 R.schedule.every_main(1, inventory.refresh)
-R.schedule.every(0.5, function()
+local publish_interval = 0.5
+R.schedule.every(publish_interval, function()
     placements.flush()
     local snapshot = collector.sample()
     if snapshot then
-        snapshot.melody_seen = melody_seen
         snapshot.pickup_requests = pickup_requests
         inventory.attach(snapshot, recent)
         if captured == R.entity.hero() then
@@ -230,6 +231,7 @@ R.schedule.every(0.5, function()
         end
         placements.attach(snapshot)
         screens.attach(snapshot)
+        melodies.attach(snapshot, publish_interval)
         if screens.current() then offers.attach(snapshot, screens.current()) end
         for i, entry in ipairs(recent) do
             for key, value in pairs(entry) do

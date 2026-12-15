@@ -1,7 +1,7 @@
 -- Keep nested menus separate. A confirmed interaction belongs to its own screen.
 local M = {}
 local stack, pending, interaction = {}, nil, nil
-local saved, trace
+local saved, trace, unlock
 local purchases = {}
 local choices = { SelectionMenu = true, SandmanMenu = true, MagicMirrorMenu = true }
 local blockers = { InventoryMenu = true, EscapeGameMenu = true, SocialOptionsMenu = true }
@@ -12,7 +12,7 @@ local hints = {
 }
 
 function M.reset()
-    saved, trace, purchases = nil, nil, {}
+    saved, trace, purchases, unlock = nil, nil, {}, nil
     stack, pending, interaction = {}, nil, nil
 end
 
@@ -33,12 +33,39 @@ function M.current()
     if top and choices[top.class] then return top end
 end
 
+-- open_chest arrives after selection and can report locked=0 after using a key.
+-- Accept only an uninterrupted unlock, ingredient, interaction, menu sequence.
+local function keyed_menu(event, ev, now)
+    if event == "key_used" then
+        unlock = {time=now, phase="ingredient"}
+    elseif unlock then
+        if now - unlock.time > 30 or now < unlock.time then
+            unlock = nil
+        elseif unlock.phase == "ingredient" and event == "gameplay:GAIN_INGREDIENT" and now - unlock.time <= 1 then
+            unlock.phase = "interaction"
+        elseif unlock.phase == "interaction" and event == "gameplay:LOCAL_INTERACTION_SUCCESS" then
+            unlock.phase, unlock.time = "menu", now
+        elseif unlock.phase == "interaction" and ev.class == "EscapeGameMenu"
+            and (event == "ui:open" or event == "ui:close") then
+            return
+        else
+            local match = unlock.phase == "menu" and now - unlock.time <= 1
+                and event == "ui:open" and ev.class == "SelectionMenu"
+            unlock = nil
+            return match
+        end
+    end
+end
+
 function M.event(event, ev, serial)
     local current = M.current()
     local now = os.time()
+    local keyed = keyed_menu(event, ev, now)
     if event == "gameplay:GAME_END_NEXT_CHAPTER" or
         (event == "ui:open" and (ev.kind == "loading" or ev.class == "MainMenu")) then
         M.reset()
+    elseif event == "gameplay:GAIN_REROLL" and saved then
+        saved.gained_stars = true
     elseif event == "skill_selected" or event == "gameplay:RESET_SKILLS"
         or event == "gameplay:ADD_RANDOM_ULTI_SKILL" then
         saved = nil
@@ -59,7 +86,7 @@ function M.event(event, ev, serial)
             local source = interaction and now - interaction.time <= 2 and interaction.name or nil
             local phases = trace and now - trace.time <= 2 and trace or nil
             pending, interaction, trace = nil, nil, nil
-            stack[#stack + 1] = { class = class, serial = serial, context = context, flow = ev.flow, source = source, trace = phases }
+            stack[#stack + 1] = { class = class, serial = serial, keyed = keyed, context = context, flow = ev.flow, source = source, trace = phases }
         end
     elseif current and event == "sandman_buy" and current.class == "SandmanMenu" then
         local article = ev.article_name
@@ -118,6 +145,12 @@ function M.attach(row)
         saved = nil
         for _, menu in ipairs(stack) do menu.cards = nil end
     end
+    -- A Star reward may close its menu before the next sample.
+    if saved and saved.gained_stars and row.rerolls then
+        local change = row.rerolls - saved.rolls
+        if change > 0 then saved.rolls = row.rerolls end
+        if change ~= 0 or row.skill_menu == 1 then saved.gained_stars = nil end
+    end
     local s = M.current()
     if not s then
         if #stack > 0 then row.selection_blocked = true end
@@ -138,6 +171,9 @@ function M.attach(row)
         or s.class == "SandmanMenu" and "shop"
         or (s.flow == "talent" or row.skill_menu == 1) and "talent"
         or (s.flow == "chest" or row.item_menu == 1) and "item_or_reward" or "other"
+    if s.keyed and row.selection_kind == "item_or_reward" and row.item_menu == 1 then
+        row.keyed_chest_inferred = true
+    end
     if s.class == "SandmanMenu" then
         local bought = {}
         for id in pairs(purchases) do bought[#bought+1] = id end

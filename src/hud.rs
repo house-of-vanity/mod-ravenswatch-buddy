@@ -408,7 +408,7 @@ impl Renderer {
             if let Some(best) = crate::items::winner(&picks) {
                 panel.title = format!("Preview  ·  {}", crate::items::name(best.id));
                 panel.detail =
-                    crate::items::reward_amount(best.id).unwrap_or_else(|| best.reason.into());
+                    crate::items::reward_amount(best.id).unwrap_or_else(|| best.reason.clone());
             } else {
                 panel.title = "Preview  ·  Top choices tied".into();
                 panel.detail = "No clear preference for this build".into();
