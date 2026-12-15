@@ -39,7 +39,9 @@ function M.prototype(def)
 end
 
 local copies, origin, interrupted, resume
+local previous, chapter_registrations
 function M.reset(started)
+    previous, chapter_registrations = nil, 0
     resume = nil
     copies, origin, interrupted = {}, started and "starting" or "partial", nil
     names, next_id, pool_size = {}, 1, nil
@@ -119,6 +121,28 @@ function M.progress() return next_id > #ids and "ready" or "pending" end
 
 function M.identify(card) return names[card] end
 
+-- A chapter load can register each distinct grant type again without a new grant.
+local function track_chapter(snapshot, distinct, count)
+    if origin ~= "first_chapter" or interrupted or not grant_armed then return end
+    local chapter = snapshot.chapter
+    local calls = snapshot.item_registrations or 0
+    local flagged = snapshot.item_registrations_flagged or 0
+    local unknown = snapshot.item_registrations_unknown or 0
+    if previous and chapter == previous.chapter + 1 and distinct > 0
+        and previous.grants == snapshot.grant_totals
+        and previous.calls == count + chapter_registrations
+        and calls - previous.calls == distinct
+        and flagged - previous.flagged == distinct
+        and unknown == 0 and previous.unknown == 0 then
+        chapter_registrations = chapter_registrations + distinct
+    end
+    previous = chapter and {chapter=chapter, grants=snapshot.grant_totals,
+        calls=calls, flagged=flagged, unknown=unknown}
+    if chapter_registrations > 0 then
+        snapshot.chapter_registrations = chapter_registrations
+    end
+end
+
 function M.attach(snapshot, events)
     snapshot.grant_observer = grant_armed
     if origin == "starting" then
@@ -133,13 +157,15 @@ function M.attach(snapshot, events)
         snapshot.resume_level, snapshot.resume_shards = resume.level, resume.shards
         snapshot.resume_chapter = resume.chapter
     end
-    local totals = {}
+    local totals, granted = {}, 0
     for id, count in pairs(copies) do
+        granted = granted + count
         totals[#totals + 1] = id .. "=" .. tostring(count)
     end
     table.sort(totals)
     snapshot.grant_totals = table.concat(totals, "|")
     snapshot.grant_history = interrupted or origin
+    track_chapter(snapshot, #totals, granted)
     for i, entry in ipairs(grants) do
         local prefix = "grant_" .. i .. "_"
         snapshot[prefix .. "id"] = names[entry.key] or "unknown"

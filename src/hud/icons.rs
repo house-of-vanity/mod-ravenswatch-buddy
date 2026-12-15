@@ -1,0 +1,257 @@
+use crate::Result;
+use image::RgbaImage;
+use std::{
+    collections::HashMap,
+    path::{Component, Path, PathBuf},
+};
+
+#[derive(Default)]
+pub(super) struct Icons {
+    paths: HashMap<String, (PathBuf, Option<Round>)>,
+    bonus: Option<RgbaImage>,
+    astral: Option<RgbaImage>,
+    cache: HashMap<String, Option<RgbaImage>>,
+}
+
+pub(super) fn icon_name(title: &str) -> &str {
+    title
+        .strip_prefix("Consider ")
+        .or_else(|| title.strip_prefix("Or keep "))
+        .unwrap_or(title)
+}
+
+#[derive(Clone, Copy)]
+enum Round {
+    Bonus,
+    Astral,
+}
+
+fn style(path: &str) -> Option<Round> {
+    if path.starts_with("Objects/Icon_AstralBonus_") {
+        Some(Round::Astral)
+    } else if path.starts_with("Objects/Icon_Read_") || path.starts_with("Objects/Icon_PowerUp") {
+        Some(Round::Bonus)
+    } else {
+        None
+    }
+}
+
+impl Icons {
+    pub fn load(game: &Path) -> Result<Self> {
+        let map: HashMap<String, String> =
+            serde_json::from_reader(std::fs::File::open(game.join("asset_map.json"))?)?;
+        let root = game.join("DarkTalesResources/_Cooking");
+        let files: HashMap<_, _> = map
+            .into_iter()
+            .filter_map(|(encoded, original)| {
+                let path = original.replace('\\', "/");
+                let name = path.strip_prefix("Ui/")?.strip_suffix(".png.Texture.dxt")?;
+                let relative = encoded.replace('\\', "/");
+                if !Path::new(&relative)
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_)))
+                {
+                    return None;
+                }
+                Some((name.to_owned(), root.join(relative)))
+            })
+            .collect();
+        let paths = catalog()
+            .into_iter()
+            .filter_map(|(key, name)| Some((key, (files.get(&name)?.clone(), style(&name)))))
+            .collect();
+        Ok(Self {
+            paths,
+            bonus: files
+                .get("HUD/Object_Frame_00_Power_Up")
+                .and_then(|p| load_texture(p)),
+            astral: files
+                .get("HUD/AstralBonus_Frame")
+                .and_then(|p| load_texture(p)),
+            ..Self::default()
+        })
+    }
+
+    pub fn get(&mut self, hero: &str, title: &str) -> Option<(&RgbaImage, bool)> {
+        let label = icon_name(title);
+        let mut key = format!("{hero}/{label}");
+        if !self.paths.contains_key(&key) {
+            key = label.to_owned();
+        }
+        let (path, round) = self.paths.get(&key)?;
+        self.cache
+            .entry(key)
+            .or_insert_with(|| {
+                let art = load_texture(path)?;
+                let ring = match round {
+                    Some(Round::Bonus) => self.bonus.as_ref(),
+                    Some(Round::Astral) => self.astral.as_ref(),
+                    None => return Some(art),
+                };
+                Some(frame::round(
+                    &art,
+                    ring,
+                    matches!(round, Some(Round::Astral)),
+                ))
+            })
+            .as_ref()
+            .map(|art| (art, round.is_some()))
+    }
+}
+
+// Display names mapped to installed texture paths. No artwork is bundled.
+fn catalog() -> HashMap<String, String> {
+    serde_json::from_str(include_str!("../../data/icons.json")).expect("embedded icon paths")
+}
+
+pub(crate) fn check(game: &Path) -> Result<()> {
+    let icons = Icons::load(game)?;
+    let total = catalog().len();
+    let decoded = icons
+        .paths
+        .values()
+        .filter(|(p, _)| load_texture(p).is_some())
+        .count();
+    println!("{decoded}/{total} item, talent and reward icons decoded");
+    if decoded != total || icons.bonus.is_none() || icons.astral.is_none() {
+        return Err("Some icons are unavailable".into());
+    }
+    Ok(())
+}
+
+fn load_texture(path: &Path) -> Option<RgbaImage> {
+    if std::fs::metadata(path).ok()?.len() > 256 * 256 + 200 {
+        return None;
+    }
+    decode(&std::fs::read(path).ok()?)
+}
+
+// Cooked oCTexture, one mip level. Reject changed layouts and truncated blocks.
+fn decode(data: &[u8]) -> Option<RgbaImage> {
+    let word = |i: usize| Some(u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?));
+    if data.get(20..29)? != b"oCTexture" || !data.ends_with(&0xaabb2222u32.to_le_bytes()) {
+        return None;
+    }
+    let w = word(137)?;
+    if !matches!(w, 128 | 132 | 164 | 192 | 232 | 256) || word(141)? != w {
+        return None;
+    }
+    let stride = match word(149)? {
+        4 => 8,
+        5 => 16,
+        _ => return None,
+    };
+    let size = (w / 4).pow(2) as usize * stride;
+    if data.len() != size + 200 || word(153)? as usize != size || word(157)? as usize != size {
+        return None;
+    }
+    let mut image = RgbaImage::new(w, w);
+    let mut pixels = [0u8; 64];
+    for (i, block) in data[161..161 + size].chunks_exact(stride).enumerate() {
+        if stride == 8 {
+            bcdec_rs::bc1(block, &mut pixels, 16)
+        } else {
+            bcdec_rs::bc3(block, &mut pixels, 16)
+        }
+        let x = i as u32 % (w / 4) * 4;
+        let y = i as u32 / (w / 4) * 4;
+        for (j, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            image.put_pixel(x + j as u32 % 4, y + j as u32 / 4, image::Rgba(*p));
+        }
+    }
+    Some(image)
+}
+
+mod frame;
+pub(super) use frame::paint;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_room_rewards_have_circular_icons() {
+        let icons = catalog();
+        for (room, kinds) in [
+            (
+                "Grimoire",
+                &[
+                    "Armor",
+                    "Vitality",
+                    "Damage",
+                    "Dream_Shard",
+                    "Crit_Chance",
+                    "Crit_Damage",
+                    "Reroll",
+                ][..],
+            ),
+            (
+                "Astral",
+                &["Reroll", "Relearn_Talents", "Upgrade_Talents"][..],
+            ),
+        ] {
+            for kind in kinds {
+                for tier in ["Low", "Medium", "High"] {
+                    let id = format!("Power_Up_{room}_{kind}_{tier}");
+                    let name = crate::items::reward_name(&id).unwrap();
+                    assert!(
+                        matches!(
+                            (room, style(&icons[name])),
+                            ("Grimoire", Some(Round::Bonus)) | ("Astral", Some(Round::Astral))
+                        ),
+                        "{id}"
+                    );
+                }
+            }
+        }
+        assert!(style(&icons["Dreamcatcher"]).is_none());
+    }
+
+    #[test]
+    fn round_rewards_preserve_transparent_corners_without_a_frame() {
+        let art = RgbaImage::from_pixel(132, 132, image::Rgba([90, 110, 220, 255]));
+        for astral in [true, false] {
+            let tile = frame::round(&art, None, astral);
+            assert_eq!(tile.get_pixel(64, 64), art.get_pixel(66, 66));
+            assert_eq!(tile.get_pixel(18, 18)[3], 0);
+        }
+    }
+
+    #[test]
+    fn reads_single_mip_bc1_and_bc3_and_rejects_bad_headers() {
+        for (format, stride, w) in [
+            (4u32, 8, 128u32),
+            (5, 16, 128),
+            (5, 16, 132),
+            (5, 16, 164),
+            (5, 16, 232),
+        ] {
+            let size = (w as usize / 4).pow(2) * stride;
+            let mut data = vec![0; size + 200];
+            data[20..29].copy_from_slice(b"oCTexture");
+            for (at, value) in [
+                (137, w),
+                (141, w),
+                (149, format),
+                (153, size as u32),
+                (157, size as u32),
+                (size + 196, 0xaabb2222),
+            ] {
+                data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            // Solid red first block, half alpha in BC3.
+            data[161] = 128;
+            let color = 161 + stride - 8;
+            data[color..color + 2].copy_from_slice(&0xf800u16.to_le_bytes());
+            let image = decode(&data).unwrap();
+            assert_eq!(
+                image.get_pixel(3, 3).0,
+                [255, 0, 0, if format == 4 { 255 } else { 128 }]
+            );
+            assert_eq!(image.get_pixel(4, 3)[0], 0);
+            assert!(decode(&data[..160]).is_none());
+            data[153] = 1;
+            assert!(decode(&data).is_none());
+        }
+    }
+}

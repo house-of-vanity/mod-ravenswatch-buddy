@@ -45,6 +45,8 @@ enum Command {
         #[arg(long)]
         gamescope: bool,
     },
+    /// Verify local game textures without exporting them.
+    IconCheck { game: PathBuf },
     /// Render a JSON snapshot to a new PNG offline.
     Preview {
         input: PathBuf,
@@ -250,6 +252,7 @@ fn run() -> Result<()> {
             font,
             gamescope,
         } => hud::run(&state_path(state)?, font.as_deref(), gamescope)?,
+        Command::IconCheck { game } => hud::check_icons(&game)?,
         Command::Preview {
             input,
             output,
@@ -261,7 +264,13 @@ fn run() -> Result<()> {
             if let Snapshot::Fresh(row) = &mut snapshot {
                 grants::annotate(row);
             }
-            hud::Renderer::new(width, font.as_deref())?.preview(&snapshot, &output, &items)?;
+            hud::Renderer::new(width, font.as_deref())?
+                .with_game(
+                    std::env::var_os("RW_BUDDY_GAME_DIR")
+                        .as_deref()
+                        .map(std::path::Path::new),
+                )
+                .preview(&snapshot, &output, &items)?;
         }
         Command::Coverage { input } => {
             coverage::run(BufReader::new(File::open(input)?), io::stdout().lock())?

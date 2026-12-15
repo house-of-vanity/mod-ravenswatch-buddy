@@ -53,7 +53,7 @@ printf 's\toverlay.rows\t[{"hero_controllers":"Skill Controller Attack Controlle
 grep -q '"hero_name":"Juliet"' "$tmp/replay"
 if grep -q 'hero_controllers' "$tmp/replay"; then exit 1; fi
 printf '%s\n' '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data":{"selection_serial":1,"selection_kind":"talent","skill_menu":1,"talent_stage":"level_up","held_talents":"Skill Controller Attack Controller Burst","offer_count":2,"offer_1":"Skill Controller Passive More Ammo","offer_tier_1":0,"offer_2":"Skill Controller Defense Reload","offer_tier_2":1}}}' >"$tmp/replay"
-"$bin" choices "$tmp/replay" --advice | grep -q 'Juliet.*Large Chambers (Common).*Defensive Reload (Rare).*If offered · Defensive Reload'
+"$bin" choices "$tmp/replay" --advice | grep -q 'Juliet.*Large Chambers (Common).*Defensive Reload (Rare).*Suggested · Defensive Reload'
 echo "Hero recognition and advice passed"
 printf '%s\n' '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data":{"selection_serial":2,"selection_kind":"item_or_reward","selection_screen":"SelectionMenu","item_menu":1,"stock_probe":"Temp_Dmg_Per_Health_Globe","stock_sources":"owner_resource"}}}' >"$tmp/replay"
 "$bin" coverage "$tmp/replay" | grep -q 'single offer.*Hungry Grass'

@@ -9,6 +9,14 @@ An offline SteamOS overlay for Ravenswatch. It shows hero stats and recommends t
 3. In Steam, open **Ravenswatch → Properties → Launch Options** and enter `"/absolute/path/to/launch.sh" %command%`. Replace the path with the location of your launcher.
 4. Launch Ravenswatch through the mod manager. The overlay appears during gameplay.
 
+## Overlay
+
+The overlay sits above the minimap and shifts up as needed. In Game Mode, clicks pass through to the game. On desktop, left-drag to move the panel or right-click to reset its position. Desktop positions are saved per resolution.
+
+Buddy loads icons from your local game files when available. Run `./ravenswatch-buddy icon-check "/path/to/Ravenswatch"` to check icon support.
+
+Headings use [Germania One](data/germania-one/OFL.txt). To use your own body font, prefix Steam launch options with `RW_BUDDY_FONT="/path/to/font.otf"`.
+
 ## Hero rank
 
 The overlay reads hero ranks automatically when there is one save profile. To override a rank, prefix Steam launch options with `RW_BUDDY_<HERO>_RANK=N`, for example `RW_BUDDY_SCARLET_RANK=5`. Use uppercase names with underscores, `PIPER` for Pied Piper, and `KINTARO` for Kintarō. Use hero rank, independent of the current run level.

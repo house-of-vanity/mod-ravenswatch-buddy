@@ -9,6 +9,7 @@ pub enum Screen {
 
 fn hint(title: &str, detail: &str) -> Screen {
     Screen::Hint(Advice {
+        pair: None,
         title: title.into(),
         detail: detail.into(),
     })

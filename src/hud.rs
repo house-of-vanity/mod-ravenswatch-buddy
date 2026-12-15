@@ -3,25 +3,108 @@ use crate::{
     coach::{self, Row},
     telemetry::Snapshot,
 };
-use fontdue::Font;
-use image::{Rgb, RgbImage};
+use image::{Rgba, RgbaImage};
 use std::path::Path;
+use typography::Fonts;
 
+mod cards;
+mod icons;
+#[cfg(any(test, target_os = "linux"))]
+mod placement;
+mod typography;
 #[cfg(target_os = "linux")]
 mod x11;
+pub(crate) use icons::check as check_icons;
 
 #[derive(Debug, PartialEq)]
 struct Panel {
-    stats: [String; 5],
+    rarities: Vec<(&'static str, &'static str)>,
+    bonuses: Vec<(String, String)>,
+    pair: Option<[coach::Card; 2]>,
+    hero: String,
+    rank: Option<u64>,
+    chapter: Option<u64>,
     title: String,
     detail: String,
     highlight: bool,
 }
 
-fn stat(row: &Row, key: &str) -> String {
-    row.get(key)
-        .and_then(|v| v.as_f64())
-        .map_or_else(|| "–".into(), |x| format!("{x:.0}"))
+// Only show ability-specific modifiers. Global stats are already in the game UI.
+fn bonuses(row: &Row) -> Vec<(String, String)> {
+    let slots = [
+        ("secondary", "Special"),
+        ("primary", "Power"),
+        ("basic", "Attack"),
+        ("defensive", "Defense"),
+        ("trait", "Trait"),
+        ("ultimate", "Ultimate"),
+        ("dash", "Dash"),
+    ];
+    let mut lines = Vec::new();
+    for family in ["crit_chance", "cooldown_reduction"] {
+        for (slot, name) in slots {
+            let key = match (family, slot) {
+                ("cooldown_reduction", "primary") => "power_cooldown_multiplier".into(),
+                ("cooldown_reduction", "secondary") => "special_cooldown_multiplier".into(),
+                _ => format!("{family}_{slot}"),
+            };
+            let Some(v) = row.get(&key).and_then(|v| v.as_f64()) else {
+                continue;
+            };
+            let (delta, label) = if family == "crit_chance" {
+                (v, "crit chance")
+            } else if v > 0. {
+                (v - 1., "cooldown")
+            } else {
+                continue;
+            };
+            let percent = (delta * 100.).round();
+            if percent != 0. {
+                lines.push((format!("{name} {label}"), format!("{percent:+.0}%")));
+                if lines.len() == 2 {
+                    break;
+                }
+            }
+        }
+        if lines.len() == 2 {
+            break;
+        }
+    }
+    lines
+}
+
+fn item_rarity(id: &str) -> Option<(&'static str, &'static str)> {
+    let item = crate::items::catalog_item(id)?;
+    Some((item.name.as_deref()?, item.rarity.as_str()))
+}
+
+fn rarities(row: &Row) -> Vec<(&'static str, &'static str)> {
+    if row.get("skill_menu").and_then(|v| v.as_u64()) == Some(1) {
+        let prefix = if row.contains_key("offer_count") {
+            "offer"
+        } else {
+            "candidate"
+        };
+        let n = row
+            .get(&format!("{prefix}_count"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or_default()
+            .min(6);
+        return (1..=n)
+            .filter_map(|i| {
+                let raw = row.get(&format!("{prefix}_{i}"))?.as_str()?;
+                Some((
+                    crate::heroes::display(row, raw)?,
+                    crate::choices::talent_tier(row, prefix, i)?,
+                ))
+            })
+            .collect();
+    }
+    crate::item_coach::verified_ids(row)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|id| item_rarity(id))
+        .collect()
 }
 
 impl Panel {
@@ -29,13 +112,24 @@ impl Panel {
         let Snapshot::Fresh(row) = snapshot else {
             return None;
         };
-        let stats = [
-            stat(row, "level"),
-            format!("{}/{}", stat(row, "hp"), stat(row, "max_hp")),
-            stat(row, "shards"),
-            stat(row, "rerolls"),
-            stat(row, "revives"),
-        ];
+        let skills = coach::owned(row);
+        let hero = crate::heroes::identify(row)
+            .map(|h| h.name.clone())
+            .unwrap_or_else(|| {
+                if skills.contains(&"Virtuoso") {
+                    "Pied Piper".into()
+                } else {
+                    "Ravenswatch Buddy".into()
+                }
+            });
+        let rank = row
+            .get("hero_rank")
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n > 0);
+        let chapter = row
+            .get("chapter")
+            .and_then(|v| v.as_u64())
+            .and_then(|n| n.checked_add(1));
         let screen = crate::screens::classify(row);
         let blocked = matches!(screen, crate::screens::Screen::Blocked);
         let recommendation = match screen {
@@ -47,13 +141,17 @@ impl Panel {
         };
         if let Some(advice) = recommendation {
             return Some(Self {
-                stats,
+                rarities: rarities(row),
+                bonuses: bonuses(row),
+                pair: advice.pair,
+                hero,
+                rank,
+                chapter,
                 title: advice.title,
                 detail: advice.detail,
                 highlight: true,
             });
         }
-        let skills = coach::owned(row);
         let talent = !blocked
             && (row.get("skill_menu").and_then(|v| v.as_u64()) == Some(1)
                 || row.get("selection_kind").and_then(|v| v.as_str()) == Some("talent"));
@@ -66,16 +164,27 @@ impl Panel {
             targets.sort_by_key(|n| std::cmp::Reverse(coach::priority(n, &skills).0));
             if !targets.is_empty() {
                 return Some(Self {
-                    stats,
+                    rarities: Vec::new(),
+                    bonuses: bonuses(row),
+                    pair: None,
+                    hero,
+                    rank,
+                    chapter,
                     title: "Virtuoso  ·  Look for".into(),
                     detail: targets[..targets.len().min(3)].join("  /  "),
                     highlight: true,
                 });
             }
         }
-        if talent && let Some(detail) = crate::heroes::tied_pair(row) {
+        if talent && let Some(pair) = crate::heroes::tied_pair(row) {
+            let detail = format!("{}  /  {}", pair[0].name, pair[1].name);
             return Some(Self {
-                stats,
+                rarities: rarities(row),
+                bonuses: bonuses(row),
+                pair: Some(pair),
+                hero,
+                rank,
+                chapter,
                 title: "Talent selection  ·  Equal scores".into(),
                 detail,
                 highlight: false,
@@ -86,38 +195,35 @@ impl Panel {
             && let Some(detail) = crate::item_coach::reward_names(row)
         {
             return Some(Self {
-                stats,
+                rarities: Vec::new(),
+                bonuses: bonuses(row),
+                pair: None,
+                hero,
+                rank,
+                chapter,
                 title: "Items  ·  No ranking available".into(),
                 detail,
                 highlight: false,
             });
         }
-        let count = row
-            .get("active_items")
-            .and_then(|s| s.as_str())
-            .map(|s| s.split('|').filter(|v| !v.is_empty()).count());
-        let hero = crate::heroes::identify(row);
-        let title = if talent {
-            "Talent selection  ·  No verified pick"
+        let (title, detail) = if talent {
+            (
+                "Talent selection  ·  No verified pick".into(),
+                String::new(),
+            )
         } else if !blocked && row.get("shop").and_then(|v| v.as_u64()) == Some(1) {
-            "Sandman’s shop"
-        } else if skills.contains(&"Virtuoso") {
-            "Pied Piper  ·  Virtuoso"
-        } else if let Some(hero) = hero {
-            &hero.name
+            ("Sandman’s shop".into(), String::new())
         } else {
-            "Ravenswatch Buddy"
+            (String::new(), String::new())
         };
-        let mut detail = format!("{} talents", stat(row, "talent_count"));
-        if let Some(n) = count {
-            detail.push_str(&format!("   ·   {n} distinct items"))
-        }
-        if let Some(armor) = row.get("armor").and_then(|v| v.as_f64()) {
-            detail.push_str(&format!("   ·   {armor:.0} armor"))
-        }
         Some(Self {
-            stats,
-            title: title.into(),
+            rarities: Vec::new(),
+            bonuses: bonuses(row),
+            pair: None,
+            hero,
+            rank,
+            chapter,
+            title,
             detail,
             highlight: false,
         })
@@ -130,7 +236,8 @@ pub(crate) fn advice(snapshot: &Snapshot) -> Option<(String, String)> {
 }
 
 pub struct Renderer {
-    font: Font,
+    icons: icons::Icons,
+    fonts: Fonts,
     scale: f32,
 }
 
@@ -139,110 +246,165 @@ const WHITE: Color = [246, 245, 239];
 const MUTED: Color = [183, 193, 206];
 const GOLD: Color = [255, 207, 122];
 const MINT: Color = [116, 230, 193];
+const BACKGROUND_ALPHA: u8 = 204; // 80% opacity.
 
 impl Renderer {
     pub fn new(width: u16, font: Option<&Path>) -> Result<Self> {
-        let path = font.unwrap_or_else(|| {
-            let default = Path::new("/usr/share/fonts/TTF/DejaVuSans.ttf");
-            if default.is_file() {
-                default
-            } else {
-                Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-            }
-        });
-        let bytes =
-            std::fs::read(path).map_err(|e| format!("Cannot read font {}: {e}", path.display()))?;
         Ok(Self {
-            font: Font::from_bytes(bytes, Default::default())?,
+            icons: Default::default(),
+            fonts: Fonts::load(font)?,
             scale: (width as f32 / 1920.).clamp(0.85, 2.5),
         })
+    }
+
+    pub fn with_game(mut self, game: Option<&Path>) -> Self {
+        if let Some(game) = game {
+            self.icons = icons::Icons::load(game).unwrap_or_default();
+        }
+        self
+    }
+
+    #[cfg(target_os = "linux")]
+    fn dimensions(&self) -> (u32, u32) {
+        (self.px(cards::MAX_SIZE.0), self.px(cards::MAX_SIZE.1))
+    }
+
+    fn span(&self, (w, h): (u32, u32), y: u32) -> std::ops::Range<u32> {
+        let r = self.px(10);
+        let dy = r.saturating_sub(y.min(h - 1 - y) + 1);
+        let inset = r - ((r * r - dy * dy) as f32).sqrt() as u32;
+        inset..w - inset
     }
 
     fn px(&self, n: u32) -> u32 {
         (n as f32 * self.scale).round() as u32
     }
 
-    fn text(
-        &self,
-        canvas: &mut RgbImage,
-        origin: (u32, u32),
-        width: u32,
-        size: f32,
-        color: Color,
-        text: &str,
-    ) {
-        let max = self.px(width) as f32;
-        let mut size = size * self.scale;
-        let total: f32 = text
-            .chars()
-            .map(|c| self.font.metrics(c, size).advance_width)
-            .sum();
-        if total > max {
-            size *= max / total;
-        }
-        let mut x = self.px(origin.0) as f32;
-        for c in text.chars() {
-            let (m, alpha) = self.font.rasterize(c, size);
-            let top = self.px(origin.1) as i32 - m.height as i32 - m.ymin;
-            for (i, &a) in alpha.iter().enumerate() {
-                if a == 0 {
-                    continue;
-                }
-                let xx = x.round() as i32 + m.xmin + (i % m.width) as i32;
-                let yy = top + (i / m.width) as i32;
-                if let Some(p) = canvas.get_pixel_mut_checked(xx as u32, yy as u32) {
-                    for (dst, src) in p.0.iter_mut().zip(color) {
-                        *dst = ((u16::from(*dst) * u16::from(255 - a)
-                            + u16::from(src) * u16::from(a))
-                            / 255) as u8;
-                    }
-                }
-            }
-            x += m.advance_width;
-        }
+    fn body(&self) -> typography::Face<'_> {
+        self.fonts.body(self.scale)
+    }
+    fn heading(&self) -> typography::Face<'_> {
+        self.fonts.heading(self.scale)
     }
 
-    fn draw(&self, panel: &Panel) -> RgbImage {
-        let accent = if panel.highlight { GOLD } else { MINT };
-        let mut img = RgbImage::from_fn(self.px(436), self.px(120), |x, y| {
-            Rgb(if x < self.px(4) {
-                accent
-            } else if y < self.px(53) {
-                [26, 33, 45]
-            } else {
-                [15, 20, 30]
-            })
-        });
-        let columns = [
-            ("LEVEL", 18, 46),
-            ("HEALTH", 76, 92),
-            ("SHARDS", 181, 70),
-            ("REROLLS", 264, 68),
-            ("FEATHERS", 346, 78),
-        ];
-        for ((key, x, w), value) in columns.into_iter().zip(&panel.stats) {
-            self.text(&mut img, (x, 18), w, 11., MUTED, key);
-            self.text(
-                &mut img,
-                (x, 42),
-                w,
-                19.,
-                if key == "HEALTH" { MINT } else { WHITE },
-                value,
-            );
+    fn frame(&self, panel: &Panel, width: u32, body: u32) -> RgbaImage {
+        let height = panel.info_height() + body;
+        let divider = self.px(panel.info_height());
+        let header = self.px(panel.chapter_height());
+        let (w, h) = (self.px(width), self.px(height));
+        let mut img = RgbaImage::new(w, h);
+        for y in 0..h {
+            let span = self.span((w, h), y);
+            let above = self.span((w, h), y.saturating_sub(1));
+            let below = self.span((w, h), (y + 1).min(h - 1));
+            for x in span.clone() {
+                let edge = y == 0
+                    || y == h - 1
+                    || x == span.start
+                    || x + 1 == span.end
+                    || !above.contains(&x)
+                    || !below.contains(&x);
+                let color = if edge {
+                    [66, 81, 101]
+                } else if y == divider && body > 0 {
+                    [59, 72, 89]
+                } else if (header..self.px(panel.chapter_height() + cards::HERO_HEIGHT))
+                    .contains(&y)
+                {
+                    [30, 40, 56]
+                } else if y >= header && y < divider {
+                    [23, 32, 46]
+                } else {
+                    [15, 22, 34]
+                };
+                let [r, g, b] = color;
+                let alpha = if edge || (y == divider && body > 0) {
+                    255
+                } else {
+                    BACKGROUND_ALPHA
+                };
+                img.put_pixel(x, y, Rgba([r, g, b, alpha]));
+            }
         }
-        self.text(&mut img, (18, 81), 402, 21., accent, &panel.title);
-        self.text(&mut img, (18, 106), 402, 15., WHITE, &panel.detail);
+        self.info(&mut img, panel, width);
         img
     }
 
-    pub fn preview(&self, snapshot: &Snapshot, path: &Path, choices: &[String]) -> Result<()> {
+    fn draw(&mut self, panel: &Panel) -> RgbaImage {
+        if let Some(cards) = self.cards(panel) {
+            return cards;
+        }
+        if panel.title.is_empty() {
+            return self.frame(panel, cards::COLUMN, 0);
+        }
+        let accent = if panel.highlight { GOLD } else { MINT };
+        let (tag, title) = panel
+            .title
+            .split_once('·')
+            .map_or(("", panel.title.as_str()), |(a, b)| (a.trim(), b.trim()));
+        let show_tag = !tag.is_empty() && tag != panel.hero;
+        let top = panel.info_height();
+        let offset = if show_tag { cards::HEADER } else { 0 };
+        let mut img = self.frame(panel, 332, 56 + offset);
+        if show_tag {
+            self.heading()
+                .centered(&mut img, (166, top + 19), 13., accent, &tag.to_uppercase());
+        }
+        let y = top + offset;
+        let x = 14;
+        let width = 304;
+        let wrap = if self.body().measure(&panel.detail, 11.5) > width as f32 {
+            panel
+                .detail
+                .match_indices(' ')
+                .map(|(i, _)| panel.detail.split_at(i))
+                .take_while(|(left, _)| self.body().measure(left, 11.5) <= width as f32)
+                .last()
+        } else {
+            None
+        };
+        let baseline = if panel.detail.is_empty() {
+            y + 34
+        } else if wrap.is_some() {
+            y + 18
+        } else {
+            y + 23
+        };
+        self.heading().text(
+            &mut img,
+            (x, baseline),
+            318 - x,
+            18.,
+            if panel.highlight { GOLD } else { WHITE },
+            title,
+        );
+        if let Some((first, second)) = wrap {
+            self.body()
+                .text(&mut img, (x, y + 34), width, 11.5, MUTED, first);
+            self.body().text(
+                &mut img,
+                (x, y + 48),
+                width,
+                11.5,
+                MUTED,
+                second.trim_start(),
+            );
+        } else {
+            self.body()
+                .text(&mut img, (x, y + 44), width, 13., MUTED, &panel.detail);
+        }
+        img
+    }
+
+    pub fn preview(&mut self, snapshot: &Snapshot, path: &Path, choices: &[String]) -> Result<()> {
         let mut panel = Panel::from(snapshot).ok_or("Preview requires a fresh snapshot")?;
         if !choices.is_empty()
             && let Snapshot::Fresh(row) = snapshot
         {
             let picks = crate::items::rank(row, choices)?;
             panel.highlight = true;
+            panel.rarities = picks.iter().filter_map(|p| item_rarity(p.id)).collect();
+            panel.pair = crate::item_coach::tied_cards(crate::items::top_choices(&picks));
             if let Some(best) = crate::items::winner(&picks) {
                 panel.title = format!("Preview  ·  {}", crate::items::name(best.id));
                 panel.detail =
@@ -343,6 +505,12 @@ mod tests {
         let tie = panel(&row);
         assert_eq!(tie.detail, "Large Chambers  /  Bullet Ballet");
         assert!(!tie.highlight);
+        let [first, second] = tie.pair.unwrap();
+        assert_eq!(first.name, "Large Chambers");
+        assert_eq!(second.name, "Bullet Ballet");
+        assert!(
+            !first.reason.contains("Higher rarity") && !second.reason.contains("Higher rarity")
+        );
         row["offer_2"] = serde_json::json!("Unknown");
         assert!(panel(&row).title.contains("No verified pick"));
     }
@@ -396,6 +564,114 @@ mod tests {
                 "{heading}"
             );
         }
+    }
+
+    #[test]
+    fn situational_stats_are_bounded_and_do_not_replace_choices() {
+        let mut row = serde_json::json!({"hero_name":"Juliet","hero_rank":4,"level":7,"hp":70,"armor":22,
+            "crit_chance":0.2,"crit_chance_secondary":0.0,"power_cooldown_multiplier":1.0,
+            "cooldown_reduction_dash":0.0,"crit_chance_primary":0.0001});
+        let panel = |r: &serde_json::Value| {
+            Panel::from(&Snapshot::Fresh(r.as_object().unwrap().clone())).unwrap()
+        };
+        let idle = panel(&row);
+        assert_eq!(idle.rank, Some(4));
+        assert_eq!(idle.chapter, None);
+        row["chapter"] = 0.into();
+        assert_eq!(panel(&row).chapter, Some(1));
+        row["chapter"] = 1.into();
+        assert_eq!(panel(&row).chapter, Some(2));
+        assert!(idle.title.is_empty() && idle.detail.is_empty() && idle.bonuses.is_empty());
+        row["crit_chance_secondary"] = serde_json::json!(0.4);
+        row["special_cooldown_multiplier"] = serde_json::json!(0.75);
+        row["cooldown_reduction_dash"] = serde_json::json!(0.9);
+        let active = panel(&row);
+        assert_eq!(
+            active.bonuses[0],
+            ("Special crit chance".into(), "+40%".into())
+        );
+        assert_eq!(
+            active.bonuses[1],
+            ("Special cooldown".into(), "-25%".into())
+        );
+        assert_eq!(active.bonuses.len(), 2);
+        row["skill_menu"] = 1.into();
+        let selection = panel(&row);
+        assert!(selection.title.contains("Talent selection"));
+        assert_eq!(selection.chapter, Some(2));
+        assert_eq!(selection.info_height(), active.info_height());
+    }
+
+    #[test]
+    fn ultimate_cards_follow_offer_order_and_rank_without_ranking() {
+        let mut row = serde_json::json!({"hero_name":"Juliet","hero_rank":6,"level":5,
+            "skill_menu":1,"talent_stage":"ultimate","offer_count":2,
+            "offer_1":"Skill Controller Ultimate Power 2","offer_tier_1":4,
+            "offer_2":"Skill Controller Ultimate Power 1","offer_tier_2":4});
+        let read = |r: &serde_json::Value| {
+            Panel::from(&Snapshot::Fresh(r.as_object().unwrap().clone())).unwrap()
+        };
+        let panel = read(&row);
+        assert_eq!(panel.title, "Juliet · Ultimate candidates");
+        let [first, second] = panel.pair.unwrap();
+        assert_eq!(first.name, "Poison Flask");
+        assert_eq!(second.name, "Wild Waltz");
+        assert!(first.reason.is_empty() && second.reason.is_empty());
+        row["hero_rank"] = 5.into();
+        let single = read(&row);
+        assert!(single.pair.is_none());
+        assert_eq!(single.detail, "Wild Waltz");
+    }
+
+    #[test]
+    fn labels_follow_the_current_offer_including_rerolls() {
+        let mut row = serde_json::json!({"skill_menu":1,"hero_name":"Pied Piper","offer_count":2,
+            "offer_1":"SecondaryDOT","offer_tier_1":1,"offer_2":"TraitBigPets","offer_tier_2":0});
+        let read = |r: &serde_json::Value| rarities(r.as_object().unwrap());
+        assert_eq!(
+            read(&row),
+            [("Acoustic Pulses", "Rare"), ("Giant Rats", "Common")]
+        );
+        row["offer_1"] = "SecondaryExplosiveZone".into();
+        row["offer_tier_1"] = 3.into();
+        row["offer_tier_2"] = 99.into();
+        assert_eq!(read(&row), [("Grand Finale", "Legendary")]);
+        row["skill_menu"] = 0.into();
+        assert!(read(&row).is_empty());
+        assert_eq!(
+            item_rarity("Damage_Special"),
+            Some(("Jack of Diamonds Card", "Rare"))
+        );
+    }
+
+    #[test]
+    fn piper_tie_keeps_reasons_in_offer_order_until_reroll() {
+        let mut row = serde_json::json!({"skill_menu":1,"held_talents":"AttackMoveSpeed",
+            "offer_count":2,"offer_1":"SecondaryDOT","offer_2":"TraitBigPets","offer_tier_1":0,"offer_tier_2":0});
+        let panel = |r: &serde_json::Value| {
+            Panel::from(&Snapshot::Fresh(r.as_object().unwrap().clone())).unwrap()
+        };
+        let [left, right] = panel(&row).pair.unwrap();
+        assert_eq!(left.name, "Acoustic Pulses");
+        assert!(left.reason.contains("Special"));
+        assert_eq!(right.name, "Giant Rats");
+        assert!(right.reason.contains("rats"));
+        row["offer_count"] = 3.into();
+        row["offer_3"] = "DefenseSpawnPets".into();
+        row["offer_tier_3"] = 2.into();
+        let three = panel(&row);
+        assert!(three.pair.is_none());
+        assert_eq!(
+            three.detail,
+            "Acoustic Pulses  /  Giant Rats  /  Invasive Blast"
+        );
+        row["offer_count"] = 2.into();
+        row["offer_2"] = "SecondaryExplosiveZone".into();
+        let pick = panel(&row);
+        assert!(pick.pair.is_none());
+        assert!(pick.title.contains("Grand Finale"));
+        row["skill_menu"] = 0.into();
+        assert!(panel(&row).title.is_empty());
     }
 
     #[test]

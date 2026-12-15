@@ -19,6 +19,7 @@ start_overlay() {
     fi
     if [ -n "${STEAM_GAME_DISPLAY_0:-}" ] || [ "${XDG_SESSION_DESKTOP:-}" = gamescope ] || [ "${XDG_CURRENT_DESKTOP:-}" = gamescope ]; then
         # The external overlay belongs on Steam's Xwayland display.
+        export RW_BUDDY_INPUT_DISPLAY="${DISPLAY:-}"
         export DISPLAY="${RW_BUDDY_DISPLAY:-:0}"
         set -- "$@" --gamescope
     fi
