@@ -2,6 +2,24 @@ use crate::{Result, Snapshot, coach, events, items};
 use serde_json::Value;
 use std::io::{BufRead, Write};
 
+pub(crate) fn talent_tier(row: &coach::Row, prefix: &str, i: u64) -> Option<&'static str> {
+    Some(
+        match row
+            .get(&format!("{prefix}_tier_{i}"))
+            .and_then(Value::as_u64)
+        {
+            Some(0) => "Common",
+            Some(1) => "Rare",
+            Some(2) => "Epic",
+            Some(3) => "Legendary",
+            Some(4) if row.get("talent_stage").and_then(Value::as_str) == Some("ultimate") => {
+                "Ultimate"
+            }
+            _ => return None,
+        },
+    )
+}
+
 fn talent_cards(row: &coach::Row) -> String {
     let candidate = row.contains_key("candidate_count");
     let (prefix, count) = if candidate {
@@ -22,19 +40,7 @@ fn talent_cards(row: &coach::Row) -> String {
             names.push(format!("{name} ({reason})"));
             continue;
         }
-        let tier = match row
-            .get(&format!("{prefix}_tier_{i}"))
-            .and_then(Value::as_u64)
-        {
-            Some(0) => "Common",
-            Some(1) => "Rare",
-            Some(2) => "Epic",
-            Some(3) => "Legendary",
-            Some(4) if row.get("talent_stage").and_then(Value::as_str) == Some("ultimate") => {
-                "Ultimate"
-            }
-            _ => "?",
-        };
+        let tier = talent_tier(row, prefix, i).unwrap_or("?");
         names.push(format!("{name} ({tier})"));
     }
     names.join(" / ")
@@ -262,12 +268,17 @@ mod tests {
     use serde_json::json;
     #[test]
     fn juliet_starter_restrictions() {
-        let row = serde_json::json!({"hero_name":"Juliet","hero_rank":4,"candidate_count":4,
+        let mut row = serde_json::json!({"hero_name":"Juliet","hero_rank":4,"candidate_count":4,
             "candidate_1":"SpecialQuestDreamShard","candidate_2":"AttackBurst",
             "candidate_3":"PowerQuestExplode","candidate_4":"PassiveBonusObject"});
         let cards = talent_cards(row.as_object().unwrap());
         assert!(cards.contains("Guns & Roses (requires Romeo in co-op)"));
         assert!(cards.contains("Wedding Gifts (unlocks at rank 5)"));
+        row["hero_rank"] = json!(6);
+        assert!(
+            talent_cards(row.as_object().unwrap())
+                .contains("Wedding Gifts (requires Romeo in co-op)")
+        );
     }
 
     #[test]

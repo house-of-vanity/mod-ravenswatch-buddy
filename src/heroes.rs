@@ -165,11 +165,14 @@ pub fn attach_rank(row: &mut Row, ranks: &crate::inventory::Ranks) {
 pub fn restriction(row: &Row, id: &str) -> Option<String> {
     let hero = identify(row)?;
     let talent = hero.lookup(id)?;
+    if hero.rank(row).is_some_and(|rank| rank < talent.rank) {
+        return Some(format!("unlocks at rank {}", talent.rank));
+    }
     // Current telemetry cannot confirm a partner's identity.
     if let Some(partner) = &talent.partner {
         return Some(format!("requires {partner} in co-op"));
     }
-    (talent.rank > hero.rank(row)?).then(|| format!("unlocks at rank {}", talent.rank))
+    None
 }
 
 pub fn display(row: &Row, id: &str) -> Option<&'static str> {
@@ -211,10 +214,7 @@ fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
         "Pied Piper" if rank >= 5 => ("Virtuoso", "Move while attacking and build around Power"),
         "Pied Piper" => ("Horde", "Build around a larger swarm of rats"),
         "Scarlet" => ("Devourer", "Finish enemies with Werewolf Power to gain DMG"),
-        "Juliet" => (
-            "Volcanic Shots",
-            "Dash before Attack for a three-shot burst",
-        ),
+        "Juliet" => ("Volcanic Shots", "Attack right after Dash for a burst"),
         "Romeo" => (
             "Kiss the Bride",
             "Land Special hits to build critical chance",
@@ -242,7 +242,8 @@ fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
         return None;
     }
     Some(Advice {
-        title: format!("{} · {pick}", hero.name),
+        pair: None,
+        title: format!("Suggested · {pick}"),
         detail: why.into(),
     })
 }
@@ -288,6 +289,8 @@ fn pairing(hero: &str, held: &str, card: &str) -> Option<&'static str> {
 }
 
 // A rank-based list is not proof of which cards were displayed.
+pub const ULTIMATE_CANDIDATES: &str = "Ultimate candidates";
+
 pub fn ultimate(row: &Row) -> Option<Advice> {
     let h = identify(row)?;
     let rank = h.rank(row);
@@ -306,7 +309,7 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
             cards.push(t.name.as_str());
         }
         cards.retain(|name| h.talents.iter().filter(known).any(|t| t.name == *name));
-        ("Ultimate candidates", cards)
+        (ULTIMATE_CANDIDATES, cards)
     } else if num("skill_menu") == Some(1)
         && num("talent_count") == Some(4)
         && num("level")? >= 5
@@ -355,6 +358,12 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
         return None;
     }
     Some(Advice {
+        pair: match (label, names.as_slice()) {
+            (ULTIMATE_CANDIDATES, [left, right]) => {
+                Some([coach::Card::new(left, ""), coach::Card::new(right, "")])
+            }
+            _ => None,
+        },
         title: format!("{} · {label}", h.name),
         detail: names.join("  /  "),
     })
@@ -376,20 +385,35 @@ pub fn recommend(hero: &Hero, row: &Row) -> Option<Advice> {
     }
     let (_, best, detail) = cards.into_iter().next()?;
     Some(Advice {
-        title: format!("If offered · {}", best.name),
+        pair: None,
+        title: format!("Suggested · {}", best.name),
         detail,
     })
 }
 
-pub fn tied_pair(row: &Row) -> Option<String> {
-    if row.get("skill_menu")?.as_u64()? != 1
-        || row.get("talent_stage")?.as_str()? != "level_up"
-        || row.get("offer_count")?.as_u64()? != 2
-    {
+pub fn tied_pair(row: &Row) -> Option<[coach::Card; 2]> {
+    if row.get("skill_menu")?.as_u64()? != 1 || row.get("talent_stage")?.as_str()? != "level_up" {
         return None;
     }
-    let cards = ranked_offers(identify(row)?, row)?;
-    (cards[0].0 == cards[1].0).then(|| format!("{}  /  {}", cards[0].1.name, cards[1].1.name))
+    let hero = identify(row)?;
+    let cards = ranked_offers(hero, row)?;
+    if cards[0].0 != cards[1].0 || cards.get(2).is_some_and(|c| c.0 == cards[0].0) {
+        return None;
+    }
+    Some([&cards[0], &cards[1]].map(|(_, talent, reason)| {
+        let reason = reason
+            .strip_prefix(&format!("{} · ", hero.name))
+            .unwrap_or(reason);
+        let reason = if reason == "Higher rarity" {
+            talent.tags.first().map_or_else(
+                || "Equal build score".to_owned(),
+                |tag| format!("{tag} talent"),
+            )
+        } else {
+            reason.into()
+        };
+        coach::Card::new(&talent.name, &reason)
+    }))
 }
 
 fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, String)>> {

@@ -110,7 +110,23 @@ pub fn priority(name: &str, owned: &[&str]) -> (u8, &'static str) {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub name: String,
+    pub reason: String,
+}
+
+impl Card {
+    pub fn new(name: &str, reason: &str) -> Self {
+        Self {
+            name: name.into(),
+            reason: reason.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Advice {
+    pub pair: Option<[Card; 2]>,
     pub title: String,
     pub detail: String,
 }
@@ -193,27 +209,28 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     let mut cards = Vec::new();
     for slot in 1..=count {
         let name = talent(row.get(&format!("offer_{slot}"))?.as_str()?)?;
-        if cards.iter().any(|&(_, n, _)| n == name)
+        if cards.iter().any(|&(n, _)| n == name)
             || (rank.is_some() && !eligible(name, &owned, rank))
         {
             return None;
         }
         let tier = row.get(&format!("offer_tier_{slot}"))?.as_u64()?;
-        cards.push((slot, name, score(row, &owned, name, tier)?));
+        cards.push((name, score(row, &owned, name, tier)?));
     }
-    cards.sort_by_key(|(_, _, (points, _))| std::cmp::Reverse(*points));
-    let (slot, best, (points, reason)) = cards[0];
+    cards.sort_by_key(|(_, (points, _))| std::cmp::Reverse(*points));
+    let (best, (points, reason)) = cards[0];
     let inferred = row.get("offer_source").and_then(Value::as_str) == Some("tier_inference");
     let better_target = TARGETS.iter().any(|&n| {
-        !cards.iter().any(|&(_, name, _)| n == name)
+        !cards.iter().any(|&(name, _)| n == name)
             && eligible(n, &owned, rank)
             && u16::from(priority(n, &owned).0) > points
     });
     let can_roll = row.get("rerolls").and_then(Value::as_u64).unwrap_or(0) > 0;
     if better_target && points < 50 && can_roll {
         return Some(Advice {
+            pair: None,
             title: if inferred {
-                format!("If offered · Consider {best}")
+                format!("Suggested · {best}")
             } else {
                 format!("Reroll  ·  Or keep {best}")
             },
@@ -225,28 +242,22 @@ pub fn recommend(row: &Row) -> Option<Advice> {
             .into(),
         });
     }
-    if cards[1].2.0 == points {
+    if cards[1].1.0 == points {
         return Some(Advice {
-            title: if inferred {
-                "Possible tie"
-            } else {
-                "Even match"
-            }
-            .into(),
+            pair: (cards.get(2).is_none_or(|c| c.1.0 != points))
+                .then(|| [Card::new(best, reason), Card::new(cards[1].0, cards[1].1.1)]),
+            title: "Equal picks".into(),
             detail: cards
                 .iter()
-                .take_while(|(_, _, (p, _))| *p == points)
-                .map(|(_, n, _)| *n)
+                .take_while(|(_, (p, _))| *p == points)
+                .map(|(n, _)| *n)
                 .collect::<Vec<_>>()
                 .join("  /  "),
         });
     }
     Some(Advice {
-        title: if inferred {
-            format!("If offered · {best}")
-        } else {
-            format!("Pick {slot}  ·  {best}")
-        },
+        pair: None,
+        title: format!("Suggested · {best}"),
         detail: reason.into(),
     })
 }
@@ -281,7 +292,7 @@ mod tests {
             "offer_tier_1":0,"offer_tier_2":0,"offer_tier_3":1});
         assert_eq!(
             recommend(v.as_object().unwrap()).unwrap().title,
-            "If offered · Quintuplets"
+            "Suggested · Quintuplets"
         );
         v["offer_3"] = json!("Unknown");
         assert!(recommend(v.as_object().unwrap()).is_none());
@@ -296,10 +307,10 @@ mod tests {
         row["offer_1"] = json!("SkillControllerSecondaryExplosiveZone");
         row["offer_2"] = json!("Defensive Deals Damage");
         let pick = read(&row).unwrap();
-        assert_eq!(pick.title, "Pick 1  ·  Grand Finale");
+        assert_eq!(pick.title, "Suggested · Grand Finale");
         assert!(pick.detail.contains("Raven Beak"));
         row["offer_source"] = json!("tier_inference");
-        assert_eq!(read(&row).unwrap().title, "If offered · Grand Finale");
+        assert_eq!(read(&row).unwrap().title, "Suggested · Grand Finale");
         row["skill_menu"] = json!(0);
         assert!(read(&row).is_none());
         row["skill_menu"] = json!(1);

@@ -77,6 +77,7 @@ pub fn room_pick(row: &Row) -> Option<Advice> {
         amount
     };
     Some(Advice {
+        pair: None,
         title: format!("{room} · {}", crate::items::name(best.id)),
         detail,
     })
@@ -123,6 +124,7 @@ pub fn reward_pick(row: &Row) -> Option<Advice> {
         })?;
         let name = crate::items::name(id);
         return Some(Advice {
+            pair: None,
             title: if action.is_empty() {
                 name.into()
             } else {
@@ -132,6 +134,11 @@ pub fn reward_pick(row: &Row) -> Option<Advice> {
         });
     }
     ranked_pick(row, &ids)
+}
+
+pub fn tied_cards(tied: &[crate::items::Pick]) -> Option<[crate::coach::Card; 2]> {
+    let [a, b] = tied else { return None };
+    Some([a, b].map(|p| crate::coach::Card::new(crate::items::name(p.id), p.reason)))
 }
 
 fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
@@ -158,6 +165,7 @@ fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
                 format!("Slots {}", slots.join(", "))
             };
             return Some(Advice {
+                pair: tied_cards(tied),
                 title: "Item selection  ·  Equal top scores".into(),
                 detail,
             });
@@ -165,6 +173,7 @@ fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
     };
     let slot = ids.iter().position(|id| id == best.id)? + 1;
     Some(Advice {
+        pair: None,
         title: format!("Pick {slot}  ·  {}", crate::items::name(best.id)),
         detail: best.reason.into(),
     })
@@ -249,6 +258,20 @@ mod tests {
             "held_talents":"Skill Controller Attack Controller Burst | Skill Controller Attack Controller Ignite | Skill Controller Passive More Ammo | Skill Controller Special Heal"});
         let advice = recommend(r.as_object().unwrap()).unwrap();
         assert_eq!(advice.detail, "Raven Wing  /  Raven Beak");
+        let [left, right] = advice.pair.unwrap();
+        assert_eq!(left.name, "Raven Wing");
+        assert_eq!(right.name, "Raven Beak");
+        assert!(!left.reason.is_empty() && !right.reason.is_empty());
+        let rank = crate::items::rank(
+            r.as_object().unwrap(),
+            &[
+                "Reduce_Dash_CD".into(),
+                "Secondary_Gain_Charge".into(),
+                "Reduce_Secondary_CD".into(),
+            ],
+        )
+        .unwrap();
+        assert!(tied_cards(&rank).is_none());
     }
 
     #[test]

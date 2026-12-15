@@ -15,6 +15,7 @@ from pathlib import Path
 import tarfile
 with tarfile.open('target/ravenswatch-buddy-linux-x86_64.tar.gz', 'w:gz') as archive:
     archive.add('target/x86_64-unknown-linux-musl/release/ravenswatch-buddy', arcname='ravenswatch-buddy')
+    archive.add('data/germania-one/OFL.txt', arcname='licenses/GermaniaOne-OFL.txt')
     for path in ['README.md', 'launch.sh']:
         archive.add(path)
     for path in sorted(Path('mod/RavenswatchOverlay').iterdir()):

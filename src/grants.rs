@@ -2,6 +2,28 @@ use crate::{coach::Row, items::catalog_item};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+// Only discount chapter reloads witnessed by the collector. Keep raw counters for audits.
+fn live_registrations(row: &Row, distinct: usize) -> Option<u64> {
+    let calls = row
+        .get("item_registrations")
+        .map_or(Some(0), Value::as_u64)?;
+    let Some(extra) = row.get("chapter_registrations") else {
+        return Some(calls);
+    };
+    let extra = extra.as_u64()?;
+    let chapter = row.get("chapter")?.as_u64()?;
+    let flagged = row.get("item_registrations_flagged")?.as_u64()?;
+    if row.get("grant_history")?.as_str()? != "first_chapter"
+        || extra > chapter.checked_mul(distinct as u64)?
+        || extra > flagged
+        || flagged > calls
+        || row.get("item_registrations_unknown")?.as_u64()? != 0
+    {
+        return None;
+    }
+    calls.checked_sub(extra)
+}
+
 // Each frame contains cumulative counts, so replay and HUD sampling rates can differ.
 pub fn annotate(row: &mut Row) {
     if !row.contains_key("grant_totals") {
@@ -69,9 +91,7 @@ pub fn annotate(row: &mut Row) {
         Some("first_chapter" | "resumed")
             if row.get("grant_observer") == Some(&Value::Bool(true)) =>
         {
-            // The collector omits zero registrations before the first live grant.
-            let registrations = row.get("item_registrations").map_or(Some(0), Value::as_u64);
-            if registrations != Some(total) {
+            if live_registrations(row, seen.len()) != Some(total) {
                 "registration_mismatch"
             } else if stacks.contains_key("Destroy_Legendary_To_Damage") {
                 "destruction"
@@ -113,6 +133,43 @@ mod tests {
         annotate(&mut row);
         assert!(!row.contains_key("active_items"));
     }
+    #[test]
+    fn chapter_reload_preserves_set_scoring_and_detects_new_mismatches() {
+        let horn = "Gain_Regeneration_On_Low_Life";
+        let mut row = json!({"chapter":1,"grant_history":"first_chapter","grant_observer":true,
+            "grant_totals":format!("{horn}=3|Power_Up_Critical_Chance=1|Reduce_Dash_CD=1"),
+            "item_registrations":8,"item_registrations_flagged":8,"item_registrations_unknown":0,
+            "hp":115,"max_hp":171,"revives":5})
+        .as_object()
+        .unwrap()
+        .clone();
+        let ids = [horn, "Gain_Shield_From_Orbs", "Reduce_All_DS_Price"].map(String::from);
+        let winner = |row: &Row| {
+            crate::items::winner(&crate::items::rank(row, &ids).unwrap())
+                .unwrap()
+                .id
+                .to_owned()
+        };
+        annotate(&mut row);
+        assert_eq!(winner(&row), "Reduce_All_DS_Price");
+        row.insert("chapter_registrations".into(), json!(3));
+        annotate(&mut row);
+        assert_eq!(winner(&row), horn);
+        assert_eq!(row["item_stacks"][horn], 3);
+        for (key, value) in [
+            ("chapter", 0),
+            ("item_registrations", 9),
+            ("item_registrations_flagged", 2),
+            ("item_registrations_unknown", 1),
+        ] {
+            let mut bad = row.clone();
+            bad.insert(key.into(), json!(value));
+            annotate(&mut bad);
+            assert_eq!(bad["inventory_status"], "registration_mismatch");
+            assert!(!bad.contains_key("item_stacks"));
+        }
+    }
+
     #[test]
     fn uncertain_history_never_confirms_ownership() {
         for (key, value) in [

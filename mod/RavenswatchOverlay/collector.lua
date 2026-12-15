@@ -37,22 +37,26 @@ local game_values = {
 
 -- Resolve the value records on the game thread. The loader's periodic
 -- callback can then read their live values between gameplay events.
-local choice_stats = {
+local tracked_stats = {
     "status_shield", "extra_mo_choice", "extra_skill_choice", "free_reroll",
     "reduce_all_dream_shard_prices", "reduce_sandman_dream_shard_prices",
-    "dream_shard_costs_modifier",
+    "dream_shard_costs_modifier", "shield_increase", "increase_damage_taken",
+    "life_on_hit", "crit_chance", "crit_damage", "max_health", "cooldown_reduction",
 }
+for _, slot in ipairs({"basic", "primary", "secondary", "defensive", "trait", "ultimate", "dash"}) do
+    for _, family in ipairs({"crit_chance", "attack_power", "cooldown_reduction", "life_on_hit"}) do
+        tracked_stats[#tracked_stats + 1] = family .. "_" .. slot
+    end
+end
 local stats = {}
 function M.refresh_records()
     for _, name in ipairs(game_values) do R.game.get(name) end
     stats = {}
     if R.run.playing() and R.entity.hero() then
-        for _, name in ipairs(choice_stats) do stats[name] = R.stat.get(name) end
-        for _, name in ipairs({
-            "crit_chance", "crit_damage", "max_health",
-            "cooldown_reduction_primary", "cooldown_reduction_secondary",
-        }) do
-            stats[name] = R.stat.get(name)
+        for _, name in ipairs(tracked_stats) do
+            if not R.stat.keys or R.stat.keys[name] then
+                stats[name] = R.stat.get(name)
+            end
         end
     end
 end
@@ -85,8 +89,6 @@ function M.sample()
         revives = R.game.cached("revive_token"),
         armor = R.stat.cached("armor"),
         vitality = stats.max_health,
-        crit_chance = stats.crit_chance,
-        crit_damage = stats.crit_damage,
         power_cooldown_multiplier = stats.cooldown_reduction_primary,
         special_cooldown_multiplier = stats.cooldown_reduction_secondary,
         hp = R.hp.get(),
@@ -100,7 +102,8 @@ function M.sample()
         item_registrations_unknown = totals and totals.unknown or nil,
         chapter_seconds = seconds,
     }
-    for _, name in ipairs(choice_stats) do row[name] = stats[name] end
+    for key, value in pairs(stats) do row[key] = value end
+    row.max_health, row.cooldown_reduction_primary, row.cooldown_reduction_secondary = nil, nil, nil
     return row
 end
 
