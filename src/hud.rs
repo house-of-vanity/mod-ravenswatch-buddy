@@ -577,6 +577,9 @@ mod tests {
         let panel = |r: &serde_json::Value| {
             Panel::from(&Snapshot::Fresh(r.as_object().unwrap().clone())).unwrap()
         };
+        let burst = panel(&row);
+        assert!(burst.highlight && burst.title.contains("Large Chambers"));
+        row["held_talents"] = serde_json::json!("");
         let tie = panel(&row);
         assert_eq!(tie.detail, "Large Chambers  /  Bullet Ballet");
         assert!(!tie.highlight);

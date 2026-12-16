@@ -1,3 +1,4 @@
+mod pairs;
 // Talent names and ability tags from buildmaker.ravenswatch.com.
 // Stages and unlocks checked against each hero's /Talents page on ravenswatch.wiki.gg.
 use crate::coach::{self, Advice, Row};
@@ -15,6 +16,40 @@ struct Talent {
     rank: u64,
     partner: Option<String>,
     tags: Vec<String>,
+    // Abilities used to trigger a talent can differ from what deals the damage.
+    // Missing lists inherit the general tags. An explicit [] excludes all bonuses.
+    damage: Option<Vec<String>>,
+    casts: Option<Vec<String>>,
+    #[serde(default)]
+    applies: Vec<String>,
+}
+
+impl Talent {
+    // Merlin's first input selects the school. The second selects a spell.
+    // https://steamcommunity.com/app/2071280/discussions/0/682992000386057645/
+    fn damage(&self) -> &[String] {
+        self.damage.as_deref().unwrap_or(&self.tags)
+    }
+    fn casts(&self) -> &[String] {
+        self.casts.as_deref().unwrap_or(&self.tags)
+    }
+    fn scales(&self, ability: &str) -> bool {
+        self.damage().iter().any(|a| a == ability)
+    }
+    fn uses(&self, ability: &str) -> bool {
+        self.casts().iter().any(|a| a == ability)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Affinities<'a> {
+    pub damage: HashSet<&'a str>,
+    pub casts: HashSet<&'a str>,
+    pub statuses: HashSet<&'a str>,
+    pub crit: bool,
+    pub names: Vec<&'a str>,
+    pub defense_count: usize,
+    pub speed_talent: bool,
 }
 
 pub struct Hero {
@@ -67,12 +102,18 @@ fn words<'a>(row: &'a Row, field: &str) -> impl Iterator<Item = &'a str> {
         .filter(|s| !s.is_empty())
 }
 
-pub(crate) fn piper_matches(name: &str, ability: &str) -> bool {
+fn piper_talent(name: &str) -> Option<&'static Talent> {
     HEROES
         .iter()
         .find(|h| h.name == "Pied Piper")
         .and_then(|h| h.talents.iter().find(|t| t.name == name))
-        .is_some_and(|t| t.tags.iter().any(|tag| tag == ability))
+}
+pub(crate) fn piper_combo(held: &str, offered: &str) -> Option<&'static str> {
+    pairs::find("Pied Piper", held, offered)
+}
+
+pub(crate) fn piper_matches(name: &str, ability: &str) -> bool {
+    piper_talent(name).is_some_and(|t| t.scales(ability))
 }
 
 // https://ravenswatch.wiki.gg/wiki/Attack_Speed
@@ -135,16 +176,37 @@ impl Hero {
         let tier = tiers.next()?.parse::<u8>().ok()?;
         (tiers.next().is_none() && tier <= 3).then(|| 3 + tier)
     }
+}
 
-    pub fn attack_speed_talent(&self, row: &Row) -> bool {
-        self.held(row).any(|t| grants_attack_speed(&t.name))
+// Older recordings can have Piper controller names without a hero field.
+// In that case accept only the legacy aliases, never another hero's roster.
+pub(super) fn affinities(row: &Row, hero: Option<&'static Hero>) -> Affinities<'static> {
+    let mut result = Affinities::default();
+    let mut add = |t: &'static Talent| {
+        if result.names.contains(&t.name.as_str()) {
+            return;
+        }
+        result.names.push(&t.name);
+        result.damage.extend(t.damage().iter().map(String::as_str));
+        result.casts.extend(t.casts().iter().map(String::as_str));
+        result.statuses.extend(t.applies.iter().map(String::as_str));
+        result.crit |= t.tags.iter().any(|tag| tag == "Crit");
+        result.defense_count += usize::from(t.tags.iter().any(|tag| tag == "Defense"));
+        result.speed_talent |= grants_attack_speed(&t.name);
+    };
+    if let Some(h) = hero {
+        h.held(row).for_each(add);
+    } else if !row.contains_key("hero_name") && !row.contains_key("hero_unresolved") {
+        for name in words(row, "held_talents").filter_map(coach::talent) {
+            if let Some(t) = piper_talent(name) {
+                add(t);
+            }
+        }
     }
-
-    pub fn affinities(&self, row: &Row) -> HashSet<&str> {
-        self.held(row)
-            .flat_map(|t| t.tags.iter().map(String::as_str))
-            .collect()
+    if coach::item(row, "Dash_Apply_Vulnerable") {
+        result.statuses.insert("Vulnerable");
     }
+    result
 }
 
 pub fn attack_lifesteal(row: &Row) -> bool {
@@ -307,46 +369,6 @@ fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
     })
 }
 
-// Specific interactions take precedence over a shared ability keyword.
-fn pairing(hero: &str, held: &str, card: &str) -> Option<&'static str> {
-    Some(match (hero, held, card) {
-        ("Aladdin", "Major Enchantment", "Enchanted Jinn") => {
-            "Charge Enchantment between Power strikes"
-        }
-        ("Beowulf", "Explosive Fire", "Breath of Fire") => {
-            "Ignite with Attack finishers to set up explosions"
-        }
-        ("Beowulf", "Explosive Fire", "Furnace") => {
-            "Keep Ignite burning longer for more explosions"
-        }
-        ("Carmilla", "Life Essence", "Go for the Throat") => {
-            "Start bites farther away to secure quest kills"
-        }
-        ("Geppetto", "Twin Dummies" | "Dummyball", "Large Family") => {
-            "Make room for another active dummy"
-        }
-        ("Juliet", "Volcanic Shots", "Defensive Reload") => "Use Defense to reload your next burst",
-        ("Kintaro", "Strong-Willed", "Berserk") => "Turn internal damage into extra DMG",
-        ("Melusine", "Deep Beat", "Wisp Surge") => "Use Special to trigger Deep Beat faster",
-        ("Merlin", "Freezing Stones" | "Holy Fire", "Elemental Affinity") => {
-            "Gain critical chance against affected enemies"
-        }
-        ("Pied Piper", "Horde", "Giant Rats") => "Your larger swarm can weaken more enemies",
-        ("Romeo", "Kiss the Bride", "Burning Kiss") => "A wider Special helps land quest hits",
-        ("Scarlet", "Devourer", "Energy") => "Store more combo points for Power finishers",
-        ("Scarlet", "Distant Explosions", "Pyromania") => {
-            "Ignite enemies with your long-range Special"
-        }
-        ("Sun Wukong", "Stone Monkey", "One-Inch Punch") => {
-            "Follow successful blocks with an Attack"
-        }
-        ("The Snow Queen", "Rupture", "Shattering Blast") => {
-            "Boost Shatter damage after building Chill"
-        }
-        _ => return None,
-    })
-}
-
 // A rank-based list is not proof of which cards were displayed.
 pub const ULTIMATE_CANDIDATES: &str = "Ultimate candidates";
 
@@ -477,16 +499,95 @@ pub fn tied_pair(row: &Row) -> Option<[coach::Card; 2]> {
     }))
 }
 
+// A Heal tag can also mean health costs or internal damage.
+pub(crate) fn heals_heroes(name: &str) -> bool {
+    matches!(
+        name,
+        "Adrenaline"
+            | "Perfect Harmony"
+            | "Leeching Charm"
+            | "Healing Blades"
+            | "Soothing Presence"
+            | "Divine Palm"
+            | "Angel and Demon"
+            | "Healing Rose"
+            | "Overflowing Passion"
+            | "Life Seed"
+            | "Natural Harmony"
+            | "Spring Water"
+    )
+}
+
+// Only the strongest matching item contributes here. Cooldown and combat evidence
+// remain independent of a card or conversion effect.
+fn inventory_bonus(row: &Row, hero: &str, talent: &Talent) -> Option<(u64, &'static str)> {
+    let has = |id| coach::item(row, id);
+    let tag = |name| talent.tags.iter().any(|t| t == name);
+    Some(match (hero, talent.name.as_str()) {
+        ("Geppetto", "Flux Capacitor")
+            if has("Gain_Shield_From_Orbs") || has("Increase_Shield") =>
+        {
+            (14, "Shields let Power reach all nearby dummies")
+        }
+        ("Geppetto", "Heart Ties") if has("Increase_Vitality_Reduce_Crit_Chance") => {
+            (12, "Share Cauldron Vitality with your dummies")
+        }
+        ("Kintaro", "Hardened Skin")
+            if crate::items::complete(row, "Gain_Armor_From_Talents_Rarity") =>
+        {
+            (16, "Dragon Hide turns extra armor into DMG")
+        }
+        (_, _) if tag("Defense") && has("Defense_To_Damage") => {
+            (10, "Another Defense talent fuels Moonstone")
+        }
+        (_, _) if tag("Shield") && crate::items::complete(row, "Gain_Shield_From_Orbs") => {
+            (12, "Keep Porridge’s +30 DMG active with shields")
+        }
+        (_, _) if talent.scales("Power") && has("Curse_Increase_Power_Damage_And_Cooldown") => {
+            (9, "Build around Nightmare Thorn’s Power burst")
+        }
+        (_, _) if talent.scales("Special") && has("Curse_Increase_Special_Damage_And_Cooldown") => {
+            (9, "Nightmare Ichor adds +100% Special damage")
+        }
+        (_, _) if talent.scales("Special") && has("Damage_Special") => {
+            (6, "Special with Jack of Diamonds")
+        }
+        (_, _) if talent.scales("Power") && has("Damage_Power") => (6, "Power with King of Clubs"),
+        (_, _) if talent.uses("Defense") && has("Reduce_Defensive_CD") => {
+            (6, "Raven Skull shortens Defense cooldown")
+        }
+        (_, _) if talent.uses("Dash") && has("Clear_Dash_Cooldown_On_Defense") => {
+            (7, "Seven-league Boots reset Dash")
+        }
+        (_, _) if heals_heroes(&talent.name) && has("Healing_Effect") => {
+            (6, "Mermaid Tears boosts healing")
+        }
+        _ => return None,
+    })
+}
+
 fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, String)>> {
     let n = row.get("offer_count")?.as_u64()?;
     if !(2..=6).contains(&n) {
         return None;
     }
-    let held: Vec<_> = hero.held(row).collect();
+    let mut held_names = HashSet::new();
+    let held: Vec<_> = hero
+        .held(row)
+        .filter(|t| held_names.insert(&t.name))
+        .collect();
     let focus = crate::combat::focus(row);
     let lifesteal = attack_lifesteal(row);
     let healing_burst = lifesteal && hero.volcanic_shots(row).is_some();
     let rank = hero.rank(row);
+    let mut statuses: HashSet<_> = held
+        .iter()
+        .flat_map(|t| t.applies.iter().map(String::as_str))
+        .collect();
+    if coach::item(row, "Dash_Apply_Vulnerable") {
+        statuses.insert("Vulnerable");
+    }
+    let pearl = crate::items::complete(row, "Primary_Gain_Charge");
     let mut seen = HashSet::new();
     let mut cards = Vec::new();
     for i in 1..=n {
@@ -497,7 +598,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
             || t.partner.is_some()
             || rank.is_some_and(|r| t.rank > r)
             || !seen.insert(&t.name)
-            || held.iter().any(|x| x.name == t.name)
+            || held_names.contains(&t.name)
         {
             return None;
         }
@@ -505,12 +606,25 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
         let mut reason = String::new();
         // Count each supporting talent once, giving the starting choice extra weight.
         for other in &held {
-            if let Some(tag) = t.tags.iter().find(|tag| other.tags.contains(tag)) {
+            let common = t
+                .tags
+                .iter()
+                .find(|tag| other.tags.contains(tag))
+                .or_else(|| t.casts().iter().find(|tag| other.uses(tag)));
+            if let Some(tag) = common {
                 points += if other.stage == 0 { 16 } else { 8 };
                 if reason.is_empty() || other.stage == 0 {
                     reason = format!("{} · {} with {}", hero.name, tag, other.name);
                 }
             }
+        }
+        if let Some((bonus, why)) = inventory_bonus(row, &hero.name, t) {
+            points += bonus;
+            reason = why.into();
+        }
+        if pearl && let Some(status) = t.applies.iter().find(|s| !statuses.contains(s.as_str())) {
+            points += 10;
+            reason = format!("{status} can add 15% Power DMG via Flaming Pearl");
         }
         for (tag, id) in [
             ("Power", "Reduce_Primary_CD"),
@@ -518,7 +632,12 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
             ("Dash", "Reduce_Dash_CD"),
             ("Attack", "Damage_Attack"),
         ] {
-            if t.tags.iter().any(|s| s == tag) && coach::item(row, id) {
+            let helps = if tag == "Attack" {
+                t.scales(tag)
+            } else {
+                t.uses(tag)
+            };
+            if helps && coach::item(row, id) {
                 points += 6;
                 if reason.is_empty() {
                     reason = format!("{tag} with {}", crate::items::name(id));
@@ -529,7 +648,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
             ("Power", "power_cooldown_multiplier"),
             ("Special", "special_cooldown_multiplier"),
         ] {
-            if t.tags.iter().any(|s| s == tag)
+            if t.uses(tag)
                 && row
                     .get(stat)
                     .and_then(|v| v.as_f64())
@@ -541,17 +660,30 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
                 }
             }
         }
-        if let Some(f) = focus.filter(|f| t.stage == 1 && t.tags.iter().any(|tag| tag == f.ability))
-        {
+        if let Some(f) = focus.filter(|f| t.stage == 1 && t.scales(f.ability)) {
             points += u64::from(f.points());
             reason = f.reason();
         }
-        if let Some(combo) = held
+        let mut combos = held
             .iter()
-            .find_map(|other| pairing(&hero.name, &other.name, &t.name))
-        {
-            points += 18;
+            .filter_map(|other| pairs::find(&hero.name, &other.name, &t.name));
+        if let Some(combo) = combos.next() {
+            // A second interaction can break a tie, but is worth less than one rarity tier.
+            points += if combos.next().is_some() { 22 } else { 18 };
             reason = combo.into();
+        }
+        // The extra attacks can delay the explosion when clearing early camps.
+        if hero.name == "Melusine"
+            && row.get("chapter").and_then(|v| v.as_u64()) == Some(0)
+            && held.iter().any(|other| {
+                matches!(
+                    (other.name.as_str(), t.name.as_str()),
+                    ("Enduring Wisp", "Final Burst") | ("Final Burst", "Enduring Wisp")
+                )
+            })
+        {
+            points = points.saturating_sub(6);
+            reason = "Automatic attacks can delay Final Burst".into();
         }
         if lifesteal && grants_attack_speed(&t.name) {
             points += 6;

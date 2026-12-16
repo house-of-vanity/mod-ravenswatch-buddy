@@ -1,9 +1,7 @@
+mod synergy;
 use crate::inventory::{Catalog, Item};
 use crate::melodies::Melody;
-use crate::{
-    Result,
-    coach::{Row, owned},
-};
+use crate::{Result, coach::Row};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -159,6 +157,7 @@ fn resolve(label: &str) -> Option<&'static str> {
 pub struct Pick {
     pub id: &'static str,
     pub reason: String,
+    pub contextual: bool,
     score: u8,
 }
 
@@ -209,7 +208,19 @@ fn collection_bonus(id: &str) -> Option<&'static str> {
     })
 }
 
+pub(crate) fn complete(row: &Row, id: &str) -> bool {
+    let count = row
+        .get("item_stacks")
+        .and_then(|s| s.get(id))
+        .and_then(|v| v.as_u64());
+    catalog_item(id)
+        .and_then(|i| set_size(&i.rarity, Melody::LuckyHans.completed(row)))
+        .is_some_and(|needed| count.is_some_and(|n| n >= needed))
+}
+
 struct Build<'a> {
+    skills: Vec<&'static str>,
+    defense_count: usize,
     row: &'a Row,
     stacks: Option<&'a Row>,
     doubled: Vec<String>,
@@ -232,6 +243,10 @@ struct Build<'a> {
     dash: bool,
     power: bool,
     special: bool,
+    power_damage: bool,
+    special_damage: bool,
+    statuses: HashSet<&'static str>,
+    piper_field_only: bool,
     fragile: bool,
     stars: Option<u64>,
     power_reduced: bool,
@@ -245,12 +260,7 @@ impl<'a> Build<'a> {
     fn from(row: &'a Row) -> Self {
         let hero = crate::heroes::identify(row);
         let volcanic_shots = hero.and_then(|hero| hero.volcanic_shots(row));
-        let affinity = hero
-            .filter(|hero| hero.name != "Pied Piper")
-            .map(|hero| hero.affinities(row))
-            .unwrap_or_default();
-        let skills = owned(row);
-        let has = |names: &[&str]| names.iter().any(|n| skills.contains(n));
+        let affinity = crate::heroes::affinities(row, hero);
         let n = |s: &str| row.get(s).and_then(|v| v.as_f64());
         let low = matches!((n("hp"),n("max_hp")),(Some(h),Some(m)) if m>0. && h/m<0.4);
         let talents = row
@@ -297,6 +307,13 @@ impl<'a> Build<'a> {
             Vec::new()
         };
         Self {
+            piper_field_only: !focus.is_some_and(|f| f.ability == "Special")
+                && hero.is_some_and(|h| h.name == "Pied Piper")
+                && !affinity.damage.contains("Special")
+                && talents == Some(affinity.names.len() as u64)
+                && !affinity.names.is_empty(),
+            skills: affinity.names,
+            defense_count: affinity.defense_count,
             lucky,
             wind: Melody::GooseGirl.completed(row),
             fast: Melody::Tortoise.completed(row),
@@ -348,27 +365,20 @@ impl<'a> Build<'a> {
                     .count()
                 }),
             volcanic_shots,
-            speed_talent: hero.is_some_and(|h| h.attack_speed_talent(row)),
+            speed_talent: affinity.speed_talent,
             healing_burst: volcanic_shots.is_some() && crate::heroes::attack_lifesteal(row),
-            attack: affinity.contains("Attack") || has(&["Ghost Notes", "Chorus", "Low Notes"]),
-            dash: affinity.contains("Dash") || has(&["Spinning Solo", "Music of the Spheres"]),
-            power: affinity.contains("Power")
-                || has(&["Virtuoso", "Quintuplets", "Extra Measure", "Spinning Solo"]),
-            special: affinity.contains("Special")
-                || has(&["Chorus", "Grand Finale", "Acoustic Pulses"]),
+            attack: affinity.damage.contains("Attack"),
+            dash: affinity.casts.contains("Dash"),
+            power: affinity.casts.contains("Power"),
+            special: affinity.casts.contains("Special"),
+            power_damage: affinity.damage.contains("Power"),
+            special_damage: affinity.damage.contains("Special"),
+            statuses: affinity.statuses,
             fragile: low || n("revives").is_some_and(|v| v <= 1.),
             power_reduced: n("power_cooldown_multiplier").is_some_and(|v| v > 0. && v < 1.),
             special_reduced: n("special_cooldown_multiplier").is_some_and(|v| v > 0. && v < 1.),
-            defense: affinity.contains("Defense")
-                || has(&[
-                    "Perfect Harmony",
-                    "Extra Measure",
-                    "Explosive Blast",
-                    "Invasive Blast",
-                ]),
-            crit: affinity.contains("Crit")
-                || has(&["Spinning Solo"])
-                || n("crit_chance").is_some_and(|v| v > 0.25),
+            defense: affinity.casts.contains("Defense"),
+            crit: affinity.crit || n("crit_chance").is_some_and(|v| v > 0.25),
             stars: row.get("rerolls").and_then(|v| v.as_u64()),
         }
     }
@@ -471,12 +481,12 @@ impl<'a> Build<'a> {
                 "Defense heals nearby heroes in combat",
             ),
             "Curse_Increase_Power_Damage_And_Cooldown" => (
-                if self.power { 83 } else { 36 },
-                "Double Power damage, +50% cooldown",
+                if self.power_damage { 83 } else { 36 },
+                "+100% Power damage, +50% cooldown",
             ),
             "Curse_Increase_Special_Damage_And_Cooldown" => (
-                if self.special { 83 } else { 36 },
-                "Double Special damage, +50% cooldown",
+                if self.special_damage { 83 } else { 36 },
+                "+100% Special damage, +50% cooldown",
             ),
             "Charge_To_Damage" => (
                 if self.extra_charges { 78 } else { 32 },
@@ -526,6 +536,43 @@ impl<'a> Build<'a> {
                 if self.dash && !self.fragile { 76 } else { 31 },
                 "Intangible Dash, take 15% more damage",
             ),
+            "Power_Up_Heal" | "Power_Up_Sandman_Minor_Heal" => {
+                let hp = self.row.get("hp")?.as_f64()?;
+                let max = self.row.get("max_hp")?.as_f64()?;
+                if max <= 0. || hp <= 0. {
+                    return None;
+                }
+                if hp >= max {
+                    (0, "Already at full health")
+                } else if hp / max < 0.4 {
+                    (100, "Recover from critical health")
+                } else if hp / max < 0.7 {
+                    (82, "Recover missing health")
+                } else {
+                    (32, "Little health missing")
+                }
+            }
+            "Power_Up_Sandman_Minor_Shield" => (
+                if self.fragile { 98 } else { 60 },
+                "Shield for 25% of max HP",
+            ),
+            "Power_Up_Sandman_Minor_Strength" => (79, "Strength for five minutes"),
+            "Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary"
+            | "Power_Up_Sandman_Medium_Upgrade_2_Talent" => {
+                let n = self.upgradeable?;
+                if n == 0 {
+                    (0, "No upgradeable talents")
+                } else if id.ends_with("Legendary") {
+                    (87, "Raise a talent to Legendary")
+                } else if n == 1 {
+                    (53, "Only one talent can improve")
+                } else {
+                    (84, "Upgrade two random talents")
+                }
+            }
+            _ if id.starts_with("Power_Up_Sandman_") && id.contains("Duplicate") => {
+                self.shaping(id)?
+            }
             "Power_Up_Armor" => (if self.fragile { 95 } else { 61 }, "Increase armor"),
             "Ultimate_Gain_Charge" => (76, "Save an extra Ultimate charge"),
             "Clear_Dash_Cooldown_On_Defense" => (
@@ -553,9 +600,12 @@ impl<'a> Build<'a> {
             }
             "Damage_Attack" if self.attack => (94, "Boost Attack damage for your build"),
             "Damage_Attack" => (64, "Increase Attack damage"),
-            "Damage_Power" => (if self.power { 92 } else { 62 }, "Strengthen Power hits"),
+            "Damage_Power" => (
+                if self.power_damage { 92 } else { 62 },
+                "Strengthen Power hits",
+            ),
             "Damage_Special" => (
-                if self.special { 90 } else { 60 },
+                if self.special_damage { 90 } else { 60 },
                 "Strengthen Special hits",
             ),
             "Reduce_Primary_CD" => (
@@ -768,6 +818,23 @@ impl<'a> Build<'a> {
                 explanation = focus.reason();
             }
         }
+        let mut contextual = false;
+        if let Some((score, why)) = self.damage_reward(id) {
+            points = score;
+            explanation = why;
+            contextual = true;
+        }
+        if let Some((floor, why)) = self.synergy(id)
+            && floor >= points
+        {
+            contextual = true;
+            points = floor;
+            explanation = why;
+        }
+        if let Some((limit, why)) = self.conflict(id) {
+            points = points.min(limit);
+            explanation = why.into();
+        }
         let doubled = self.doubled.iter().any(|offer| offer == id);
         let copies = if doubled { 2 } else { 1 };
         if let Some(count) = self
@@ -798,6 +865,7 @@ impl<'a> Build<'a> {
             id,
             score: points,
             reason: explanation,
+            contextual,
         })
     }
 }
@@ -824,9 +892,9 @@ pub fn single(row: &Row, id: &str) -> Option<(&'static str, String)> {
 pub fn coverage() {
     let empty = Row::new();
     let base = Build::from(&empty);
-    let mut row = Row::new();
-    row.insert("active_items".into(), "".into());
-    let known = Build::from(&row);
+    let example = serde_json::json!({"active_items":"Damage_Attack","item_stacks":{"Damage_Attack":1},
+        "hp":50,"max_hp":100,"talent_count":1,"talent_tiers":"AttackBurst=0"});
+    let known = Build::from(example.as_object().unwrap());
     for rarity in ["Common", "Rare", "Epic", "Legendary", "Cursed", "Powerups"] {
         let mut missing = vec![];
         let mut conditional = vec![];
@@ -841,7 +909,9 @@ pub fn coverage() {
         }
         println!("{rarity}: {}/{total} rules", total - missing.len());
         if !conditional.is_empty() {
-            println!("  Requires inventory: {}", conditional.join(", "));
+            conditional.sort_unstable();
+            conditional.dedup();
+            println!("  Requires run data: {}", conditional.join(", "));
         }
         if !missing.is_empty() {
             println!("  Unranked: {}", missing.join(", "));
