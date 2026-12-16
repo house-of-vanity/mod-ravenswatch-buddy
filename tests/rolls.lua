@@ -118,3 +118,34 @@ local recovered = paused(0)
 assert(recovered.stock_probe == "Healing_Effect|Reduce_All_DS_Price|Dash_Crit_Chance")
 assert(recovered.stock_sources == "owner_resource|owner_resource|owner_resource")
 assert(paused(0).stock_probe == recovered.stock_probe)
+
+-- Paused chest: only the publisher ticks after a free roll. The next
+-- gameplay callback may still see this set while charging for a paid roll.
+local chest = {}
+local function tick(stars)
+    now = now + 1
+    local row = {selection_kind="item_or_reward", selection_screen="SelectionMenu",
+        item_menu=1, selection_serial=230, rerolls=stars}
+    offers.attach(row, chest)
+    return row
+end
+cards = {1,2,3}
+offers.sample("SelectionMenu",230,4,menu)
+assert(tick(4).stock_probe == "Damage_Per_Vitality|Dash_Crit_Chance|Healing_Effect")
+cards = {4,2,1}
+assert(not tick(4).stock_probe)
+assert(tick(4).stock_probe == "Reduce_All_DS_Price|Dash_Crit_Chance|Damage_Per_Vitality")
+offers.sample("SelectionMenu",230,3)
+assert(not tick(3).stock_probe)
+cards = {3,1,2}
+assert(not tick(3).stock_probe)
+assert(tick(3).stock_probe == "Healing_Effect|Damage_Per_Vitality|Dash_Crit_Chance")
+
+-- Even if the paid roll sampled the previous set before the publisher
+-- noticed the free roll, a later paused sample must still catch up.
+cards = {4,2,1}
+offers.sample("SelectionMenu",230,2)
+tick(2)
+cards = {2,3,4}
+assert(not tick(2).stock_probe)
+assert(tick(2).stock_probe == "Dash_Crit_Chance|Healing_Effect|Reduce_All_DS_Price")

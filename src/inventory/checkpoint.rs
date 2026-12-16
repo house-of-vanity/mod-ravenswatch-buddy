@@ -9,6 +9,7 @@ pub struct Checkpoint {
     level: u32,
     shards: u32,
     items: Value,
+    damage: Option<Value>,
     unknown_melody: bool,
 }
 
@@ -36,6 +37,41 @@ fn hero_key(name: &str) -> String {
     name.trim_start_matches("The ")
         .replace([' ', '_', '-'], "")
         .to_ascii_lowercase()
+}
+
+// Score fields follow the result page order, starting with Dash and Trait.
+fn saved_damage(score: &[u8]) -> Option<Value> {
+    if word(score.get(24..)?)? != 10 {
+        return None;
+    }
+    let mut amounts = [0.; 9];
+    for (n, bytes) in amounts
+        .iter_mut()
+        .zip(score.get(28..64)?.as_chunks::<4>().0)
+    {
+        *n = f64::from(f32::from_le_bytes(*bytes));
+        if !n.is_finite() || *n < 0. {
+            return None;
+        }
+    }
+    let [
+        total,
+        dash,
+        trait_damage,
+        attack,
+        power,
+        special,
+        defense,
+        ultimate,
+        other,
+    ] = amounts;
+    if total < 1. || (amounts[1..].iter().sum::<f64>() - total).abs() > total * 0.0001 {
+        return None;
+    }
+    Some(
+        json!({"total":total,"attack":attack,"power":power,"special":special,
+        "defense":defense,"ultimate":ultimate,"other":other,"dash":dash,"trait":trait_damage}),
+    )
 }
 
 impl Checkpoint {
@@ -108,6 +144,7 @@ impl Checkpoint {
             level,
             shards: shards as u32,
             items: Value::Object(items),
+            damage: saved_damage(score),
             unknown_melody,
         })
     }
@@ -142,9 +179,16 @@ impl Checkpoint {
             return false;
         }
         if let Some(recorded) = row.get("checkpoint_items") {
-            return recorded == &self.items;
+            if recorded != &self.items {
+                return false;
+            }
+        } else {
+            row.insert("checkpoint_items".into(), self.items.clone());
         }
-        row.insert("checkpoint_items".into(), self.items.clone());
+        if let Some(damage) = &self.damage {
+            row.entry("checkpoint_damage")
+                .or_insert_with(|| damage.clone());
+        }
         if self.unknown_melody {
             row.insert("melody_seen".into(), true.into());
         }
@@ -156,6 +200,24 @@ impl Checkpoint {
 mod tests {
     use super::*;
     use crate::grants;
+
+    #[test]
+    fn score_damage_requires_consistent_finite_totals() {
+        let mut b = vec![0; 24];
+        b.extend(10u32.to_le_bytes());
+        for v in [100f32, 1., 2., 70., 20., 0., 0., 0., 7.] {
+            b.extend(v.to_le_bytes());
+        }
+        let d = saved_damage(&b).unwrap();
+        assert_eq!(d["attack"], 70.);
+        assert_eq!(d["dash"], 1.);
+        assert_eq!(d["trait"], 2.);
+        assert!(saved_damage(&b[..60]).is_none());
+        for invalid in [f32::NAN, -2., 90.] {
+            b[40..44].copy_from_slice(&invalid.to_le_bytes());
+            assert!(saved_damage(&b).is_none());
+        }
+    }
 
     fn profile() -> Vec<u8> {
         fn number(b: &mut Vec<u8>, n: u32) {

@@ -112,7 +112,7 @@ pub(crate) fn check(game: &Path) -> Result<()> {
         .values()
         .filter(|(p, _)| load_texture(p).is_some())
         .count();
-    println!("{decoded}/{total} item, talent and reward icons decoded");
+    println!("{decoded}/{total} item, talent, ability and reward icons decoded");
     if decoded != total || icons.bonus.is_none() || icons.astral.is_none() {
         return Err("Some icons are unavailable".into());
     }
@@ -120,7 +120,7 @@ pub(crate) fn check(game: &Path) -> Result<()> {
 }
 
 fn load_texture(path: &Path) -> Option<RgbaImage> {
-    if std::fs::metadata(path).ok()?.len() > 256 * 256 + 200 {
+    if std::fs::metadata(path).ok()?.len() > 384 * 384 + 200 {
         return None;
     }
     decode(&std::fs::read(path).ok()?)
@@ -133,7 +133,7 @@ fn decode(data: &[u8]) -> Option<RgbaImage> {
         return None;
     }
     let w = word(137)?;
-    if !matches!(w, 128 | 132 | 164 | 192 | 232 | 256) || word(141)? != w {
+    if !matches!(w, 40 | 128 | 132 | 164 | 192 | 232 | 256 | 384) || word(141)? != w {
         return None;
     }
     let stride = match word(149)? {
@@ -221,6 +221,8 @@ mod tests {
     fn reads_single_mip_bc1_and_bc3_and_rejects_bad_headers() {
         for (format, stride, w) in [
             (4u32, 8, 128u32),
+            (5, 16, 40),
+            (4, 8, 384),
             (5, 16, 128),
             (5, 16, 132),
             (5, 16, 164),

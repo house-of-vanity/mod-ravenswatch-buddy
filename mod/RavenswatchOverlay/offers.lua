@@ -202,10 +202,16 @@ local function check_roll(row, menu)
     local function changed(value, origins)
         return value and origins and not value:find("[?;]") and value ~= menu.previous_ids
     end
-    if menu.waiting and not changed(ids, row.stock_sources) and menu.retries < 8
+    -- A paused free roll may only run the publisher. Recheck at most
+    -- once a second unless confirming a change or recovering a paid roll.
+    local now = os.time()
+    local polling = menu.previous_ids and (menu.retry_ids or menu.last_check ~= now)
+    local recovering = menu.waiting and menu.retries < 8
+    if (polling or recovering) and not changed(ids, row.stock_sources)
         and row.selection_screen == "SelectionMenu" and row.item_menu == 1
         and row.skill_menu ~= 1 and not row.stock_probe_error and row.selection_serial then
-        menu.retries = menu.retries + 1
+        menu.last_check = now
+        if recovering then menu.retries = menu.retries + 1 end
         local ok, fresh, tokens, origins, detail, links = pcall(retry_roll)
         if ok and changed(fresh, origins) and menu.previous_ids
             and select(2, fresh:gsub("|", "")) == select(2, menu.previous_ids:gsub("|", "")) then
@@ -224,9 +230,10 @@ local function check_roll(row, menu)
         end
     end
     if changed(ids, row.stock_sources) then
-        menu.previous_ids, menu.waiting = ids, false
+        menu.previous_ids, menu.waiting, menu.retry_ids = ids, false, nil
+        menu.last_check = now
     end
-    if menu.waiting then
+    if menu.waiting or menu.retry_ids then
         row.stock_probe, row.stock_labels, row.stock_sources, row.stock_runtime = nil, nil, nil, nil
         row.stock_probe_status = "awaiting_reroll"
     end

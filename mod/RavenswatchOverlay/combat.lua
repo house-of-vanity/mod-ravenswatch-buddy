@@ -49,7 +49,19 @@ if ok and enabled then
         window, next_hit = {}, 1
         counters = {combat_run=run}
     end)
-    R.on("run:end", function() counters, window = nil, nil end)
+    R.on("run:end", function()
+        if counters and R.log then
+            local totals = {}
+            for kind in pairs(kinds) do
+                local n = counters["enemy_damage_" .. kind]
+                if n then totals[#totals + 1] = string.format("%s=%.2f", kind, n) end
+            end
+            table.sort(totals)
+            R.log("[buddy] session enemy damage", table.concat(totals, " "),
+                "scenery", counters.scenery_damage or 0, "unknown", counters.unknown_target_damage or 0)
+        end
+        counters, window = nil, nil
+    end)
 end
 
 function M.attach(row)

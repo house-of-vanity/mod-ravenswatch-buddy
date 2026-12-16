@@ -15,9 +15,11 @@ The overlay sits above the minimap and shifts up as needed. In Game Mode, clicks
 
 Buddy loads icons from your local game files when available. Run `./ravenswatch-buddy icon-check "/path/to/Ravenswatch"` to check icon support.
 
-Headings use [Germania One](data/germania-one/OFL.txt). To use your own body font, prefix Steam launch options with `RW_BUDDY_FONT="/path/to/font.otf"`.
+The panel shows the top three sources of enemy damage. It shows only the leader during selections. “Since resume” means earlier damage could not be verified.
 
-After at least 40 enemy hits and 1,000 damage, Buddy can favor talents and items that support your strongest recent ability. Percentages use up to 100 recent enemy hits. Buddy also adjusts collection sizes when it observes Lucky Hans complete.
+The overlay uses [Germania One](data/germania-one/OFL.txt). To customize the font for suggestion explanations, prefix Steam launch options with `RW_BUDDY_FONT="/path/to/font.otf"`.
+
+After at least 40 enemy hits and 1,000 damage, Buddy can favor talents and items that support your strongest recent ability. Suggestion explanations use up to 100 recent enemy hits. Buddy also adjusts collection sizes when it observes Lucky Hans complete.
 
 ## Hero rank
 
@@ -34,7 +36,7 @@ Prefix the Steam launch options with `RW_BUDDY_RECORD=1` to save run history. Re
 - `./ravenswatch-buddy history <recording.jsonl>` lists picks, purchases, and encounters.
 - `./ravenswatch-buddy choices <recording.jsonl>` shows offers and rerolls. Add `--advice` to recalculate suggestions. For an older recording that starts at a checkpoint, add `--checkpoint <Profile_1.ob>` with the matching save. Shop pools may include hidden items.
 - `./ravenswatch-buddy coverage <recording.jsonl>` lists menu openings, missing offers and later outcomes.
-- `./ravenswatch-buddy damage <recording.jsonl>` shows damage by ability and each ability’s share of confirmed enemy damage. Hits can include multiple targets per cast.
+- `./ravenswatch-buddy damage <recording.jsonl>` shows damage by ability and each ability’s share of confirmed enemy damage. Hits can include multiple targets per cast. For resumed runs, Buddy also reports full-run enemy damage when the checkpoint and game totals agree. Use `--checkpoint <Profile_1.ob>` with a matching save for older recordings that include resume details.
 - `./ravenswatch-buddy audit <recording.jsonl>` checks offers and estimated prices against recorded picks and purchases.
 
 ## Build from source

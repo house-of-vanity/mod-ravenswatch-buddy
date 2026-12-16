@@ -85,7 +85,12 @@ enum Command {
     /// Count captured menu openings and separate early evidence from outcomes.
     Coverage { input: PathBuf },
     /// Summarize local damage by ability for each observed run.
-    Damage { input: PathBuf },
+    Damage {
+        input: PathBuf,
+        /// Match a resumed recording to a saved profile.
+        #[arg(long)]
+        checkpoint: Option<PathBuf>,
+    },
     /// Compare offers and estimated shop prices with recorded outcomes.
     Audit { input: PathBuf },
     /// Print the current telemetry status and any fresh hero data.
@@ -279,9 +284,15 @@ fn run() -> Result<()> {
         Command::Coverage { input } => {
             coverage::run(BufReader::new(File::open(input)?), io::stdout().lock())?
         }
-        Command::Damage { input } => {
-            combat::run(BufReader::new(File::open(input)?), io::stdout().lock())?
-        }
+        Command::Damage { input, checkpoint } => combat::run(
+            BufReader::new(File::open(input)?),
+            io::stdout().lock(),
+            checkpoint
+                .as_deref()
+                .map(inventory::Checkpoint::read)
+                .transpose()?
+                .as_ref(),
+        )?,
         Command::Audit { input } => {
             audit::run(BufReader::new(File::open(input)?), io::stdout().lock())?
         }

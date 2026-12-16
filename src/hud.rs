@@ -8,7 +8,9 @@ use std::path::Path;
 use typography::Fonts;
 
 mod cards;
+mod damage;
 mod icons;
+mod parchment;
 #[cfg(any(test, target_os = "linux"))]
 mod placement;
 mod typography;
@@ -16,8 +18,10 @@ mod typography;
 mod x11;
 pub(crate) use icons::check as check_icons;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 struct Panel {
+    banner: bool,
+    damage: Option<damage::Breakdown>,
     rarities: Vec<(&'static str, &'static str)>,
     bonuses: Vec<(String, String)>,
     pair: Option<[coach::Card; 2]>,
@@ -112,6 +116,29 @@ impl Panel {
         let Snapshot::Fresh(row) = snapshot else {
             return None;
         };
+        if let Some(status) = row.get("buddy_status") {
+            let (title, detail) = match status.as_str()? {
+                "victory" => ("Victory", "Reverie is safe. Well played!"),
+                "defeat" => ("Defeat", "The Ravenswatch will rise again."),
+                "finished" => ("Run complete", ""),
+                "ready" => ("Ravenswatch Buddy", "Ready for your next run."),
+                _ => return None,
+            };
+            return Some(Self {
+                banner: true,
+                title: title.into(),
+                detail: detail.into(),
+                ..Self::default()
+            });
+        }
+        let mut panel = Self::content(snapshot)?;
+        panel.damage = damage::Breakdown::read(row);
+        Some(panel)
+    }
+    fn content(snapshot: &Snapshot) -> Option<Self> {
+        let Snapshot::Fresh(row) = snapshot else {
+            return None;
+        };
         let skills = coach::owned(row);
         let hero = crate::heroes::identify(row)
             .map(|h| h.name.clone())
@@ -142,6 +169,8 @@ impl Panel {
         if let Some(advice) = recommendation {
             return Some(Self {
                 rarities: rarities(row),
+                banner: false,
+                damage: None,
                 bonuses: bonuses(row),
                 pair: advice.pair,
                 hero,
@@ -165,6 +194,8 @@ impl Panel {
             if !targets.is_empty() {
                 return Some(Self {
                     rarities: Vec::new(),
+                    banner: false,
+                    damage: None,
                     bonuses: bonuses(row),
                     pair: None,
                     hero,
@@ -180,6 +211,8 @@ impl Panel {
             let detail = format!("{}  /  {}", pair[0].name, pair[1].name);
             return Some(Self {
                 rarities: rarities(row),
+                banner: false,
+                damage: None,
                 bonuses: bonuses(row),
                 pair: Some(pair),
                 hero,
@@ -196,6 +229,8 @@ impl Panel {
         {
             return Some(Self {
                 rarities: Vec::new(),
+                banner: false,
+                damage: None,
                 bonuses: bonuses(row),
                 pair: None,
                 hero,
@@ -218,6 +253,8 @@ impl Panel {
         };
         Some(Self {
             rarities: Vec::new(),
+            banner: false,
+            damage: None,
             bonuses: bonuses(row),
             pair: None,
             hero,
@@ -231,7 +268,7 @@ impl Panel {
 }
 
 pub(crate) fn advice(snapshot: &Snapshot) -> Option<(String, String)> {
-    let panel = Panel::from(snapshot)?;
+    let panel = Panel::content(snapshot)?;
     panel.highlight.then_some((panel.title, panel.detail))
 }
 
@@ -242,9 +279,9 @@ pub struct Renderer {
 }
 
 type Color = [u8; 3];
-const WHITE: Color = [246, 245, 239];
-const MUTED: Color = [183, 193, 206];
-const GOLD: Color = [255, 207, 122];
+const WHITE: Color = [255, 244, 217];
+const MUTED: Color = [232, 217, 188];
+const GOLD: Color = [255, 222, 159];
 const MINT: Color = [116, 230, 193];
 const BACKGROUND_ALPHA: u8 = 204; // 80% opacity.
 
@@ -269,13 +306,6 @@ impl Renderer {
         (self.px(cards::MAX_SIZE.0), self.px(cards::MAX_SIZE.1))
     }
 
-    fn span(&self, (w, h): (u32, u32), y: u32) -> std::ops::Range<u32> {
-        let r = self.px(10);
-        let dy = r.saturating_sub(y.min(h - 1 - y) + 1);
-        let inset = r - ((r * r - dy * dy) as f32).sqrt() as u32;
-        inset..w - inset
-    }
-
     fn px(&self, n: u32) -> u32 {
         (n as f32 * self.scale).round() as u32
     }
@@ -287,55 +317,53 @@ impl Renderer {
         self.fonts.heading(self.scale)
     }
 
-    fn frame(&self, panel: &Panel, width: u32, body: u32) -> RgbaImage {
-        let height = panel.info_height() + body;
-        let divider = self.px(panel.info_height());
-        let header = self.px(panel.chapter_height());
-        let (w, h) = (self.px(width), self.px(height));
-        let mut img = RgbaImage::new(w, h);
-        for y in 0..h {
-            let span = self.span((w, h), y);
-            let above = self.span((w, h), y.saturating_sub(1));
-            let below = self.span((w, h), (y + 1).min(h - 1));
-            for x in span.clone() {
-                let edge = y == 0
-                    || y == h - 1
-                    || x == span.start
-                    || x + 1 == span.end
-                    || !above.contains(&x)
-                    || !below.contains(&x);
-                let color = if edge {
-                    [66, 81, 101]
-                } else if y == divider && body > 0 {
-                    [59, 72, 89]
-                } else if (header..self.px(panel.chapter_height() + cards::HERO_HEIGHT))
-                    .contains(&y)
-                {
-                    [30, 40, 56]
-                } else if y >= header && y < divider {
-                    [23, 32, 46]
-                } else {
-                    [15, 22, 34]
-                };
-                let [r, g, b] = color;
-                let alpha = if edge || (y == divider && body > 0) {
-                    255
-                } else {
-                    BACKGROUND_ALPHA
-                };
-                img.put_pixel(x, y, Rgba([r, g, b, alpha]));
-            }
+    fn divider(&self, img: &mut RgbaImage, y: u32) {
+        let inset = self.px(cards::INSET);
+        for x in inset..img.width() - inset {
+            img.put_pixel(x, self.px(y), Rgba([166, 139, 92, 255]));
+        }
+    }
+
+    fn detail_face(&self, highlight: bool) -> typography::Face<'_> {
+        if highlight {
+            self.body()
+        } else {
+            self.heading()
+        }
+    }
+
+    fn frame(&mut self, panel: &Panel, width: u32, body: u32) -> RgbaImage {
+        let mut img = self.background(width, panel.info_height() + body);
+        if body > 0 {
+            self.divider(&mut img, panel.info_height());
         }
         self.info(&mut img, panel, width);
+        if let Some(damage) = &panel.damage {
+            self.draw_damage(&mut img, panel, damage, width);
+        }
         img
     }
 
     fn draw(&mut self, panel: &Panel) -> RgbaImage {
+        if panel.banner {
+            let font = self.heading();
+            let width = font
+                .measure(&panel.title, 21.)
+                .max(font.measure(&panel.detail, 13.))
+                .ceil() as u32
+                + 2 * cards::INSET;
+            let mut img = self.background(width, if panel.detail.is_empty() { 42 } else { 63 });
+            font.centered(&mut img, (width / 2, 28), 21., GOLD, &panel.title);
+            if !panel.detail.is_empty() {
+                font.centered(&mut img, (width / 2, 49), 13., WHITE, &panel.detail);
+            }
+            return img;
+        }
         if let Some(cards) = self.cards(panel) {
             return cards;
         }
         if panel.title.is_empty() {
-            return self.frame(panel, cards::COLUMN, 0);
+            return self.frame(panel, self.info_width(panel), 0);
         }
         let accent = if panel.highlight { GOLD } else { MINT };
         let (tag, title) = panel
@@ -345,20 +373,36 @@ impl Renderer {
         let show_tag = !tag.is_empty() && tag != panel.hero;
         let top = panel.info_height();
         let offset = if show_tag { cards::HEADER } else { 0 };
-        let mut img = self.frame(panel, 332, 56 + offset);
+        let x = cards::INSET;
+        let caption = if show_tag {
+            tag.to_uppercase()
+        } else {
+            String::new()
+        };
+        let content = self
+            .heading()
+            .measure(title, 18.)
+            .max(self.heading().measure(&caption, 13.))
+            .max(
+                self.detail_face(panel.highlight)
+                    .measure(&panel.detail, 13.),
+            )
+            .ceil() as u32;
+        let outer = self.info_width(panel).max(content.min(304) + 2 * x);
+        let width = outer - 2 * x;
+        let mut img = self.frame(panel, outer, 56 + offset);
         if show_tag {
             self.heading()
-                .centered(&mut img, (166, top + 19), 13., accent, &tag.to_uppercase());
+                .centered(&mut img, (outer / 2, top + 19), 13., accent, &caption);
         }
         let y = top + offset;
-        let x = 14;
-        let width = 304;
-        let wrap = if self.body().measure(&panel.detail, 11.5) > width as f32 {
+        let detail = self.detail_face(panel.highlight);
+        let wrap = if detail.measure(&panel.detail, 11.5) > width as f32 {
             panel
                 .detail
                 .match_indices(' ')
                 .map(|(i, _)| panel.detail.split_at(i))
-                .take_while(|(left, _)| self.body().measure(left, 11.5) <= width as f32)
+                .take_while(|(left, _)| detail.measure(left, 11.5) <= width as f32)
                 .last()
         } else {
             None
@@ -373,15 +417,14 @@ impl Renderer {
         self.heading().text(
             &mut img,
             (x, baseline),
-            318 - x,
+            width,
             18.,
             if panel.highlight { GOLD } else { WHITE },
             title,
         );
         if let Some((first, second)) = wrap {
-            self.body()
-                .text(&mut img, (x, y + 34), width, 11.5, MUTED, first);
-            self.body().text(
+            detail.text(&mut img, (x, y + 34), width, 11.5, MUTED, first);
+            detail.text(
                 &mut img,
                 (x, y + 48),
                 width,
@@ -390,8 +433,7 @@ impl Renderer {
                 second.trim_start(),
             );
         } else {
-            self.body()
-                .text(&mut img, (x, y + 44), width, 13., MUTED, &panel.detail);
+            detail.text(&mut img, (x, y + 44), width, 13., MUTED, &panel.detail);
         }
         img
     }
@@ -427,6 +469,39 @@ pub use x11::run;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn equal_picks_fit_content_and_share_divider_margins() {
+        let row = serde_json::json!({"hero_name":"Sun Wukong","hero_rank":4,"chapter":0,"dealt_power":1176});
+        let mut panel = Panel::from(&Snapshot::Fresh(row.as_object().unwrap().clone())).unwrap();
+        panel.title = "Talent selection · Equal scores".into();
+        panel.pair = Some([
+            coach::Card::new("Airbender", "Power talent"),
+            coach::Card::new("Ringing Beads", "Attack talent"),
+        ]);
+        let font =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("data/germania-one/GermaniaOne-Regular.ttf");
+        for width in [1280, 1920, 3840] {
+            let mut r = Renderer::new(width, Some(&font)).unwrap();
+            let img = r.draw(&panel);
+            assert!(img.width() < r.px(cards::MAX_SIZE.0));
+            let inset = r.px(cards::INSET);
+            for y in [panel.base_height(), panel.info_height()] {
+                let line = img.rows().nth(r.px(y) as usize).unwrap();
+                let opaque: Vec<_> = line
+                    .enumerate()
+                    .filter_map(|(i, p)| (p[3] == 255).then_some(i as u32))
+                    .collect();
+                assert_eq!(opaque, (inset..img.width() - inset).collect::<Vec<_>>());
+            }
+            assert!(
+                img.rows()
+                    .take(r.px(8) as usize)
+                    .flatten()
+                    .all(|p| p[3] <= BACKGROUND_ALPHA)
+            );
+        }
+    }
+
     #[test]
     fn only_rank_verified_open_chests() {
         let mut row = serde_json::json!({
@@ -672,6 +747,23 @@ mod tests {
         assert!(pick.title.contains("Grand Finale"));
         row["skill_menu"] = 0.into();
         assert!(panel(&row).title.is_empty());
+    }
+
+    #[test]
+    fn result_banners_replace_run_data_without_becoming_advice() {
+        for (status, title) in [
+            ("victory", "Victory"),
+            ("defeat", "Defeat"),
+            ("finished", "Run complete"),
+            ("ready", "Ravenswatch Buddy"),
+        ] {
+            let row = serde_json::json!({"buddy_status":status,"chapter":2,"dealt_power":9000,"hero_name":"Merlin"});
+            let snap = Snapshot::Fresh(row.as_object().unwrap().clone());
+            let panel = Panel::from(&snap).unwrap();
+            assert!(panel.banner && panel.chapter.is_none() && panel.damage.is_none());
+            assert_eq!(panel.title, title);
+            assert!(advice(&snap).is_none());
+        }
     }
 
     #[test]

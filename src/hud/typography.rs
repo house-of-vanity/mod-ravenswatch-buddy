@@ -6,7 +6,6 @@ use std::path::Path;
 pub(super) struct Fonts {
     heading: Font,
     body: Option<Font>,
-    bold: Option<Font>,
     fallback: Font,
 }
 
@@ -45,13 +44,6 @@ impl Fonts {
                     .ok()
             })
         };
-        let bold = explicit
-            .or_else(|| optional.as_deref().map(Path::new))
-            .or(system)
-            .and_then(|path| {
-                let stem = path.file_stem()?.to_str()?.trim_end_matches("-Regular");
-                read(&path.with_file_name(format!("{stem}-Bold.ttf"))).ok()
-            });
         let fallback = match system {
             Some(p) => read(p)?,
             None => body.take().ok_or("Install DejaVu Sans or specify --font")?,
@@ -59,7 +51,6 @@ impl Fonts {
         Ok(Self {
             heading,
             body,
-            bold,
             fallback,
         })
     }
@@ -69,13 +60,6 @@ impl Fonts {
             fallback: &self.fallback,
             scale,
         }
-    }
-    pub fn bold(&self, scale: f32) -> Face<'_> {
-        let mut face = self.body(scale);
-        if let Some(font) = &self.bold {
-            face.primary = font;
-        }
-        face
     }
     pub fn heading(&self, scale: f32) -> Face<'_> {
         Face {

@@ -1,5 +1,6 @@
 local R = require "rsmm"
 local combat = require "combat"
+local results = require "results"
 local M = {}
 local registrations = {}
 local saw_menu = false
@@ -52,6 +53,8 @@ end
 local stats = {}
 function M.refresh_records()
     for _, name in ipairs(game_values) do R.game.get(name) end
+    if R.game.get("is_in_victory_sequence") == 1 then results.signal("victory") end
+    if R.game.get("is_in_defeat_sequence") == 1 then results.signal("defeat") end
     stats = {}
     if R.run.playing() and R.entity.hero() then
         for _, name in ipairs(tracked_stats) do
