@@ -49,6 +49,17 @@ enum Command {
     },
     /// Verify local game textures without exporting them.
     IconCheck { game: PathBuf },
+    /// Add Buddy to a saved screenshot using a matching JSON snapshot.
+    Screenshot {
+        image: PathBuf,
+        snapshot: PathBuf,
+        output: PathBuf,
+        /// Override the panel's top-left corner in image pixels.
+        #[arg(long, num_args=2, value_names=["X","Y"])]
+        at: Vec<u16>,
+        #[arg(long)]
+        font: Option<PathBuf>,
+    },
     /// Render a JSON snapshot to a new PNG offline.
     Preview {
         input: PathBuf,
@@ -262,6 +273,25 @@ fn run() -> Result<()> {
             gamescope,
         } => hud::run(&state_path(state)?, font.as_deref(), gamescope)?,
         Command::IconCheck { game } => hud::check_icons(&game)?,
+        Command::Screenshot {
+            image,
+            at,
+            snapshot,
+            output,
+            font,
+        } => {
+            let mut snapshot = serde_json::from_reader(File::open(snapshot)?)?;
+            if let Snapshot::Fresh(row) = &mut snapshot {
+                grants::annotate(row);
+            }
+            hud::shots::render(
+                &image,
+                &snapshot,
+                &output,
+                font.as_deref(),
+                at.as_slice().try_into().ok(),
+            )?;
+        }
         Command::Preview {
             input,
             output,
