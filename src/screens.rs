@@ -1,4 +1,4 @@
-use crate::coach::{Advice, Row};
+use crate::coach::{Advice, AdviceKind, Row};
 use crate::melodies::Melody;
 use serde_json::Value;
 
@@ -10,6 +10,7 @@ pub enum Screen {
 
 fn hint(title: &str, detail: &str) -> Screen {
     Screen::Hint(Advice {
+        kind: AdviceKind::Info,
         pair: None,
         title: title.into(),
         detail: detail.into(),
@@ -159,7 +160,7 @@ pub fn classify(row: &Row) -> Screen {
         if crate::item_coach::reward_names(row).is_some() {
             return Screen::Normal;
         }
-        return hint("Wishing Well", "No verified pick");
+        return hint("No suggestion · Wishing Well", "");
     }
     if context.contains("melody") || context == "harpe" {
         // A recent harp event can linger when the next item menu opens.
@@ -284,7 +285,7 @@ mod tests {
         r["stock_probe"] = json!("Healing_Effect|Defense_To_Damage|Reduce_All_DS_Price");
         assert!(title(&r).starts_with("Pick "));
         r["stock_sources"] = json!("owner_resource|owner_resource|unknown");
-        assert_eq!(title(&r), "Wishing Well");
+        assert_eq!(title(&r), "No suggestion · Wishing Well");
     }
 
     #[test]

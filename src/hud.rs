@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    coach::{self, Row},
+    coach::{self, AdviceKind, Row},
     telemetry::Snapshot,
 };
 use image::{Rgba, RgbaImage};
@@ -20,6 +20,7 @@ pub(crate) use icons::check as check_icons;
 
 #[derive(Debug, Default, PartialEq)]
 struct Panel {
+    kind: AdviceKind,
     banner: bool,
     damage: Option<damage::Breakdown>,
     rarities: Vec<(&'static str, &'static str)>,
@@ -111,7 +112,49 @@ fn rarities(row: &Row) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+struct Wording<'a> {
+    heading: String,
+    name: &'a str,
+    reason: &'a str,
+}
+
 impl Panel {
+    // Keep diagnostic titles in recordings. Both HUD layouts use the same wording.
+    fn wording(&self) -> Wording<'_> {
+        let (tag, mut name) = self
+            .title
+            .split_once('·')
+            .map_or(("", self.title.as_str()), |(a, b)| (a.trim(), b.trim()));
+        let mut reason = self.detail.as_str();
+        let heading = match self.kind {
+            AdviceKind::Suggested => "Suggested".into(),
+            AdviceKind::Slot(slot) => format!("Suggested · Slot {slot}"),
+            AdviceKind::Equal if self.pair.is_none() => {
+                name = "Equal picks";
+                String::new()
+            }
+            AdviceKind::Equal => "Equal picks".into(),
+            AdviceKind::OfferedTalent | AdviceKind::Available => {
+                if self.kind == AdviceKind::OfferedTalent && self.pair.is_none() {
+                    name = reason;
+                    reason = "";
+                }
+                "Available".into()
+            }
+            AdviceKind::Unlocked => {
+                name = "Ultimates";
+                "Unlocked".into()
+            }
+            AdviceKind::Preview => "Preview".into(),
+            AdviceKind::Action | AdviceKind::Info => tag.into(),
+        };
+        Wording {
+            heading: heading.to_uppercase(),
+            name,
+            reason,
+        }
+    }
+
     fn from(snapshot: &Snapshot) -> Option<Self> {
         let Snapshot::Fresh(row) = snapshot else {
             return None;
@@ -176,6 +219,7 @@ impl Panel {
                 hero,
                 rank,
                 chapter,
+                kind: advice.kind,
                 title: advice.title,
                 detail: advice.detail,
                 highlight: true,
@@ -201,6 +245,7 @@ impl Panel {
                     hero,
                     rank,
                     chapter,
+                    kind: AdviceKind::Info,
                     title: "Virtuoso  ·  Look for".into(),
                     detail: targets[..targets.len().min(3)].join("  /  "),
                     highlight: true,
@@ -218,7 +263,8 @@ impl Panel {
                 hero,
                 rank,
                 chapter,
-                title: "Talent selection  ·  Equal scores".into(),
+                kind: AdviceKind::Equal,
+                title: "Equal picks".into(),
                 detail,
                 highlight: false,
             });
@@ -236,16 +282,14 @@ impl Panel {
                 hero,
                 rank,
                 chapter,
-                title: "Items  ·  No ranking available".into(),
+                kind: AdviceKind::Available,
+                title: "Items".into(),
                 detail,
                 highlight: false,
             });
         }
         let (title, detail) = if talent {
-            (
-                "Talent selection  ·  No verified pick".into(),
-                String::new(),
-            )
+            ("No suggestion · Talent selection".into(), String::new())
         } else if !blocked && row.get("shop").and_then(|v| v.as_u64()) == Some(1) {
             ("Sandman’s shop".into(), String::new())
         } else {
@@ -260,6 +304,7 @@ impl Panel {
             hero,
             rank,
             chapter,
+            kind: AdviceKind::Info,
             title,
             detail,
             highlight: false,
@@ -369,34 +414,28 @@ impl Renderer {
             }
             return img;
         }
-        if let Some(cards) = self.cards(panel) {
+        let wording = panel.wording();
+        if let Some(cards) = self.cards(panel, &wording) {
             return cards;
         }
         if panel.title.is_empty() {
             return self.frame(panel, self.info_width(panel), 0);
         }
         let accent = if panel.highlight { GOLD } else { MINT };
-        let (tag, title) = panel
-            .title
-            .split_once('·')
-            .map_or(("", panel.title.as_str()), |(a, b)| (a.trim(), b.trim()));
-        let show_tag = !tag.is_empty() && tag != panel.hero;
+        let Wording {
+            heading: caption,
+            name: title,
+            reason,
+        } = wording;
+        let show_tag = !caption.is_empty();
         let top = panel.info_height();
         let offset = if show_tag { cards::HEADER } else { 0 };
         let x = cards::INSET;
-        let caption = if show_tag {
-            tag.to_uppercase()
-        } else {
-            String::new()
-        };
         let content = self
             .heading()
             .measure(title, 18.)
             .max(self.heading().measure(&caption, 13.))
-            .max(
-                self.detail_face(panel.highlight)
-                    .measure(&panel.detail, 13.),
-            )
+            .max(self.detail_face(panel.highlight).measure(reason, 13.))
             .ceil() as u32;
         let outer = self.info_width(panel).max(content.min(304) + 2 * x);
         let width = outer - 2 * x;
@@ -407,17 +446,16 @@ impl Renderer {
         }
         let y = top + offset;
         let detail = self.detail_face(panel.highlight);
-        let wrap = if detail.measure(&panel.detail, 11.5) > width as f32 {
-            panel
-                .detail
+        let wrap = if detail.measure(reason, 11.5) > width as f32 {
+            reason
                 .match_indices(' ')
-                .map(|(i, _)| panel.detail.split_at(i))
+                .map(|(i, _)| reason.split_at(i))
                 .take_while(|(left, _)| detail.measure(left, 11.5) <= width as f32)
                 .last()
         } else {
             None
         };
-        let baseline = if panel.detail.is_empty() {
+        let baseline = if reason.is_empty() {
             y + 34
         } else if wrap.is_some() {
             y + 18
@@ -443,7 +481,7 @@ impl Renderer {
                 second.trim_start(),
             );
         } else {
-            detail.text(&mut img, (x, y + 44), width, 13., MUTED, &panel.detail);
+            detail.text(&mut img, (x, y + 44), width, 13., MUTED, reason);
         }
         img
     }
@@ -454,6 +492,7 @@ impl Renderer {
             && let Snapshot::Fresh(row) = snapshot
         {
             let picks = crate::items::rank(row, choices)?;
+            panel.kind = AdviceKind::Preview;
             panel.highlight = true;
             panel.rarities = picks.iter().filter_map(|p| item_rarity(p.id)).collect();
             panel.pair = crate::item_coach::tied_cards(crate::items::top_choices(&picks));
@@ -483,7 +522,8 @@ mod tests {
     fn equal_picks_fit_content_and_share_divider_margins() {
         let row = serde_json::json!({"hero_name":"Sun Wukong","hero_rank":4,"chapter":0,"dealt_power":1176});
         let mut panel = Panel::from(&Snapshot::Fresh(row.as_object().unwrap().clone())).unwrap();
-        panel.title = "Talent selection · Equal scores".into();
+        panel.kind = AdviceKind::Equal;
+        panel.title = "Equal picks".into();
         panel.pair = Some([
             coach::Card::new("Airbender", "Power talent"),
             coach::Card::new("Ringing Beads", "Attack talent"),
@@ -575,6 +615,7 @@ mod tests {
             "stock_probe":"AP_For_Dream_Shards_Stack|Copy_Card|Reduce_CD_And_Buff_Ultimate"});
         let panel = Panel::from(&Snapshot::Fresh(row.as_object().unwrap().clone())).unwrap();
         assert!(!panel.highlight);
+        assert_eq!(panel.wording().heading, "AVAILABLE");
         assert_eq!(panel.detail, "Golden Egg / Joker Card / Raven Eye");
     }
 
@@ -588,9 +629,11 @@ mod tests {
             Panel::from(&Snapshot::Fresh(r.as_object().unwrap().clone())).unwrap()
         };
         let burst = panel(&row);
+        assert_eq!(burst.wording().heading, "SUGGESTED");
         assert!(burst.highlight && burst.title.contains("Large Chambers"));
         row["held_talents"] = serde_json::json!("");
         let tie = panel(&row);
+        assert_eq!(tie.wording().heading, "EQUAL PICKS");
         assert_eq!(tie.detail, "Large Chambers  /  Bullet Ballet");
         assert!(!tie.highlight);
         let [first, second] = tie.pair.unwrap();
@@ -600,7 +643,52 @@ mod tests {
             !first.reason.contains("Higher rarity") && !second.reason.contains("Higher rarity")
         );
         row["offer_2"] = serde_json::json!("Unknown");
-        assert!(panel(&row).title.contains("No verified pick"));
+        assert!(panel(&row).title.contains("No suggestion"));
+    }
+
+    #[test]
+    fn choice_headers_keep_actions_and_slots_without_artwork() {
+        for (ids, stars, heading, name) in [
+            (
+                "Power_Up_Astral_Reroll_Medium|Power_Up_Astral_Upgrade_Talents_Medium",
+                2,
+                "SUGGESTED",
+                "Vision of Enlightenment",
+            ),
+            (
+                "Power_Up_Grimoire_Armor_Medium|Power_Up_Grimoire_Damage_Medium",
+                2,
+                "SUGGESTED",
+                "Chapter on Protection",
+            ),
+            (
+                "Damage_Per_Vitality|Reduce_All_DS_Price",
+                2,
+                "SUGGESTED · SLOT 2",
+                "Dreamcatcher",
+            ),
+            ("Curse_Lose_Life_Gain_Damage", 0, "SKIP", "Mad Hat"),
+            (
+                "Curse_Lose_Life_Gain_Damage",
+                1,
+                "CONSIDER REROLL",
+                "Mad Hat",
+            ),
+        ] {
+            let row = serde_json::json!({"selection_screen":"SelectionMenu","item_menu":1,
+                "selection_kind":"item_or_reward","rerolls":stars,"revives":0,
+                "hp":90,"max_hp":100,"stock_probe":ids,
+                "stock_sources":vec!["owner_resource";ids.split('|').count()].join("|")});
+            let panel = Panel::from(&Snapshot::Fresh(row.as_object().unwrap().clone())).unwrap();
+            let text = panel.wording();
+            assert_eq!(text.heading, heading, "{ids}");
+            assert_eq!(text.name, name);
+            let font = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("data/germania-one/GermaniaOne-Regular.ttf");
+            let mut renderer = Renderer::new(1280, Some(&font)).unwrap();
+            assert!(renderer.cards(&panel, &text).is_none());
+            assert!(renderer.draw(&panel).width() <= renderer.dimensions().0);
+        }
     }
 
     #[test]
@@ -700,7 +788,7 @@ mod tests {
             Panel::from(&Snapshot::Fresh(r.as_object().unwrap().clone())).unwrap()
         };
         let panel = read(&row);
-        assert_eq!(panel.title, "Juliet · Ultimate candidates");
+        assert_eq!(panel.wording().heading, "AVAILABLE");
         let [first, second] = panel.pair.unwrap();
         assert_eq!(first.name, "Poison Flask");
         assert_eq!(second.name, "Wild Waltz");
@@ -708,7 +796,14 @@ mod tests {
         row["hero_rank"] = 5.into();
         let single = read(&row);
         assert!(single.pair.is_none());
-        assert_eq!(single.detail, "Wild Waltz");
+        let text = single.wording();
+        assert_eq!(text.heading, "AVAILABLE");
+        assert_eq!(text.name, "Wild Waltz");
+        assert!(text.reason.is_empty());
+        let rank_only = read(&serde_json::json!({"hero_name":"Juliet","hero_rank":5,
+            "level":5,"talent_count":4,"skill_menu":1}));
+        assert_eq!(rank_only.wording().heading, "UNLOCKED");
+        assert_eq!(rank_only.wording().reason, "Wild Waltz");
     }
 
     #[test]
@@ -739,6 +834,7 @@ mod tests {
         let panel = |r: &serde_json::Value| {
             Panel::from(&Snapshot::Fresh(r.as_object().unwrap().clone())).unwrap()
         };
+        assert_eq!(panel(&row).wording().heading, "EQUAL PICKS");
         let [left, right] = panel(&row).pair.unwrap();
         assert_eq!(left.name, "Acoustic Pulses");
         assert!(left.reason.contains("Special"));
