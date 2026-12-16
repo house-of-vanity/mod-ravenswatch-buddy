@@ -177,6 +177,50 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
         }
         _ => (),
     }
+    // Virtuoso uses its own priority list. Cross-ability triggers still matter.
+    match name {
+        "Extra Measure" | "Explosive Blast" | "Sforzando" | "Invasive Blast"
+            if item(row, "Defense_To_Damage") =>
+        {
+            score += 10;
+            reason = "Defense synergy with Moonstone";
+        }
+        "Quintuplets" if owned.contains(&"Extra Measure") => {
+            score += 12;
+            reason = "More notes in each extra Power wave";
+        }
+        "Chorus" if item(row, "Damage_Attack") => {
+            score += 10;
+            reason = "Ace of Spades boosts Attack notes from Special";
+        }
+        "Ghost Notes" if owned.contains(&"Quintuplets") => {
+            score += 8;
+            reason = "Five-note waves feed Ghost Notes";
+        }
+        "Low Notes" if owned.contains(&"Ghost Notes") => {
+            score = score.saturating_sub(10);
+            reason = "Area damage trades away note frequency";
+        }
+        _ => (),
+    }
+    // The original Virtuoso list already prices Low Notes, Chorus and extra waves.
+    if !matches!(
+        name,
+        "Low Notes" | "Chorus" | "Extra Measure" | "Quintuplets"
+    ) && let Some(combo) = owned
+        .iter()
+        .find_map(|other| crate::heroes::piper_combo(other, name))
+        && !(name == "Sforzando" && owned.contains(&"Perfect Harmony"))
+    {
+        score += 18;
+        reason = combo;
+    }
+    if matches!(name, "Grand Finale" | "Acoustic Pulses")
+        && (item(row, "Damage_Special") || item(row, "Curse_Increase_Special_Damage_And_Cooldown"))
+    {
+        score += 10;
+        reason = "Special damage boosts this zone hit";
+    }
     Some((score, reason))
 }
 

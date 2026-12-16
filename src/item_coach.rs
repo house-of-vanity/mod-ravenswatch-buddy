@@ -64,9 +64,24 @@ pub fn room_pick(row: &Row) -> Option<Advice> {
         return None;
     }
     let picks = crate::items::rank(row, &ids).ok()?;
+    if let [a, b] = crate::items::top_choices(&picks) {
+        let card = |p: &crate::items::Pick| -> Option<crate::coach::Card> {
+            Some(crate::coach::Card::new(
+                crate::items::name(p.id),
+                &crate::items::reward_amount(p.id)?,
+            ))
+        };
+        let pair = [card(a)?, card(b)?];
+        return Some(Advice {
+            title: format!("{room} · Equal top scores"),
+            detail: format!("{}  /  {}", pair[0].name, pair[1].name),
+            pair: Some(pair),
+        });
+    }
     let best = crate::items::winner(&picks)?;
     let amount = crate::items::reward_amount(best.id)?;
-    let detail = if (room == "Astral" && best.id.contains("_Reroll_"))
+    let detail = if best.contextual
+        || (room == "Astral" && best.id.contains("_Reroll_"))
         || (best.id.starts_with("Power_Up_Grimoire_Damage_")
             && crate::melodies::Melody::GooseGirl.completed(row))
     {
@@ -92,7 +107,8 @@ fn reward_ids(row: &Row) -> Option<Vec<String>> {
         && !ids.iter().all(|id| {
             matches!(
                 id.as_str(),
-                "Power_Up_Critical_Chance"
+                "Power_Up_Heal"
+                    | "Power_Up_Critical_Chance"
                     | "Power_Up_Critical_Damage"
                     | "Power_Up_Vitality"
                     | "Power_Up_Armor"
@@ -215,6 +231,23 @@ mod tests {
         assert!(later.detail.contains("Pick talents first"));
         row["selection_blocked"] = json!(true);
         assert!(advice(&row).is_none());
+    }
+
+    #[test]
+    fn near_equal_damage_gains_show_both_chapters_and_amounts() {
+        let r = json!({"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource|owner_resource|owner_resource",
+            "stock_probe":"Power_Up_Grimoire_Armor_Medium|Power_Up_Grimoire_Crit_Damage_Medium|Power_Up_Grimoire_Damage_Medium",
+            "attack_power":0,"crit_chance":0.30,"crit_damage":0});
+        let [a, b] = room_pick(r.as_object().unwrap()).unwrap().pair.unwrap();
+        assert_eq!(
+            (a.name.as_str(), a.reason.as_str()),
+            ("Chapter on Anatomy", "+30% Crit Damage")
+        );
+        assert_eq!(
+            (b.name.as_str(), b.reason.as_str()),
+            ("Chapter on War", "+9 DMG")
+        );
     }
 
     #[test]
