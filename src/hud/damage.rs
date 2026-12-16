@@ -4,7 +4,6 @@ use image::{Rgba, RgbaImage, imageops};
 
 pub(super) const ROW: u32 = 35;
 const HEADER: u32 = 30;
-#[cfg(any(test, target_os = "linux"))]
 pub(super) const MAX_HEIGHT: u32 = HEADER + ROW * 3 + 9;
 
 #[derive(Debug, PartialEq)]

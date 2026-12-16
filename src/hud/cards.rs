@@ -32,12 +32,9 @@ impl Panel {
     }
 }
 
-#[cfg(any(test, target_os = "linux"))]
 pub(super) const CARD_HEIGHT: u32 = ICON + 118;
-#[cfg(any(test, target_os = "linux"))]
 pub(super) const INFO_HEIGHT: u32 =
     HERO_HEIGHT + PADDING + ROW * 2 + HEADER + CHAPTER_PAD + super::damage::MAX_HEIGHT;
-#[cfg(any(test, target_os = "linux"))]
 pub(super) const MAX_SIZE: (u32, u32) = (
     2 * (TEXT_LIMIT + 2 * INSET),
     CARD_HEIGHT + 2 + INFO_HEIGHT - 2 * super::damage::ROW,

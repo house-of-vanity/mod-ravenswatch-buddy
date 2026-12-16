@@ -11,8 +11,8 @@ mod cards;
 mod damage;
 mod icons;
 mod parchment;
-#[cfg(any(test, target_os = "linux"))]
 mod placement;
+pub mod shots;
 mod typography;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -301,7 +301,17 @@ impl Renderer {
         self
     }
 
-    #[cfg(target_os = "linux")]
+    fn layout(&mut self, width: u16, height: u16) -> placement::Placement {
+        self.scale = placement::Placement::fit_scale(width, height, self.scale);
+        placement::Placement::new(
+            width,
+            height,
+            self.dimensions().0 as u16,
+            self.px(cards::INFO_HEIGHT),
+            self.px(18),
+        )
+    }
+
     fn dimensions(&self) -> (u32, u32) {
         (self.px(cards::MAX_SIZE.0), self.px(cards::MAX_SIZE.1))
     }

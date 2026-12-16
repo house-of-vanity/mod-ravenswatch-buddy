@@ -15,7 +15,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use super::placement::{Drag, Placement};
+use super::placement::Drag;
 
 pub fn run(path: &Path, font: Option<&Path>, gamescope: bool) -> Result<()> {
     let mut profile = LiveProfile::default();
@@ -84,7 +84,7 @@ fn run_display(
     };
     eprintln!("HUD surface {width_px}x{height_px}");
     let mut renderer = Renderer::new(width_px, font)?.with_game(path.ancestors().nth(3));
-    renderer.scale = Placement::fit_scale(width_px, height_px, renderer.scale);
+    let placement = renderer.layout(width_px, height_px);
     conn.change_window_attributes(
         screen.root,
         &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
@@ -92,13 +92,6 @@ fn run_display(
     .check()?;
     let (w, h) = renderer.dimensions();
     let (w, h) = (w as u16, h as u16);
-    let placement = Placement::new(
-        width_px,
-        height_px,
-        w,
-        renderer.px(super::cards::INFO_HEIGHT),
-        renderer.px(18),
-    );
     let interactive = !gamescope || std::env::var("RW_BUDDY_DRAG").as_deref() == Ok("1");
     let mut anchor = if interactive {
         placement.load()
@@ -182,8 +175,12 @@ fn run_display(
     let mut mask = Vec::new();
     let mut previous = None;
     let mut last_status = None;
+    let mut shots = super::shots::Watcher::start((width_px, height_px));
     let mut next = Instant::now();
     loop {
+        if let Some(watcher) = &mut shots {
+            watcher.poll((pos.0 + i32::from((w - rect.width) / 2), pos.1));
+        }
         let mut save = false;
         let mut moved = anchor;
         while let Some(event) = match conn.poll_for_event()? {
@@ -361,8 +358,14 @@ fn run_display(
                 if previous.is_none() {
                     conn.map_window(win)?;
                 }
+                if let Some(watcher) = &mut shots {
+                    watcher.pixels = Some(rgba.into());
+                }
                 redraw = true;
             } else {
+                if let Some(watcher) = &mut shots {
+                    watcher.pixels = None;
+                }
                 conn.unmap_window(win)?;
                 drag = None;
                 pointer = None;

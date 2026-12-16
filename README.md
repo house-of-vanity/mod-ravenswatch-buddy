@@ -29,6 +29,16 @@ The overlay reads hero ranks automatically when there is one save profile. To ov
 
 Buddy reads the saved inventory automatically when a single profile matches your hero, chapter, level and starting shards. It adds new pickups as you play. If the inventory is uncertain, Buddy skips advice that depends on ownership. It never writes to the save.
 
+## Screenshots
+
+To keep a second copy with the overlay, prefix Steam launch options with `RW_BUDDY_SCREENSHOTS="/absolute/path/to/2071280/screenshots"`. Use the existing Ravenswatch screenshot folder under Steam’s `userdata/<account>/760/remote/`, or a Steam export folder with filenames starting with `2071280_`.
+
+Alternatively, put the absolute folder path on one line in `~/.config/ravenswatch-buddy/screenshots-dir`. The launch option takes precedence.
+
+Take a screenshot as usual while the panel is visible. Buddy saves a `-buddy` copy beside the original in export folders or under `Buddy/` in Steam’s per-game folder. Only the original appears in Steam’s library. The panel reflects the moment the file appears, so a fast menu change can affect the result.
+
+To combine a saved image and matching JSON snapshot offline, run `./ravenswatch-buddy screenshot game.jpg snapshot.json result.png`. Optionally add `--at X Y` to position the panel in pixels.
+
 ## Optional recording
 
 Prefix the Steam launch options with `RW_BUDDY_RECORD=1` to save run history. Recordings default to `~/.local/state/ravenswatch-overlay/recordings/`. Review a recording with these commands.

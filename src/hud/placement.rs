@@ -1,8 +1,11 @@
+#[cfg(any(test, target_os = "linux"))]
 use crate::Result;
+#[cfg(any(test, target_os = "linux"))]
 use std::path::Path;
 
 type Point = (i32, i32);
 
+#[cfg(any(test, target_os = "linux"))]
 #[derive(Clone, Copy)]
 pub(super) struct Drag {
     pub offset: Point,
@@ -14,10 +17,12 @@ pub(super) struct Placement {
     limit: Point,
     pub default: Point,
     min_x: i32,
+    #[cfg(any(test, target_os = "linux"))]
     file: Option<std::path::PathBuf>,
 }
 
 // Only use a single active scanout. Multiple outputs can have different origins.
+#[cfg(any(test, target_os = "linux"))]
 pub(super) fn scanout(modes: &str) -> Option<(u16, u16)> {
     let mut sizes = modes
         .lines()
@@ -67,6 +72,7 @@ impl Placement {
                 .clamp(0, (limit.0 - margin as i32).max(0)),
             (limit.1 - default_height as i32).max(0),
         );
+        #[cfg(any(test, target_os = "linux"))]
         let file = std::env::var_os("XDG_STATE_HOME")
             .filter(|p| !p.is_empty())
             .map(std::path::PathBuf::from)
@@ -81,6 +87,7 @@ impl Placement {
                 .clamp(0, default.0),
             limit,
             default,
+            #[cfg(any(test, target_os = "linux"))]
             file,
         }
     }
@@ -95,6 +102,7 @@ impl Placement {
         (x, y.min((self.limit.1 - i32::from(height)).max(0)))
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub fn drag(&self, start: Drag, x: i16, y: i16, height: u16) -> Point {
         let (dx, dy) = start.offset;
         let mut point = self.visible((i32::from(x) - dx, i32::from(y) - dy), height);
@@ -105,6 +113,7 @@ impl Placement {
         point
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub fn load(&self) -> Point {
         self.file
             .as_ref()
@@ -114,6 +123,7 @@ impl Placement {
             .unwrap_or(self.default)
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub fn save(&self, point: Point) -> Result<()> {
         if let Some(path) = &self.file {
             std::fs::create_dir_all(path.parent().unwrap())?;
