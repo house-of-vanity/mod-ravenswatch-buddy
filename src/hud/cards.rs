@@ -121,44 +121,24 @@ impl Renderer {
         lines
     }
 
-    pub(super) fn cards(&mut self, panel: &Panel) -> Option<RgbaImage> {
-        let (tag, title) = panel
-            .title
-            .split_once('·')
-            .map_or(("", panel.title.as_str()), |(a, b)| (a.trim(), b.trim()));
-        let single_label = match title {
-            crate::heroes::ULTIMATE_CANDIDATES => Some("Ultimate candidate"),
-            crate::heroes::UNLOCKED_UPGRADES => Some("Unlocked upgrade"),
-            _ => None,
-        };
+    pub(super) fn cards(
+        &mut self,
+        panel: &Panel,
+        wording: &super::Wording<'_>,
+    ) -> Option<RgbaImage> {
+        let label = &wording.heading;
         let mut entries = Vec::new();
-        let label = if let Some(pair) = &panel.pair {
+        if let Some(pair) = &panel.pair {
             for card in pair {
                 entries.push((card.name.as_str(), card.reason.as_str()));
             }
-            if single_label.is_some() {
-                title
-            } else if tag == "Preview" {
-                "PREVIEW"
-            } else {
-                "EQUAL PICKS"
-            }
-        } else if let Some(label) = single_label {
-            self.icons.get(&panel.hero, &panel.detail)?;
-            entries.push((panel.detail.as_str(), ""));
-            label
         } else {
-            if !panel.highlight {
+            if !panel.highlight || panel.kind == super::AdviceKind::Equal {
                 return None;
             }
-            self.icons.get(&panel.hero, title)?;
-            entries.push((title, panel.detail.as_str()));
-            if tag == panel.hero || tag.is_empty() {
-                "SUGGESTED"
-            } else {
-                tag
-            }
-        };
+            self.icons.get(&panel.hero, wording.name)?;
+            entries.push((wording.name, wording.reason));
+        }
         // Keep both sides equally prominent, even if a texture is unavailable.
         let side = entries
             .iter()
@@ -181,7 +161,6 @@ impl Renderer {
             .iter()
             .map(|(_, reason)| self.reason_lines(reason))
             .collect();
-        let label = label.to_uppercase();
         let content = entries
             .iter()
             .map(|(name, _)| self.heading().measure(name, 20.))
@@ -197,15 +176,15 @@ impl Renderer {
         let needed = content.min(TEXT_LIMIT).max(icon_height.saturating_sub(10)) + 2 * INSET;
         let width = (needed * count)
             .max(self.info_width(panel))
-            .max(self.heading().measure(&label, 13.).ceil() as u32 + 2 * INSET + 24)
+            .max(self.heading().measure(label, 13.).ceil() as u32 + 2 * INSET + 24)
             .next_multiple_of(2 * count);
         let column = width / count;
         let bottom = name_y + 16 + 15 * lines.iter().map(Vec::len).max()? as u32;
         let mut img = self.frame(panel, width, bottom - top);
 
         self.heading()
-            .centered(&mut img, (width / 2, top + 18), 13., GOLD, &label);
-        let gap = (self.heading().measure(&label, 13.) / 2.).ceil() as u32 + 12;
+            .centered(&mut img, (width / 2, top + 18), 13., GOLD, label);
+        let gap = (self.heading().measure(label, 13.) / 2.).ceil() as u32 + 12;
         for x in self.px(INSET)..self.px((width / 2).saturating_sub(gap)) {
             let opposite = img.width() - x - 1;
             for x in [x, opposite] {

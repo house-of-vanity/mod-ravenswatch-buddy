@@ -124,8 +124,23 @@ impl Card {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum AdviceKind {
+    #[default]
+    Info,
+    Suggested,
+    Slot(usize),
+    Equal,
+    Available,
+    OfferedTalent,
+    Unlocked,
+    Action,
+    Preview,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Advice {
+    pub kind: AdviceKind,
     pub pair: Option<[Card; 2]>,
     pub title: String,
     pub detail: String,
@@ -280,6 +295,11 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     let can_roll = row.get("rerolls").and_then(Value::as_u64).unwrap_or(0) > 0;
     if better_target && points < 50 && can_roll {
         return Some(Advice {
+            kind: if inferred {
+                AdviceKind::Suggested
+            } else {
+                AdviceKind::Action
+            },
             pair: None,
             title: if inferred {
                 format!("Suggested · {best}")
@@ -296,6 +316,7 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     }
     if cards[1].1.0 == points {
         return Some(Advice {
+            kind: AdviceKind::Equal,
             pair: (cards.get(2).is_none_or(|c| c.1.0 != points)).then(|| {
                 [
                     Card::new(best, reason),
@@ -312,6 +333,7 @@ pub fn recommend(row: &Row) -> Option<Advice> {
         });
     }
     Some(Advice {
+        kind: AdviceKind::Suggested,
         pair: None,
         title: format!("Suggested · {best}"),
         detail: reason.into(),

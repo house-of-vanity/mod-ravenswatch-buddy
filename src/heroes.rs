@@ -1,7 +1,7 @@
 mod pairs;
 // Talent names and ability tags from buildmaker.ravenswatch.com.
 // Stages and unlocks checked against each hero's /Talents page on ravenswatch.wiki.gg.
-use crate::coach::{self, Advice, Row};
+use crate::coach::{self, Advice, AdviceKind, Row};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -363,6 +363,7 @@ fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
         return None;
     }
     Some(Advice {
+        kind: AdviceKind::Suggested,
         pair: None,
         title: format!("Suggested · {pick}"),
         detail: why.into(),
@@ -370,9 +371,9 @@ fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
 }
 
 // A rank-based list is not proof of which cards were displayed.
-pub const ULTIMATE_CANDIDATES: &str = "Ultimate candidates";
+const ULTIMATE_CANDIDATES: &str = "Ultimate candidates";
 
-pub const UNLOCKED_UPGRADES: &str = "Unlocked upgrades";
+const UNLOCKED_UPGRADES: &str = "Unlocked upgrades";
 
 pub fn ultimate(row: &Row) -> Option<Advice> {
     let h = identify(row)?;
@@ -381,7 +382,8 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
     let stage = row.get("talent_stage").and_then(|v| v.as_str());
     let count = row.get("offer_count").and_then(|v| v.as_u64());
     let num = |k: &str| row.get(k).and_then(|v| v.as_u64());
-    let (label, names) = if stage == Some("ultimate") || (stage.is_none() && count.is_some()) {
+    let (kind, label, names) = if stage == Some("ultimate") || (stage.is_none() && count.is_some())
+    {
         let n = count.filter(|n| (1..=2).contains(n))?;
         let mut cards = Vec::new();
         for i in 1..=n {
@@ -392,7 +394,7 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
             cards.push(t.name.as_str());
         }
         cards.retain(|name| h.talents.iter().filter(known).any(|t| t.name == *name));
-        (ULTIMATE_CANDIDATES, cards)
+        (AdviceKind::OfferedTalent, ULTIMATE_CANDIDATES, cards)
     } else if num("skill_menu") == Some(1)
         && num("talent_count") == Some(4)
         && num("level")? >= 5
@@ -408,7 +410,7 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
             .filter(known)
             .map(|t| t.name.as_str())
             .collect();
-        ("Unlocked ultimates", names)
+        (AdviceKind::Unlocked, "Unlocked ultimates", names)
     } else if stage == Some("level_up")
         && num("talent_count") == Some(9)
         && count == Some(2)
@@ -433,7 +435,7 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
             .filter(|t| t.stage == 3 && t.key.starts_with(&prefix))
             .map(|t| t.name.as_str())
             .collect();
-        (UNLOCKED_UPGRADES, names)
+        (AdviceKind::OfferedTalent, UNLOCKED_UPGRADES, names)
     } else {
         return None;
     };
@@ -441,8 +443,9 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
         return None;
     }
     Some(Advice {
-        pair: match (label, names.as_slice()) {
-            (ULTIMATE_CANDIDATES | UNLOCKED_UPGRADES, [left, right]) => {
+        kind,
+        pair: match names.as_slice() {
+            [left, right] if count.is_some() => {
                 Some([coach::Card::new(left, ""), coach::Card::new(right, "")])
             }
             _ => None,
@@ -468,6 +471,7 @@ pub fn recommend(hero: &Hero, row: &Row) -> Option<Advice> {
     }
     let (_, best, detail) = cards.into_iter().next()?;
     Some(Advice {
+        kind: AdviceKind::Suggested,
         pair: None,
         title: format!("Suggested · {}", best.name),
         detail,

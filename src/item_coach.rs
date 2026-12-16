@@ -1,4 +1,4 @@
-use crate::coach::{Advice, Row};
+use crate::coach::{Advice, AdviceKind, Row};
 use serde_json::Value;
 
 fn reward_room(row: &Row) -> bool {
@@ -73,6 +73,7 @@ pub fn room_pick(row: &Row) -> Option<Advice> {
         };
         let pair = [card(a)?, card(b)?];
         return Some(Advice {
+            kind: AdviceKind::Equal,
             title: format!("{room} · Equal top scores"),
             detail: format!("{}  /  {}", pair[0].name, pair[1].name),
             pair: Some(pair),
@@ -95,6 +96,7 @@ pub fn room_pick(row: &Row) -> Option<Advice> {
         amount
     };
     Some(Advice {
+        kind: AdviceKind::Suggested,
         pair: None,
         title: format!("{room} · {}", crate::items::name(best.id)),
         detail,
@@ -143,6 +145,11 @@ pub fn reward_pick(row: &Row) -> Option<Advice> {
         })?;
         let name = crate::items::name(id);
         return Some(Advice {
+            kind: match action {
+                "Take" => AdviceKind::Suggested,
+                "" => AdviceKind::Available,
+                _ => AdviceKind::Action,
+            },
             pair: None,
             title: if action.is_empty() {
                 name.into()
@@ -184,6 +191,7 @@ fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
                 format!("Slots {}", slots.join(", "))
             };
             return Some(Advice {
+                kind: AdviceKind::Equal,
                 pair: tied_cards(tied),
                 title: "Item selection  ·  Equal top scores".into(),
                 detail,
@@ -192,6 +200,7 @@ fn ranked_pick(row: &Row, ids: &[String]) -> Option<Advice> {
     };
     let slot = ids.iter().position(|id| id == best.id)? + 1;
     Some(Advice {
+        kind: AdviceKind::Slot(slot),
         pair: None,
         title: format!("Pick {slot}  ·  {}", crate::items::name(best.id)),
         detail: best.reason.clone(),
