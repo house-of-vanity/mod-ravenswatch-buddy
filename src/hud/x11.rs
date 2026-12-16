@@ -179,6 +179,7 @@ fn run_display(
 
     let mut pointer: Option<GamePointer> = None;
     let mut rect = Rectangle::default();
+    let mut mask = Vec::new();
     let mut previous = None;
     let mut last_status = None;
     let mut next = Instant::now();
@@ -256,7 +257,7 @@ fn run_display(
                 }
             }
             if interactive && changed && gamescope {
-                input(&conn, win, &pointer, rect, &renderer)?;
+                input(&conn, win, &pointer, rect, &mask, gamescope)?;
             }
             if save && let Err(e) = placement.save(anchor) {
                 eprintln!("Cannot save HUD position: {e}");
@@ -297,6 +298,9 @@ fn run_display(
                     });
                 }
                 let rgba = renderer.draw(p);
+                if interactive {
+                    mask = super::parchment::mask(&rgba);
+                }
                 let left = (w - rgba.width() as u16) / 2;
                 visible_height = rgba.height() as u16;
                 pos = placement.visible(anchor, visible_height);
@@ -318,29 +322,9 @@ fn run_display(
                             .y(pos.1)
                             .height(u32::from(visible_height)),
                     )?;
-                    let spans: Vec<_> = (0..rgba.height())
-                        .map(|y| {
-                            let span = renderer.span(rgba.dimensions(), y);
-                            Rectangle {
-                                x: rect.x + span.start as i16,
-                                y: y as i16,
-                                width: span.len() as u16,
-                                height: 1,
-                            }
-                        })
-                        .collect();
-                    conn.shape_rectangles(
-                        SO::SET,
-                        SK::BOUNDING,
-                        ClipOrdering::UNSORTED,
-                        win,
-                        0,
-                        0,
-                        &spans,
-                    )?;
                 }
                 if interactive {
-                    input(&conn, win, &pointer, rect, &renderer)?;
+                    input(&conn, win, &pointer, rect, &mask, gamescope)?;
                 }
                 let w = rect.width;
                 let mut bytes = Vec::with_capacity(rgba.len());
@@ -484,24 +468,25 @@ fn input(
     win: Window,
     pointer: &Option<GamePointer>,
     rect: Rectangle,
-    renderer: &Renderer,
+    mask: &[(u16, u16, u16)],
+    gamescope: bool,
 ) -> Result<()> {
     let (sx, sy) = pointer.as_ref().map_or((1., 1.), |p| p.scale);
     let width = (f32::from(rect.width) * sx).round().max(1.) as u16;
     let height = (f32::from(rect.height) * sy).round().max(1.) as u16;
-    let spans: Vec<_> = (0..height)
-        .map(|y| {
-            let row = (u32::from(y) * u32::from(rect.height)) / u32::from(height);
-            let edge = renderer
-                .span((rect.width.into(), rect.height.into()), row)
-                .start;
-            let inset = (edge as f32 * sx).round() as u16;
-            Rectangle {
-                x: inset as i16,
+    let spans: Vec<_> = mask
+        .iter()
+        .filter_map(|&(row, left, right)| {
+            let y = (f32::from(row) * sy).round() as u16;
+            let bottom = ((f32::from(row) + 1.) * sy).round() as u16;
+            let x = (f32::from(left) * sx).round() as u16;
+            let end = (f32::from(right) * sx).round() as u16;
+            (end > x && bottom > y).then(|| Rectangle {
+                x: x as i16,
                 y: y as i16,
-                width: width.saturating_sub(2 * inset),
-                height: 1,
-            }
+                width: end - x,
+                height: bottom - y,
+            })
         })
         .collect();
     if let Some(p) = pointer {
@@ -524,6 +509,17 @@ fn input(
         p.conn.map_window(p.win)?;
         p.conn.flush()?;
     } else {
+        if !gamescope {
+            conn.shape_rectangles(
+                SO::SET,
+                SK::BOUNDING,
+                ClipOrdering::UNSORTED,
+                win,
+                rect.x,
+                0,
+                &spans,
+            )?;
+        }
         conn.shape_rectangles(
             SO::SET,
             SK::INPUT,

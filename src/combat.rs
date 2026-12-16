@@ -1,7 +1,7 @@
 use crate::{Result, Snapshot, coach::Row, events};
 use std::io::{BufRead, Write};
 
-const KINDS: [&str; 8] = [
+pub(crate) const KINDS: [&str; 8] = [
     "attack", "power", "special", "defense", "trait", "ultimate", "dash", "other",
 ];
 
@@ -161,15 +161,82 @@ fn sustained_attacks(row: &Row, hits: u64, total: u64) -> bool {
         && hits * 2 >= total
 }
 
+pub(crate) struct DamageTotals<'a> {
+    pub amounts: [f64; KINDS.len()],
+    pub observed: f64,
+    pub saved: Option<&'a Row>,
+    prior: f64,
+    pub combined: f64,
+    pub verified: Option<f64>,
+}
+
+pub(crate) fn damage_totals(row: &Row) -> DamageTotals<'_> {
+    let n = |key: &str| number(row, key).unwrap_or_default();
+    // Older recordings without target classification have only raw counts.
+    let classified = row.contains_key("scenery_damage")
+        || row.contains_key("unknown_target_damage")
+        || KINDS
+            .iter()
+            .any(|k| row.contains_key(&format!("enemy_damage_{k}")));
+    let prefix = if classified { "enemy_damage" } else { "dealt" };
+    let amounts = KINDS.map(|kind| n(&format!("{prefix}_{kind}")));
+    let observed: f64 = amounts.iter().sum();
+    let saved = row
+        .get("checkpoint_damage")
+        .and_then(|v| v.as_object())
+        .filter(|_| row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed"));
+    let prior = saved.and_then(|s| number(s, "total")).unwrap_or_default();
+    let combined = observed + prior;
+    let verified = row
+        .get("damage")
+        .and_then(|v| v.as_f64())
+        .and_then(|raw| game_total(raw, combined));
+    DamageTotals {
+        amounts,
+        observed,
+        saved,
+        prior,
+        combined,
+        verified,
+    }
+}
+
 fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
     let n = |key: &str| row.get(key).and_then(|v| v.as_f64()).unwrap_or_default();
     let enemy = |kind: &str| n(&format!("enemy_damage_{kind}"));
     let total: f64 = KINDS.iter().map(|kind| enemy(kind)).sum();
     writeln!(out, "Run {run} · {total:.0} confirmed enemy damage")?;
-    let observed: f64 = KINDS.iter().map(|kind| n(&format!("dealt_{kind}"))).sum();
-    write!(out, "Recorded {observed:.0}")?;
+    let DamageTotals {
+        amounts,
+        saved,
+        prior,
+        combined,
+        verified,
+        ..
+    } = damage_totals(row);
+    if let (Some(s), Some(value)) = (saved, verified) {
+        writeln!(
+            out,
+            "Full run · {:.0} damage including {prior:.0} before resume",
+            value.trunc()
+        )?;
+        for (kind, session) in KINDS.into_iter().zip(amounts).chain([("unclassified", 0.)]) {
+            let amount = number(s, kind).unwrap_or_default() + session;
+            if amount > 0. {
+                writeln!(
+                    out,
+                    "{kind:<12} {:>8.0}  {:>5.1}%",
+                    amount.trunc(),
+                    100. * amount / combined
+                )?;
+            }
+        }
+        writeln!(out, "Since resume")?;
+    }
+    let raw: f64 = KINDS.iter().map(|k| n(&format!("dealt_{k}"))).sum();
+    write!(out, "Recorded {raw:.0}")?;
     if let Some(game) = row.get("damage").and_then(|v| v.as_f64()) {
-        if let Some(value) = game_total(game, observed) {
+        if let Some(value) = verified {
             write!(out, " · Game total {value:.0}")?;
             if game != value {
                 write!(out, " (decoded from raw bits)")?;
@@ -254,16 +321,24 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
     Ok(())
 }
 
-pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
+pub fn run(
+    input: impl BufRead,
+    mut out: impl Write,
+    checkpoint: Option<&crate::inventory::Checkpoint>,
+) -> Result<()> {
+    let mut matched = false;
     // Snapshots are cumulative across chapters, including repeated menu frames.
     let mut last = None;
     for event in events(input) {
-        let Snapshot::Fresh(row) = event?.snapshot else {
+        let Snapshot::Fresh(mut row) = event?.snapshot else {
             continue;
         };
         let Some(run) = row.get("combat_run").and_then(|v| v.as_u64()) else {
             continue;
         };
+        if let Some(save) = checkpoint {
+            matched |= save.attach(&mut row) && row.contains_key("checkpoint_damage");
+        }
         if let Some((id, previous)) = &last {
             if *id != run {
                 report(*id, previous, &mut out)?;
@@ -272,6 +347,9 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             }
         }
         last = Some((run, row));
+    }
+    if checkpoint.is_some() && !matched {
+        return Err("No matching resumed run with saved damage".into());
     }
     if let Some((id, row)) = last {
         report(id, &row, &mut out)?;
@@ -450,6 +528,25 @@ mod tests {
     }
 
     #[test]
+    fn resume_keeps_enemy_shares_separate_and_requires_game_confirmation() {
+        let mut row =
+            json!({"grant_history":"resumed","checkpoint_damage":{"total":900.,"power":900.},
+            "dealt_attack":100,"enemy_damage_attack":100,"damage":1000f32.to_bits()})
+            .as_object()
+            .unwrap()
+            .clone();
+        for (total, ok) in [(1000f32.to_bits(), true), (100, false)] {
+            row.insert("damage".into(), json!(total));
+            let mut out = Vec::new();
+            report(1, &row, &mut out).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert_eq!(text.contains("Full run · 1000"), ok);
+            assert_eq!(text.contains("90.0%"), ok);
+            assert!(text.contains("100.0%"));
+        }
+    }
+
+    #[test]
     fn cumulative_frames_and_props_do_not_inflate_shares() {
         let mut input = String::new();
         for (i, id) in [1, 1, 2].into_iter().enumerate() {
@@ -459,7 +556,7 @@ mod tests {
             input.push_str(&format!("{frame}\n"));
         }
         let mut output = Vec::new();
-        run(input.as_bytes(), &mut output).unwrap();
+        run(input.as_bytes(), &mut output, None).unwrap();
         let text = String::from_utf8(output).unwrap();
         assert_eq!(text.matches("100 confirmed enemy damage").count(), 2);
         assert_eq!(text.matches("75.0%").count(), 2);

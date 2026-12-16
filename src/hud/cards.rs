@@ -1,7 +1,9 @@
 use super::{GOLD, MINT, MUTED, Panel, Renderer, icons};
 use image::{Rgba, RgbaImage};
 
-pub(super) const COLUMN: u32 = 204;
+pub(super) const INSET: u32 = 16;
+const CHAPTER_PAD: u32 = 6;
+const TEXT_LIMIT: u32 = 174;
 const ICON: u32 = 128;
 pub(super) const HEADER: u32 = 28;
 const HERO_PADDING: u32 = 3;
@@ -10,9 +12,16 @@ const ROW: u32 = 20;
 const PADDING: u32 = 10;
 impl Panel {
     pub(super) fn chapter_height(&self) -> u32 {
-        if self.chapter.is_some() { HEADER } else { 0 }
+        if self.chapter.is_some() {
+            HEADER + CHAPTER_PAD
+        } else {
+            0
+        }
     }
     pub(super) fn info_height(&self) -> u32 {
+        self.base_height() + self.damage.as_ref().map_or(0, |d| d.height(self))
+    }
+    pub(super) fn base_height(&self) -> u32 {
         self.chapter_height()
             + HERO_HEIGHT
             + if self.bonuses.is_empty() {
@@ -26,39 +35,69 @@ impl Panel {
 #[cfg(any(test, target_os = "linux"))]
 pub(super) const CARD_HEIGHT: u32 = ICON + 118;
 #[cfg(any(test, target_os = "linux"))]
-pub(super) const INFO_HEIGHT: u32 = HERO_HEIGHT + PADDING + ROW * 2;
+pub(super) const INFO_HEIGHT: u32 =
+    HERO_HEIGHT + PADDING + ROW * 2 + HEADER + CHAPTER_PAD + super::damage::MAX_HEIGHT;
 #[cfg(any(test, target_os = "linux"))]
-pub(super) const MAX_SIZE: (u32, u32) = (2 * COLUMN, CARD_HEIGHT + 2 + HEADER + INFO_HEIGHT);
+pub(super) const MAX_SIZE: (u32, u32) = (
+    2 * (TEXT_LIMIT + 2 * INSET),
+    CARD_HEIGHT + 2 + INFO_HEIGHT - 2 * super::damage::ROW,
+);
 const RULE: Rgba<u8> = Rgba([104, 89, 68, 255]);
 
 impl Renderer {
+    pub(super) fn info_width(&self, panel: &Panel) -> u32 {
+        let face = self.heading();
+        let rank = panel
+            .rank
+            .map_or(0., |n| face.measure(&format!("Rank {n}"), 14.) + 16.);
+        let mut content = face.measure(&panel.hero, 16.) + rank;
+        if let Some(chapter) = panel.chapter {
+            content = content.max(face.measure(&format!("Chapter {chapter}"), 21.));
+        }
+        for (name, value) in &panel.bonuses {
+            content = content.max(face.measure(name, 12.5) + face.measure(value, 13.) + 16.);
+        }
+        // Reserve stable numeric columns while damage changes.
+        if panel.damage.is_some() {
+            content = content.max(192.);
+        }
+        content.ceil() as u32 + 2 * INSET
+    }
+
     pub(super) fn info(&self, img: &mut RgbaImage, panel: &Panel, width: u32) {
         if let Some(chapter) = panel.chapter {
             self.heading().centered(
                 img,
-                (width / 2, 21),
-                19.,
+                (width / 2, 21 + CHAPTER_PAD),
+                21.,
                 GOLD,
                 &format!("Chapter {chapter}"),
             );
         }
         let mut y = panel.chapter_height();
-        let hero = self.fonts.bold(self.scale);
+        let hero = self.heading();
         let baseline = y + 19 + HERO_PADDING;
-        let mut right = width - 12;
+        let mut right = width - INSET;
         if let Some(rank) = panel.rank {
             let label = format!("Rank {rank}");
-            let x = right - hero.measure(&label, 12.5).ceil() as u32;
-            hero.text(img, (x, baseline), width - x, 12.5, GOLD, &label);
+            let x = right - hero.measure(&label, 14.).ceil() as u32;
+            hero.text(img, (x, baseline), width - x, 14., GOLD, &label);
             right = x - 8;
         }
-        hero.text(img, (12, baseline), right - 12, 12.5, MUTED, &panel.hero);
+        hero.text(
+            img,
+            (INSET, baseline),
+            right - INSET,
+            16.,
+            super::WHITE,
+            &panel.hero,
+        );
         y += HERO_HEIGHT;
         for (label, value) in &panel.bonuses {
-            let x = width - 12 - self.body().measure(value, 13.).ceil() as u32;
-            self.body()
-                .text(img, (12, y + 19), x - 18, 12.5, MUTED, label);
-            self.body()
+            let x = width - INSET - self.heading().measure(value, 13.).ceil() as u32;
+            self.heading()
+                .text(img, (INSET, y + 19), x - INSET - 6, 12.5, MUTED, label);
+            self.heading()
                 .text(img, (x, y + 19), width - x, 13., MINT, value);
             y += ROW;
         }
@@ -70,10 +109,10 @@ impl Renderer {
         }
         let mut lines = Vec::new();
         let mut rest = text.trim();
-        while lines.len() < 2 && self.body().measure(rest, 13.) > 174. {
+        while lines.len() < 2 && self.body().measure(rest, 13.) > TEXT_LIMIT as f32 {
             let Some((at, _)) = rest
                 .match_indices(' ')
-                .take_while(|(i, _)| self.body().measure(&rest[..*i], 13.) <= 174.)
+                .take_while(|(i, _)| self.body().measure(&rest[..*i], 13.) <= TEXT_LIMIT as f32)
                 .last()
             else {
                 break;
@@ -140,18 +179,37 @@ impl Renderer {
         };
         let top = panel.info_height();
         let name_y = top + 46 + icon_height;
-        let width = COLUMN * entries.len() as u32;
+
         let lines: Vec<_> = entries
             .iter()
             .map(|(_, reason)| self.reason_lines(reason))
             .collect();
+        let label = label.to_uppercase();
+        let content = entries
+            .iter()
+            .map(|(name, _)| self.heading().measure(name, 20.))
+            .chain(
+                lines
+                    .iter()
+                    .flatten()
+                    .map(|line| self.body().measure(line, 13.)),
+            )
+            .fold(0., f32::max)
+            .ceil() as u32;
+        let count = entries.len() as u32;
+        let needed = content.min(TEXT_LIMIT).max(icon_height.saturating_sub(10)) + 2 * INSET;
+        let width = (needed * count)
+            .max(self.info_width(panel))
+            .max(self.heading().measure(&label, 13.).ceil() as u32 + 2 * INSET + 24)
+            .next_multiple_of(2 * count);
+        let column = width / count;
         let bottom = name_y + 16 + 15 * lines.iter().map(Vec::len).max()? as u32;
         let mut img = self.frame(panel, width, bottom - top);
-        let label = label.to_uppercase();
+
         self.heading()
             .centered(&mut img, (width / 2, top + 18), 13., GOLD, &label);
         let gap = (self.heading().measure(&label, 13.) / 2.).ceil() as u32 + 12;
-        for x in self.px(16)..self.px((width / 2).saturating_sub(gap)) {
+        for x in self.px(INSET)..self.px((width / 2).saturating_sub(gap)) {
             let opposite = img.width() - x - 1;
             for x in [x, opposite] {
                 img.put_pixel(x, self.px(top + 14), RULE);
@@ -160,14 +218,14 @@ impl Renderer {
         if entries.len() == 2 {
             for y in self.px(top + 30)..self.px(bottom - 10) {
                 if y.abs_diff(self.px(name_y - 5)) > self.px(14) {
-                    img.put_pixel(self.px(COLUMN), y, Rgba([48, 60, 78, 255]));
+                    img.put_pixel(self.px(column), y, Rgba([48, 60, 78, 255]));
                 }
             }
-            self.body()
-                .centered(&mut img, (COLUMN, name_y), 19., GOLD, "↔");
+            self.heading()
+                .centered(&mut img, (column, name_y), 19., GOLD, "↔");
         }
         for (i, (name, _)) in entries.into_iter().enumerate() {
-            let center = COLUMN * i as u32 + COLUMN / 2;
+            let center = column * i as u32 + column / 2;
             if side > 0 {
                 let x = self.px(center) - side / 2;
                 let y = self.px(top + 29);

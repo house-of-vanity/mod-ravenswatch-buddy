@@ -117,6 +117,12 @@ impl Hero {
         words(row, "held_talents").filter_map(|s| self.lookup(s))
     }
 
+    pub fn held_ultimate(&self, row: &Row) -> Option<&str> {
+        self.held(row)
+            .find(|t| t.stage == 2)
+            .map(|t| t.name.as_str())
+    }
+
     // https://ravenswatch.wiki.gg/wiki/Juliet/Talents
     pub fn volcanic_shots(&self, row: &Row) -> Option<u8> {
         if self.name != "Juliet" || !self.held(row).any(|t| t.name == "Volcanic Shots") {
