@@ -5,20 +5,26 @@ local M = {}
 local registrations = {}
 local saw_menu = false
 
--- Observe the game's per-copy registration. The SDK calls the original
--- routine with its original arguments and preserves the return value.
-local inventory_available = R.debug.observe("MagicalObject_RegisterInstance", "vppu",
-    function(_, hero, _, add_to_active)
-        if not hero or hero ~= R.entity.hero() then return end
-        local totals = registrations[hero] or {calls=0, flagged=0, unknown=0}
-        totals.calls = totals.calls + 1
-        if type(add_to_active) ~= "number" then
-            totals.unknown = totals.unknown + 1
-        elseif add_to_active % 256 ~= 0 then
-            totals.flagged = totals.flagged + 1
-        end
-        registrations[hero] = totals
-    end)
+-- Restricted SDKs expose observe() but throw when it is called.
+local inventory_available = false
+if R.debug and R.debug.observe then
+    local ok, armed = pcall(R.debug.observe, "MagicalObject_RegisterInstance", "vppu",
+        function(_, hero, _, add_to_active)
+            if not hero or hero ~= R.entity.hero() then return end
+            local totals = registrations[hero] or {calls=0, flagged=0, unknown=0}
+            totals.calls = totals.calls + 1
+            if type(add_to_active) ~= "number" then
+                totals.unknown = totals.unknown + 1
+            elseif add_to_active % 256 ~= 0 then
+                totals.flagged = totals.flagged + 1
+            end
+            registrations[hero] = totals
+        end)
+    inventory_available = ok and armed or false
+end
+if not inventory_available then
+    R.log("[buddy] item registration observer unavailable, continuing with SDK events")
+end
 
 R.on("run:start", function() registrations = {} end)
 R.on("gameplay:GAME_END_FAILED", function() registrations = {} end)
