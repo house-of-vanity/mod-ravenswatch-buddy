@@ -2,3 +2,15 @@
 type = "bool"
 label = "Back up saves on Save & Quit"
 default = false
+
+[fields.keep_runs]
+type = "enum"
+label = "Run recordings to keep"
+choices = ["Unlimited", "5", "20", "50"]
+default = "Unlimited"
+
+[fields.keep_saves]
+type = "enum"
+label = "Chapter backups to keep"
+choices = ["Unlimited", "5", "20", "50"]
+default = "Unlimited"

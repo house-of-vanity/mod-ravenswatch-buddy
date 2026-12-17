@@ -5,7 +5,7 @@ mod view;
 
 use crate::{
     Result,
-    library::{self, Settings},
+    library::{self, Favorites},
     vault,
 };
 use eframe::egui;
@@ -55,11 +55,13 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
         }
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    let icon = include_bytes!("../data/app-icon-macos.png");
+    #[cfg(not(target_os = "macos"))]
+    let icon = include_bytes!("../data/app-icon.png");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
-                "../data/app-icon.png"
-            ))?)
+            .with_icon(eframe::icon_data::from_png_bytes(icon)?)
             .with_inner_size([1260., 800.])
             .with_min_inner_size([760., 520.])
             .with_fullscreen(
@@ -95,11 +97,11 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
 enum Request {
     Scan(bool),
     Remember(String, String),
-    Settings(Settings, bool),
+    Favorites(Favorites),
     Restore(PathBuf, String),
 }
 enum Reply {
-    Library(Vec<Arc<Run>>, Settings, bool),
+    Library(Vec<Arc<Run>>, Favorites, bool),
     Message(String),
     Synced(std::result::Result<usize, String>),
     Done,
@@ -173,11 +175,8 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                             }
                         }
                     }
-                    Request::Settings(settings, trim) => {
-                        settings.write(&preferences)?;
-                        if trim && src.local {
-                            library::trim(&src.root)?;
-                        }
+                    Request::Favorites(stars) => {
+                        stars.write(&preferences)?;
                         let _ = reply.send(Reply::Message("Library updated".into()));
                     }
                     Request::Restore(backup, hash) => {
@@ -200,7 +199,7 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                     eprintln!("Cache cleanup: {e}");
                 }
                 let records = index.scan(&src.root)?;
-                let settings = Settings::read(&preferences)?;
+                let settings = Favorites::read(&preferences)?;
                 let ready = src.can_restore()
                     && state
                         .as_deref()
@@ -235,11 +234,6 @@ enum Tab {
     Saves,
     Options,
 }
-enum Confirm {
-    Restore(Arc<Run>),
-    Limits(Settings),
-}
-
 #[derive(Debug, PartialEq)]
 enum Connection {
     Local,
@@ -293,7 +287,7 @@ struct App {
     send: mpsc::Sender<Request>,
     receive: mpsc::Receiver<Reply>,
     records: Vec<Arc<Run>>,
-    settings: Settings,
+    settings: Favorites,
     ready: bool,
     tab: Tab,
     selected: Option<(String, u64)>,
@@ -304,7 +298,7 @@ struct App {
     scroll: bool,
     follow: bool,
     setting: usize,
-    confirm: Option<Confirm>,
+    confirm: Option<Arc<Run>>,
     toast: Option<(String, Instant)>,
     controls: input::Controls,
     icons: crate::hud::icons::Icons,
@@ -342,7 +336,7 @@ impl App {
             send,
             receive,
             records: vec![],
-            settings: Settings::default(),
+            settings: Favorites::default(),
             ready: false,
             tab: Tab::Runs,
             selected: None,
@@ -389,7 +383,7 @@ impl App {
         self.icons = Default::default();
         self.textures.clear();
         self.remember();
-        self.settings = Settings::default();
+        self.settings = Favorites::default();
         self.ready = false;
         self.selected = None;
         self.tab = Tab::Runs;
@@ -431,6 +425,11 @@ impl App {
                     self.records = records;
                     self.settings = settings;
                     self.ready = ready;
+                    if !ready && self.confirm.take().is_some() {
+                        self.tell(
+                            "Restore canceled. Close Ravenswatch and check your local profile.",
+                        );
+                    }
                 }
                 Reply::Message(s) => self.tell(s),
                 Reply::Done => {

@@ -6,13 +6,24 @@ local offers = require "offers"
 local screens = require "screens"
 local placements = require "placements"
 local evidence = require "menu_evidence"
-local backup_enabled = false
+local config = {}
 if R.config and R.config.get then
-    local ok, value = pcall(R.config.get, "backup_saves")
-    backup_enabled = ok and value == true
-    if R.config.on_change then
-        R.config.on_change("backup_saves", function(enabled) backup_enabled = enabled == true end)
+    local function watch(key)
+        local ok, value = pcall(R.config.get, key)
+        if ok then config[key] = value end
+        if R.config.on_change then
+            R.config.on_change(key, function(next_value) config[key] = next_value end)
+        end
     end
+    watch("backup_saves")
+    watch("keep_runs")
+    watch("keep_saves")
+end
+
+local function attach_config(row)
+    row.backup_enabled = config.backup_saves == true
+    row.keep_runs = tonumber(config.keep_runs) or 0
+    row.keep_saves = tonumber(config.keep_saves) or 0
 end
 local captured, roster
 local candidates = {}
@@ -247,12 +258,14 @@ R.schedule.every(publish_interval, function()
     placements.flush()
     local status = R.game and results.status(R.game, os.time())
     if status then
-        R.overlay.publish{ rows = {{buddy_status=status}}, meta = {heartbeat=os.time()} }
+        local row = {buddy_status=status}
+        attach_config(row)
+        R.overlay.publish{ rows = {row}, meta = {heartbeat=os.time()} }
         return
     end
     local snapshot = collector.sample()
     if snapshot then
-        snapshot.backup_enabled = backup_enabled
+        attach_config(snapshot)
         for _, name in pairs(life_events) do snapshot[name] = life[name] or 0 end
         snapshot.pickup_requests = pickup_requests
         inventory.attach(snapshot, recent)

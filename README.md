@@ -41,12 +41,12 @@ To combine a saved image and matching JSON snapshot offline, run `./ravenswatch-
 
 ## Desktop app
 
-Open `ravenswatch-buddy` on Linux or **Ravenswatch Buddy.app** on macOS. The Steam launcher records runs automatically, even with the viewer closed. Buddy compresses completed recordings with Zstandard and reads older JSONL files.
+Open `ravenswatch-buddy` on Linux or **Ravenswatch Buddy.app** on macOS. You can browse existing recordings and backups without Ravenswatch or the mod installed. Recording new runs and creating automatic backups require the mod and Steam launcher. Both work with the viewer closed. Buddy compresses completed recordings with Zstandard and reads older JSONL files.
 
 - **Run History** lets you drag the timeline, jump between events and review hero stats, talents, items and damage. Party controls appear when teammates are recorded. The timeline uses game time when available. A tilde marks estimates from pause events. Recorded times include idle time. Hover over the duration for the original length.
 - **Saved Games** lists chapter backups. Enable **Back up saves on Save & Quit** under **Mods → Ravenswatch Buddy** in the game. With one local profile, use **Save & Quit** and wait at the menu for the save to finish.
 - **Restore** requires Ravenswatch to be closed on the Linux gaming PC. It rolls back the entire profile, including permanent progression. Buddy saves and verifies a recovery copy first. To undo a restore, select the newest **Previous profile** in **Saved Games**.
-- **Settings** keeps everything by default. Separate limits apply to Buddy recordings and automatic chapter backups. Favorites and recovery copies are protected.
+- **Retention** is configured in-game under **Settings → Mods → Ravenswatch Buddy**. Choose **Unlimited** (default), **5**, **20** or **50** separately for run recordings and chapter backups. When Buddy archives a new entry, it deletes older entries of that type beyond the limit. Local favorites, manual backups and recovery copies are protected. Previous desktop limits no longer apply.
 
 Inspect talents and magical objects with the left stick, WASD or mouse hover. Use the D-pad to browse runs, events and saves, triggers or shoulder buttons to switch pages and the right stick to scroll the Chronicle in Run History. On Saved Games, use X (Xbox), Square (PlayStation) or R (keyboard) to review a restore before confirming. Keyboard shortcuts appear when you press a key. Gamepad support uses SDL2 when available.
 

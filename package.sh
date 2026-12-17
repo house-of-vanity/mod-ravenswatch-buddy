@@ -9,9 +9,9 @@ if [[ ${1:-} == --macos ]]; then
     icons=target/AppIcon.iconset
     mkdir -p "$icons"
     for size in 16 32 128 256 512; do
-        sips -z "$size" "$size" data/app-icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
+        sips -z "$size" "$size" data/app-icon-macos.png --out "$icons/icon_${size}x${size}.png" >/dev/null
         pixels=$((size * 2))
-        sips -z "$pixels" "$pixels" data/app-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+        sips -z "$pixels" "$pixels" data/app-icon-macos.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
     done
     iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
     cp data/germania-one/OFL.txt "$app/Contents/Resources/GermaniaOne-OFL.txt"

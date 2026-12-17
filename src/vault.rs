@@ -116,8 +116,13 @@ impl Watcher {
     pub fn observe(&mut self, row: &Row) {
         if let Some(status) = row.get("buddy_status") {
             if status == "ready" {
-                if let Some(row) = self.last.take() {
-                    self.pending = Some((row, Instant::now()));
+                if let Some(mut last) = self.last.take()
+                    && row.get("backup_enabled").and_then(|v| v.as_bool()) != Some(false)
+                {
+                    if let Some(limit) = row.get("keep_saves") {
+                        last.insert("keep_saves".into(), limit.clone());
+                    }
+                    self.pending = Some((last, Instant::now()));
                 }
             } else {
                 self.last = None;
@@ -181,9 +186,10 @@ impl Watcher {
         }
         let target = save(root, p, &bytes, &summary, "save")?;
         self.seen = Some(time);
+        let result = library::trim(root, library::Archive::Saves, row);
         self.pending = None;
         eprintln!("Saved checkpoint {}", target.display());
-        library::trim(root)
+        result
     }
 }
 
@@ -232,7 +238,13 @@ pub fn running(root: &Path) -> Result<bool> {
     {
         return Ok(true);
     }
-    for entry in fs::read_dir("/proc")?.flatten() {
+    game_open(Path::new("/proc"))
+}
+
+#[cfg(feature = "desktop")]
+fn game_open(processes: &Path) -> Result<bool> {
+    for entry in fs::read_dir(processes)? {
+        let entry = entry?;
         if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
             continue;
         }
@@ -337,6 +349,9 @@ pub fn recover(root: &Path, state: &Path) -> Result<bool> {
     let lock = fs::File::create(root.join("capture.lock"))?;
     lock.try_lock().map_err(|_| "Recorder is active")?;
     let target = single_profile(state).ok_or("Expected one local profile")?;
+    if game_open(Path::new("/proc"))? {
+        return Ok(false);
+    }
     RestoreJournal::finish(root, &target)?;
     Ok(true)
 }
@@ -346,14 +361,23 @@ pub fn restore(root: &Path, state: &Path, backup: &Path, expected: &str) -> Resu
     if running(root)? {
         return Err("Close Ravenswatch before restoring".into());
     }
-    restore_closed(root, state, backup, expected)
+    restore_closed(root, state, backup, expected, Path::new("/proc"))
 }
 
 #[cfg(feature = "desktop")]
-fn restore_closed(root: &Path, state: &Path, backup: &Path, expected: &str) -> Result<PathBuf> {
+fn restore_closed(
+    root: &Path,
+    state: &Path,
+    backup: &Path,
+    expected: &str,
+    processes: &Path,
+) -> Result<PathBuf> {
     let lock = fs::File::create(root.join("capture.lock"))?;
     lock.try_lock().map_err(|_| "Recorder is active")?;
     let target = single_profile(state).ok_or("Expected one local profile")?;
+    if game_open(processes)? {
+        return Err("Close Ravenswatch before restoring".into());
+    }
     RestoreJournal::finish(root, &target)?;
     if backup.file_name() != target.file_name()
         || !backup
@@ -371,6 +395,9 @@ fn restore_closed(root: &Path, state: &Path, backup: &Path, expected: &str) -> R
     let recovery = save(root, &target, &old, &Row::new(), "undo")?;
     if pair(&target)? != old {
         return Err("Active save changed during restore".into());
+    }
+    if game_open(processes)? {
+        return Err("Ravenswatch opened during restore. Profile unchanged.".into());
     }
     RestoreJournal::begin(root, &target, recovery.clone(), &old, &data)?;
     let temp = companion(&target)?;
@@ -469,14 +496,28 @@ mod tests {
         let bytes = test_profile();
         let backup = save(root, &path, &bytes, &Row::new(), "save").unwrap();
         let hash = blake3::hash(&bytes).to_hex();
+        let processes = root.join("proc");
+        let game = processes.join("123");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("comm"), "Ravenswatch.exe\n").unwrap();
+        assert!(restore_closed(root, &state, &backup, &hash, &processes).is_err());
+        fs::write(game.join("comm"), "wine").unwrap();
+        fs::write(
+            game.join("cmdline"),
+            b"wine\0Z:\\Ravenswatch\\RAVENSWATCH.EXE\0",
+        )
+        .unwrap();
+        assert!(restore_closed(root, &state, &backup, &hash, &processes).is_err());
+        assert_eq!(pair(&path).unwrap(), original);
+        fs::write(game.join("cmdline"), b"unrelated\0").unwrap();
         let lock = fs::File::create(root.join("capture.lock")).unwrap();
         lock.try_lock().unwrap();
-        assert!(restore_closed(root, &state, &backup, &hash).is_err());
+        assert!(restore_closed(root, &state, &backup, &hash, &processes).is_err());
         drop(lock);
-        assert!(restore_closed(root, &state, &backup, "wrong").is_err());
+        assert!(restore_closed(root, &state, &backup, "wrong", &processes).is_err());
         assert_eq!(pair(&path).unwrap(), original);
         assert_eq!(fs::read_dir(root.join("checkpoints")).unwrap().count(), 1);
-        let undo = restore_closed(root, &state, &backup, &hash).unwrap();
+        let undo = restore_closed(root, &state, &backup, &hash, &processes).unwrap();
         assert_eq!(pair(&path).unwrap(), bytes);
         assert_eq!(pair(&undo).unwrap(), original);
         assert!(managed(undo.parent().unwrap()));
@@ -489,7 +530,14 @@ mod tests {
                 .to_string_lossy()
                 .starts_with("undo-")
         );
-        restore_closed(root, &state, &undo, &blake3::hash(&original).to_hex()).unwrap();
+        restore_closed(
+            root,
+            &state,
+            &undo,
+            &blake3::hash(&original).to_hex(),
+            &processes,
+        )
+        .unwrap();
         assert_eq!(pair(&path).unwrap(), original);
     }
 
@@ -545,5 +593,40 @@ mod tests {
         RestoreJournal::finish(root, &path).unwrap();
         assert_eq!(pair(&path).unwrap(), new);
         assert!(!RestoreJournal::path(root).exists());
+    }
+
+    #[test]
+    fn save_limit_only_prunes_unstarred_automatic_backups() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let (_, path) = fixture(root);
+        let bytes = test_profile();
+        let mut saves = (0..22)
+            .map(|_| save(root, &path, &bytes, &Row::new(), "save").unwrap())
+            .collect::<Vec<_>>();
+        saves.sort();
+        let undo = save(root, &path, &bytes, &Row::new(), "undo").unwrap();
+        let manual = save(root, &path, &bytes, &Row::new(), "manual").unwrap();
+        let id = saves[0]
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        fs::write(
+            root.join("favorites.json"),
+            json!({"favorites":[id]}).to_string(),
+        )
+        .unwrap();
+        let mut row = Row::new();
+        row.insert("keep_runs".into(), 5.into());
+        library::trim(root, library::Archive::Saves, &row).unwrap();
+        assert!(saves.iter().all(|p| p.exists()));
+        row.insert("keep_saves".into(), 20.into());
+        library::trim(root, library::Archive::Saves, &row).unwrap();
+        assert!(saves[0].exists() && manual.exists() && undo.exists());
+        assert!(!saves[1].exists());
+        assert!(saves[2..].iter().all(|p| p.exists()));
     }
 }

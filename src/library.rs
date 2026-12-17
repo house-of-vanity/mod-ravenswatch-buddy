@@ -57,72 +57,78 @@ pub fn atomic(path: &Path, data: &[u8]) -> Result<()> {
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
-pub struct Settings {
+pub struct Favorites {
     pub favorites: BTreeSet<String>,
-    pub runs: usize,
-    pub saves: usize,
 }
-impl Settings {
+impl Favorites {
     pub fn read(root: &Path) -> Result<Self> {
-        match fs::read(root.join("library.json")) {
-            Ok(b) => Ok(serde_json::from_slice(&b)?),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e.into()),
+        // Older viewers stored stars alongside desktop retention settings.
+        for file in ["favorites.json", "library.json"] {
+            match fs::read(root.join(file)) {
+                Ok(b) => return Ok(serde_json::from_slice(&b)?),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            }
         }
+        Ok(Self::default())
     }
     #[cfg(feature = "desktop")]
     pub fn write(&self, root: &Path) -> Result<()> {
         fs::create_dir_all(root)?;
         atomic(
-            &root.join("library.json"),
+            &root.join("favorites.json"),
             &serde_json::to_vec_pretty(self)?,
         )
     }
 }
 
-pub fn trim(root: &Path) -> Result<()> {
-    let settings = Settings::read(root)?;
-    for (folder, limit) in [
-        ("recordings", settings.runs),
-        ("checkpoints", settings.saves),
-    ] {
-        if !matches!(limit, 10 | 50 | 100 | 500) {
+pub enum Archive {
+    Runs,
+    Saves,
+}
+
+pub fn trim(root: &Path, archive: Archive, row: &Row) -> Result<()> {
+    let (folder, key) = match archive {
+        Archive::Runs => ("recordings", "keep_runs"),
+        Archive::Saves => ("checkpoints", "keep_saves"),
+    };
+    let Some(limit @ (5 | 20 | 50)) = row.get(key).and_then(|n| n.as_u64()) else {
+        return Ok(());
+    };
+    let dir = root.join(folder);
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let settings = Favorites::read(root)?;
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let e = entry?;
+        let ty = e.file_type()?;
+        let name = e.file_name().to_string_lossy().to_string();
+        let id = name.strip_suffix(".jsonl.zst").unwrap_or(&name);
+        if settings.favorites.contains(id) {
             continue;
         }
-        let dir = root.join(folder);
-        if !dir.is_dir() {
-            continue;
+        let run = folder == "recordings"
+            && ty.is_file()
+            && id.strip_prefix("run-").is_some_and(|s| {
+                chrono::NaiveDateTime::parse_from_str(s, "%Y%m%d-%H%M%S-%6f").is_ok()
+            })
+            && name.ends_with(".jsonl.zst");
+        let checkpoint = folder == "checkpoints"
+            && ty.is_dir()
+            && name.starts_with("save-")
+            && vault::managed(&e.path());
+        if run || checkpoint {
+            entries.push(e.path());
         }
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(dir)? {
-            let e = entry?;
-            let ty = e.file_type()?;
-            let name = e.file_name().to_string_lossy().to_string();
-            let id = name.strip_suffix(".jsonl.zst").unwrap_or(&name);
-            if settings.favorites.contains(id) {
-                continue;
-            }
-            let run = folder == "recordings"
-                && ty.is_file()
-                && id.strip_prefix("run-").is_some_and(|s| {
-                    chrono::NaiveDateTime::parse_from_str(s, "%Y%m%d-%H%M%S-%6f").is_ok()
-                })
-                && name.ends_with(".jsonl.zst");
-            let checkpoint = folder == "checkpoints"
-                && ty.is_dir()
-                && name.starts_with("save-")
-                && vault::managed(&e.path());
-            if run || checkpoint {
-                entries.push(e.path());
-            }
-        }
-        entries.sort();
-        for path in entries.into_iter().rev().skip(limit) {
-            if folder == "recordings" {
-                fs::remove_file(path)?;
-            } else {
-                vault::remove(&path)?;
-            }
+    }
+    entries.sort();
+    for path in entries.into_iter().rev().skip(limit as usize) {
+        if folder == "recordings" {
+            fs::remove_file(path)?;
+        } else {
+            vault::remove(&path)?;
         }
     }
     Ok(())
@@ -164,10 +170,11 @@ impl Session {
             last: Row::new(),
         })
     }
-    fn finish(self) -> Result<()> {
+    fn finish(self, root: &Path) -> Result<()> {
         self.file.sync_all()?;
         drop(self.file);
-        compress(&self.path)
+        compress(&self.path)?;
+        trim(root, Archive::Runs, &self.last)
     }
 }
 
@@ -202,7 +209,7 @@ pub fn capture(state: &Path) -> Result<()> {
     let dest = root.clone();
     let worker = std::thread::spawn(move || {
         for session in rx {
-            if let Err(e) = session.finish().and_then(|_| trim(&dest)) {
+            if let Err(e) = session.finish(&dest) {
                 eprintln!("Archive: {e}");
             }
         }
@@ -229,6 +236,12 @@ pub fn capture(state: &Path) -> Result<()> {
             last_seen = Some(Instant::now());
         }
         if let Some(row) = fresh {
+            if status
+                && let Some(session) = &mut active
+                && let Some(limit) = row.get("keep_runs")
+            {
+                session.last.insert("keep_runs".into(), limit.clone());
+            }
             watcher.observe(row);
         }
         if let Some(a) = &mut active
@@ -310,20 +323,42 @@ pub(crate) mod tests {
         for f in ["run-manual.jsonl.zst", "run-20251001-120000-000000.jsonl"] {
             fs::write(dir.join(f), "").unwrap();
         }
-        trim(&tmp.0).unwrap();
+        trim(&tmp.0, Archive::Runs, &Row::new()).unwrap();
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 14);
-        let settings = Settings {
-            runs: 10,
-            favorites: BTreeSet::from([id(0)]),
-            ..Default::default()
-        };
+        let legacy = serde_json::json!({"runs":10, "saves":10, "favorites":[id(0)]});
         atomic(
             &tmp.0.join("library.json"),
-            &serde_json::to_vec(&settings).unwrap(),
+            &serde_json::to_vec(&legacy).unwrap(),
         )
         .unwrap();
-        trim(&tmp.0).unwrap();
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 13);
+        let mut row = Row::new();
+        row.insert("keep_saves".into(), 5.into());
+        for n in [0, 1, 10, 100, 500] {
+            row.insert("keep_runs".into(), n.into());
+            trim(&tmp.0, Archive::Runs, &row).unwrap();
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 14);
+        row.insert("keep_runs".into(), 5.into());
+        trim(&tmp.0, Archive::Runs, &row).unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 8);
         assert!(!dir.join(format!("{}.jsonl.zst", id(1))).exists());
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn favoriting_does_not_edit_legacy_retention_settings() {
+        let tmp = Temp::new();
+        let path = tmp.0.join("library.json");
+        let legacy = br#"{"runs":10,"saves":50,"favorites":["a"]}"#;
+        fs::write(&path, legacy).unwrap();
+        let mut stars = Favorites::read(&tmp.0).unwrap();
+        assert!(stars.favorites.remove("a"));
+        stars.favorites.insert("b".into());
+        stars.write(&tmp.0).unwrap();
+        assert_eq!(fs::read(path).unwrap(), legacy);
+        assert_eq!(
+            Favorites::read(&tmp.0).unwrap().favorites,
+            BTreeSet::from(["b".into()])
+        );
     }
 }

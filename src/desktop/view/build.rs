@@ -58,7 +58,7 @@ impl App {
                 x += width;
             }
             ui.add_space(6.);
-            let cols = (ui.available_width() / 144.).floor().clamp(1., 3.) as usize;
+            let cols = ((ui.available_width() / 144.).floor() as usize).clamp(1, values.len());
             for (line, chunk) in values.chunks(cols).enumerate() {
                 ui.columns(cols, |cells| {
                     for (j, (cell, (kind, n))) in cells.iter_mut().zip(chunk).enumerate() {
@@ -125,7 +125,9 @@ impl App {
         let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2. - 30.;
         let height = (ui.available_height() - 94.).max(32.);
         let longest = lengths[0].max(lengths[1]).max(1);
-        let mut columns = (width / 44.).floor().clamp(1., 5.) as usize;
+        let mut columns = ((width / 44.).floor().min(5.))
+            .max((width / 58.).floor())
+            .max(1.) as usize;
         while longest.div_ceil(columns) as f32 * 46. > height && width / (columns + 1) as f32 >= 32.
         {
             columns += 1;

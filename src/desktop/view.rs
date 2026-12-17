@@ -1,7 +1,7 @@
 mod build;
 mod commands;
 use super::{
-    App, Confirm, Request, Tab,
+    App, Request, Tab,
     input::Input,
     review::{self, Kind, Run, clock, hero, num, text},
     source::Source,
@@ -198,7 +198,7 @@ impl App {
         if !self.settings.favorites.remove(&run.id) {
             self.settings.favorites.insert(run.id.clone());
         }
-        self.request(Request::Settings(self.settings.clone(), false));
+        self.request(Request::Favorites(self.settings.clone()));
     }
     fn header(&mut self, ctx: &Context) {
         TopBottomPanel::top("crown")
@@ -685,7 +685,7 @@ impl App {
             ui.label(small(stamp));
         }
         if restore {
-            self.confirm = Some(Confirm::Restore(r.clone()));
+            self.confirm = Some(r.clone());
         }
         ui.add_space(5.);
         if !saved {
@@ -717,13 +717,12 @@ impl App {
             return;
         };
         let scroll_id = (&r.id, r.offset, self.player);
-        let side = !saved && ui.available_width() >= 675.;
         let area = ui.available_rect_before_wrap();
+        let sidebar = chronicle_rect(area, saved);
+        let side = sidebar.is_some();
         let mut left = area;
-        if side {
-            left.max.x = area.left() + (area.width() * 0.55).min(622.).min(area.width() - 274.);
-            let mut right = area;
-            right.min.x = left.right() + 10.;
+        if let Some(right) = sidebar {
+            left.max.x = right.left() - 10.;
             ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
                 self.events(ui, r, input.scroll)
             });
@@ -839,12 +838,36 @@ impl App {
                             self.cursor = m.ms;
                             self.follow = false;
                         }
-                        response.on_hover_text(&m.label);
                     }
                 });
         });
     }
 }
+fn chronicle_rect(area: Rect, saved: bool) -> Option<Rect> {
+    if saved || area.width() < 675. {
+        return None;
+    }
+    let width = (area.width() * 0.45 - 10.).min(448.);
+    Some(Rect::from_min_max(
+        area.right_top() - vec2(width, 0.),
+        area.right_bottom(),
+    ))
+}
+
+#[test]
+fn chronicle_stops_growing_on_wide_windows() {
+    let area = |w| Rect::from_min_size(pos2(24., 100.), vec2(w, 500.));
+    assert!(chronicle_rect(area(674.), false).is_none());
+    assert!(chronicle_rect(area(1600.), true).is_none());
+    for w in [675., 900., 1100., 2400.] {
+        let rect = chronicle_rect(area(w), false).unwrap();
+        assert_eq!(rect.right_bottom(), area(w).right_bottom());
+        assert_eq!(rect.height(), 500.);
+        assert!((293. ..=448.).contains(&rect.width()));
+        assert_eq!(rect.width() == 448., w >= 1100.);
+    }
+}
+
 fn stats(ui: &mut Ui, row: &Row) {
     let mut list = Vec::new();
     if let Some(n) = num(row, "chapter") {
@@ -891,17 +914,86 @@ fn stats(ui: &mut Ui, row: &Row) {
     }
     ui.add_space(4.);
 }
+fn server_row(ui: &mut Ui, host: &str, active: bool, selected: bool) -> (Response, bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
+    let action = Rect::from_center_size(rect.right_center() - vec2(48., 0.), vec2(80., 26.));
+    let mut name = rect;
+    if !active {
+        name.max.x = action.left() - 4.;
+    }
+    let row = ui
+        .interact(name, ui.id().with(("server", host)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(host);
+    let highlighted = selected || row.hovered();
+    let border = if highlighted || active { GOLD } else { EDGE };
+    let p = ui.painter();
+    p.rect(
+        rect,
+        3.,
+        if active {
+            Color32::from_rgb(59, 46, 37)
+        } else {
+            INK
+        },
+        Stroke::new(1_f32, border),
+        StrokeKind::Inside,
+    );
+    diamond(
+        p,
+        rect.left_center() + vec2(18., 0.),
+        5.,
+        if active { GOLD } else { INK },
+        border,
+    );
+    let label = Rect::from_min_max(
+        rect.left_top() + vec2(34., 0.),
+        action.left_bottom() + vec2(-8., 7.),
+    );
+    let mut job = text::LayoutJob::simple_singleline(
+        host.into(),
+        FontId::proportional(15.),
+        if active || highlighted { GOLD } else { PAPER },
+    );
+    job.wrap.max_rows = 1;
+    job.wrap.max_width = label.width().max(1.);
+    job.wrap.break_anywhere = true;
+    let galley = p.layout_job(job);
+    p.galley(
+        label.left_center() - vec2(0., galley.size().y / 2.),
+        galley,
+        PAPER,
+    );
+    let remove = if active {
+        p.text(
+            action.center(),
+            Align2::CENTER_CENTER,
+            "Current",
+            FontId::proportional(13.),
+            GOLD,
+        );
+        false
+    } else {
+        ui.place(
+            action,
+            Button::new("Forget").stroke(Stroke::new(1_f32, EDGE)),
+        )
+        .on_hover_text("Remove from list and keep cached files")
+        .clicked()
+    };
+    (row, remove)
+}
+
 impl App {
     fn options(&mut self, ui: &mut Ui, input: &Input) {
         let hosts = self.servers.0.len();
-        let max = hosts + if self.src.local { 2 } else { 0 };
         if self.setting <= hosts && input.step != 0 {
             self.setting = (self.setting as i32 + input.step).rem_euclid(hosts as i32 + 1) as usize;
         }
         self.setting = self
             .setting
             .saturating_add_signed(input.row as isize)
-            .min(max);
+            .min(hosts);
         ui.label(title("Library settings", 32.));
         ui.add_space(10.);
         let mut connect = input.accept && self.setting == 0;
@@ -927,25 +1019,34 @@ impl App {
                     || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
             });
             if let Some(error)=self.connection.error() {ui.colored_label(RED,error);}
-            if !self.servers.0.is_empty(){
-                ui.add_space(6.);
-                ui.label(title("Saved servers",18.));
-                let mut forget=None;
-                for (idx,host) in self.servers.0.iter().enumerate(){
-                    ui.horizontal(|ui|{
-                        let active=self.src.host.as_ref()==Some(host);
+            if !self.servers.0.is_empty() {
+                ui.add_space(8.);
+                let mut forget = None;
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width().min(480.));
+                    section(ui, "Saved servers", None);
+                    for (idx, host) in self.servers.0.iter().enumerate() {
+                        let active = self.src.host.as_ref() == Some(host);
                         let selected = self.setting == idx + 1;
-                        let label = RichText::new(host).color(if selected { GOLD } else { PAPER });
-                        let row = ui.selectable_label(active,label);
-                        if selected && (input.row != 0 || input.step != 0) { row.scroll_to_me(None); }
-                        if row.clicked() || (selected && input.accept) {
-                            self.address=format!("ssh://{host}"); connect=true;
+                        let (row, remove) = server_row(ui, host, active, selected);
+                        if selected && (input.row != 0 || input.step != 0) {
+                            row.scroll_to_me(None);
                         }
-                        if active {ui.label(small("Current"));}
-                        else if ui.small_button("Forget").on_hover_text("Remove from list and keep cached files").clicked(){forget=Some(idx);}
-                    });
+                        if row.clicked() || (selected && input.accept) {
+                            self.address = format!("ssh://{host}");
+                            connect = true;
+                        }
+                        if remove {
+                            forget = Some(idx);
+                        }
+                    }
+                });
+                if let Some(idx) = forget {
+                    self.servers.0.remove(idx);
+                    self.setting = 0;
+                    self.remember();
                 }
-                if let Some(idx)=forget {self.servers.0.remove(idx);self.setting=0;self.remember();}
+                ui.add_space(5.);
             }
             ui.label(small(self.src.root.display().to_string()));
             if self.src.host.is_some() {
@@ -962,37 +1063,10 @@ impl App {
                 Err(e) => self.tell(e.to_string()),
             }
         }
-        if self.src.local {
-            paper().show(ui, |ui| {
-                section(ui, "Keep recent history", None);
-                ui.label(small("Favorites, manual backups, recovery copies and older imported files are protected."));
-                let limits = [(1, "Runs", self.settings.runs), (2, "Saves", self.settings.saves)];
-                for (idx, name, limit) in limits {
-                    ui.horizontal_wrapped(|ui| {
-                        let active = self.setting == hosts + idx;
-                        let color = if active { GOLD } else { PAPER };
-                        ui.add_sized([76., 32.], Label::new(title(name, 18.).color(color)));
-                        let options = [0, 10, 50, 100, 500];
-                        let pos = options.iter().position(|&n| n == limit).unwrap_or_default();
-                        let target = pos.saturating_add_signed(input.step as isize).min(4);
-                        for (i, n) in options.into_iter().enumerate() {
-                            let button = if n == 0 { "Forever".into() } else { n.to_string() };
-                            let clicked = ui.selectable_label(n == limit, button).clicked();
-                            if n != limit && (clicked || active && i == target && input.step != 0) {
-                                self.setting = hosts + idx;
-                                let mut next = self.settings.clone();
-                                if idx == 1 { next.runs = n; } else { next.saves = n; }
-                                self.confirm = Some(Confirm::Limits(next));
-                            }
-                        }
-                    });
-                }
-            });
-        }
         paper().show(ui, |ui| {
-            section(ui, "Save & Quit", None);
-            ui.label("In Ravenswatch, open Settings > Mods > Ravenswatch Buddy and enable “Back up saves on Save & Quit”.");
-            ui.label(small("Restoring rolls back the entire profile. Buddy first saves a verified copy under Saved Games > Previous profile."));
+            section(ui, "Recording and backups", None);
+            ui.label("In Ravenswatch, open Settings > Mods > Ravenswatch Buddy to enable Save & Quit backups and set how many recordings and backups to keep.");
+            ui.label(small("Buddy keeps everything by default. Local favorites and profile recovery copies are protected."));
         });
     }
 
@@ -1002,27 +1076,17 @@ impl App {
         let device = self.controls.device;
         let sheet = device.sheet();
         let texture = self.textures.get(&format!("/{sheet}")).map(|t| t.id());
-        let Some(confirm) = &self.confirm else { return };
+        let Some(r) = &self.confirm else { return };
         Modal::new(Id::new("confirm")).frame(paper().inner_margin(26)).show(ctx, |ui| {
             ui.set_width(430.);
             ui.spacing_mut().item_spacing.y=10.;
-            match confirm {
-                Confirm::Restore(r) => {
-                    ui.label(title("Restore this profile?", 26.));
-                    let chapter=num(r.last(),"chapter").map(|n|format!("   ·   Chapter {}",n+1)).unwrap_or_default();
-                    ui.label(format!("{}{chapter}   ·   {}", outcome(r), r.when.format("%d %b %Y  %H:%M")));
-                    ui.label(title("Your current profile will be backed up",19.).color(GOLD));
-                    ui.label("Buddy verifies a recovery copy before switching profiles. If the backup fails, nothing changes.");
-                    ui.label("You’ll play with the ranks and unlocks from this save. To switch back, restore Previous profile in Saved Games. Progress from the two profiles stays separate.");
-                    ui.label(small("Keep the game closed until restoration completes."));
-                }
-                Confirm::Limits(s) => {
-                    ui.label(title("Change retention?", 26.));
-                    let label = |n: usize| if n == 0 { "all".to_owned() } else { n.to_string() };
-                    ui.label(format!("Keep {} runs and {} saves, plus favorites.", label(s.runs), label(s.saves)));
-                    ui.label("Buddy will delete older unprotected archives beyond these limits now.");
-                }
-            }
+            ui.label(title("Restore this profile?", 26.));
+            let chapter=num(r.last(),"chapter").map(|n|format!("   ·   Chapter {}",n+1)).unwrap_or_default();
+            ui.label(format!("{}{chapter}   ·   {}", outcome(r), r.when.format("%d %b %Y  %H:%M")));
+            ui.label(title("Your current profile will be backed up",19.).color(GOLD));
+            ui.label("Buddy verifies a recovery copy before switching profiles. If the backup fails, nothing changes.");
+            ui.label("You’ll play with the ranks and unlocks from this save. To switch back, restore Previous profile in Saved Games. Progress from the two profiles stays separate.");
+            ui.label(small("Keep the game closed until restoration completes."));
             ui.add_space(6.);
             ui.horizontal(|ui| {
                 let [a,b,..]=device.labels();
@@ -1043,12 +1107,11 @@ impl App {
         if cancel {
             self.confirm = None;
         } else if accept {
-            match self.confirm.take().unwrap() {
-                Confirm::Limits(settings) => self.request(Request::Settings(settings, true)),
-                Confirm::Restore(r) => {
-                    self.request(Request::Restore(r.file.clone(), r.save.clone().unwrap()))
-                }
-            }
+            let run = self.confirm.take().unwrap();
+            self.request(Request::Restore(
+                run.file.clone(),
+                run.save.clone().unwrap(),
+            ));
         }
     }
     pub(super) fn show(&mut self, ctx: &Context) {
