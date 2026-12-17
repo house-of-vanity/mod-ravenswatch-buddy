@@ -7,9 +7,10 @@ pub struct Checkpoint {
     hero: String,
     chapter: u32,
     level: u32,
-    shards: u32,
+    shards: f32,
     items: Value,
     damage: Option<Value>,
+    play_ms: Option<u64>,
     unknown_melody: bool,
 }
 
@@ -34,9 +35,16 @@ fn definition(data: &[u8]) -> Option<(&str, &[u8])> {
 }
 
 fn hero_key(name: &str) -> String {
-    name.trim_start_matches("The ")
+    let key = name
+        .trim_start_matches("The ")
         .replace([' ', '_', '-'], "")
-        .to_ascii_lowercase()
+        .to_ascii_lowercase();
+    match key.as_str() {
+        "red" => "scarlet".into(),
+        "piper" => "piedpiper".into(),
+        "wukong" => "sunwukong".into(),
+        _ => key,
+    }
 }
 
 // Score fields follow the result page order, starting with Dash and Trait.
@@ -74,6 +82,15 @@ fn saved_damage(score: &[u8]) -> Option<Value> {
     )
 }
 
+// The current-run hero definition is followed by two words, cumulative seconds and a string.
+fn saved_play_ms(fields: &[u8]) -> Option<u64> {
+    let seconds = f32::from_le_bytes(fields.get(8..12)?.try_into().ok()?);
+    if word(fields.get(12..)?)? != 112 || fields.len() < 128 || !(1.0..=86400.).contains(&seconds) {
+        return None;
+    }
+    Some((f64::from(seconds) * 1000.).round() as u64)
+}
+
 impl Checkpoint {
     pub fn local(state: &Path) -> Option<Self> {
         Self::read(&single_profile(state)?).ok()
@@ -84,7 +101,7 @@ impl Checkpoint {
         Self::parse(&bytes).ok_or_else(|| "No unambiguous supported checkpoint".into())
     }
 
-    fn parse(buf: &[u8]) -> Option<Self> {
+    pub(crate) fn parse(buf: &[u8]) -> Option<Self> {
         let run = record(buf, "oCDtCurrentRunProfileData")?;
         let score = record(buf, "HeroScoreData")?;
         // HeroScoreData's first field can stay at 5 across chapter transitions.
@@ -101,7 +118,7 @@ impl Checkpoint {
         let path = header
             .windows(15)
             .position(|w| w == b"\x0b\0\0\0Definitions")?;
-        let (name, _) = definition(&header[path..])?;
+        let (name, hero_fields) = definition(&header[path..])?;
         let stem = name.strip_prefix("Heroes\\")?.strip_suffix(".herodef.ot")?;
         let hero = hero_key(stem.split("_Update").next()?);
         let (mode, fields) = definition(record(buf, "GameModeDefault")?)?;
@@ -114,7 +131,7 @@ impl Checkpoint {
         }
         let controller = record(buf, "oCDtEntityCpntHeroControllerPersistentData")?;
         let shards = f32::from_le_bytes(controller.get(29..33)?.try_into().ok()?);
-        if !shards.is_finite() || shards < 0. || shards.fract() != 0. {
+        if !shards.is_finite() || shards < 0. {
             return None;
         }
 
@@ -142,11 +159,32 @@ impl Checkpoint {
             hero,
             chapter,
             level,
-            shards: shards as u32,
+            shards,
             items: Value::Object(items),
             damage: saved_damage(score),
+            play_ms: saved_play_ms(hero_fields),
             unknown_melody,
         })
+    }
+
+    pub(crate) fn summary(&self) -> Row {
+        let heroes: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../../data/heroes.json")).unwrap();
+        let name = heroes
+            .values()
+            .find(|name| hero_key(name) == self.hero)
+            .unwrap_or(&self.hero);
+        json!({"hero_name":name,"chapter":self.chapter,"level":self.level,"shards":self.shards,
+            "checkpoint_play_ms":self.play_ms, "item_stacks":self.items, "inventory_status":"saved", "saved_damage":self.damage})
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    fn matches_shards(&self, value: Option<&Value>) -> bool {
+        value
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n as f32 == self.shards)
     }
 
     // Older recordings label the whole resumed chapter as partial. Only
@@ -156,7 +194,7 @@ impl Checkpoint {
             && !row.contains_key("item_registrations")
             && row.get("chapter").and_then(Value::as_u64) == Some(self.chapter.into())
             && row.get("level").and_then(Value::as_u64) == Some(self.level.into())
-            && row.get("shards").and_then(Value::as_u64) == Some(self.shards.into())
+            && self.matches_shards(row.get("shards"))
     }
 
     pub fn mark_resume(&self, row: &mut Row) {
@@ -174,7 +212,7 @@ impl Checkpoint {
             || hero_key(&hero.name) != self.hero
             || row.get("resume_chapter").and_then(Value::as_u64) != Some(self.chapter.into())
             || row.get("resume_level").and_then(Value::as_u64) != Some(self.level.into())
-            || row.get("resume_shards").and_then(Value::as_u64) != Some(self.shards.into())
+            || !self.matches_shards(row.get("resume_shards"))
         {
             return false;
         }
@@ -189,6 +227,9 @@ impl Checkpoint {
             row.entry("checkpoint_damage")
                 .or_insert_with(|| damage.clone());
         }
+        if let Some(ms) = self.play_ms {
+            row.entry("checkpoint_play_ms").or_insert_with(|| ms.into());
+        }
         if self.unknown_melody {
             row.insert("melody_seen".into(), true.into());
         }
@@ -197,9 +238,21 @@ impl Checkpoint {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::grants;
+
+    #[test]
+    fn saved_time_requires_a_recognized_header() {
+        let mut b = [0; 128];
+        b[8..12].copy_from_slice(&2321.5117_f32.to_le_bytes());
+        assert_eq!(saved_play_ms(&b), None);
+        b[12..16].copy_from_slice(&112u32.to_le_bytes());
+        assert_eq!(saved_play_ms(&b), Some(2321512));
+        assert_eq!(saved_play_ms(&b[..127]), None);
+        b[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(saved_play_ms(&b), None);
+    }
 
     #[test]
     fn score_damage_requires_consistent_finite_totals() {
@@ -219,7 +272,11 @@ mod tests {
         }
     }
 
-    fn profile() -> Vec<u8> {
+    pub(crate) fn profile() -> Vec<u8> {
+        profile_with_shards(206.)
+    }
+
+    fn profile_with_shards(shards: f32) -> Vec<u8> {
         fn number(b: &mut Vec<u8>, n: u32) {
             b.extend(n.to_le_bytes());
         }
@@ -249,7 +306,7 @@ mod tests {
         }
         begin(&mut b, 0);
         b.extend([0; 29]);
-        b.extend(206f32.to_le_bytes());
+        b.extend(shards.to_le_bytes());
         number(&mut b, end);
         begin(&mut b, 1);
         string(&mut b, "Definitions");
@@ -279,6 +336,23 @@ mod tests {
         number(&mut b, end);
         number(&mut b, end);
         b
+    }
+
+    #[test]
+    fn fractional_shards_survive_backup_and_resume() {
+        let cp = Checkpoint::parse(&profile_with_shards(58.5)).unwrap();
+        let mut row = cp.summary();
+        assert_eq!(row["shards"], 58.5);
+        row.insert("grant_totals".into(), "".into());
+        assert!(cp.matches_opening(&row));
+        let mut live = resumed();
+        live.insert("resume_shards".into(), 58.into());
+        assert!(!cp.attach(&mut live));
+        cp.mark_resume(&mut live);
+        assert!(cp.attach(&mut live));
+        for invalid in [-1., f32::INFINITY, f32::NAN] {
+            assert!(Checkpoint::parse(&profile_with_shards(invalid)).is_none());
+        }
     }
 
     fn resumed() -> Row {

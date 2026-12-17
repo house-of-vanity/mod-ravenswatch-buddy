@@ -1,4 +1,4 @@
-use super::{Panel, Renderer};
+use super::Renderer;
 use crate::{LiveProfile, Result, telemetry::Snapshot};
 use std::{
     path::Path,
@@ -175,6 +175,7 @@ fn run_display(
     let mut mask = Vec::new();
     let mut previous = None;
     let mut last_status = None;
+    let mut results = super::damage::EndScreen::default();
     let mut shots = super::shots::Watcher::start((width_px, height_px));
     let mut next = Instant::now();
     loop {
@@ -282,7 +283,7 @@ fn run_display(
             );
             last_status = Some(status);
         }
-        let panel = Panel::from(&snapshot).filter(|p| {
+        let panel = results.panel(snapshot).filter(|p| {
             p.chapter.is_some() || p.rank.is_some() || !p.title.is_empty() || !p.bonuses.is_empty()
         });
         let mut redraw = false;

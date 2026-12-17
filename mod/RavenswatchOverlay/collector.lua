@@ -28,11 +28,14 @@ local game_values = {
     "is_in_main_menu",
     "is_in_loading_screen",
     "current_chapter",
+    "game_difficulty",
     "is_skill_menu_open",
     "is_mos_menu_open",
     "is_in_sandman_shop",
     "revive_token",
     "game_chrono_started",
+    "play_time",
+    "is_in_pause",
     "gamemodifier_no_boss_timer",
     "remaining_time_before_boss_awakens",
 }
@@ -40,6 +43,7 @@ local game_values = {
 -- Resolve the value records on the game thread. The loader's periodic
 -- callback can then read their live values between gameplay events.
 local tracked_stats = {
+    "deathdoor_hero_count", "perma_death_hero_count",
     "hero_count", "status_shield", "extra_mo_choice", "extra_skill_choice", "free_reroll",
     "reduce_all_dream_shard_prices", "reduce_sandman_dream_shard_prices",
     "dream_shard_costs_modifier", "shield_increase", "increase_damage_taken",
@@ -84,8 +88,13 @@ function M.sample()
         seconds = R.game.cached("remaining_time_before_boss_awakens")
     end
 
+    local play = R.game.cached("play_time")
     local row = {
+        play_ms = type(play) == "number" and play >= 0 and play <= 86400
+            and math.floor(play * 1000 + 0.5) or nil,
+        paused = R.game.cached("is_in_pause"),
         chapter = R.game.cached("current_chapter"),
+        game_difficulty = R.game.cached("game_difficulty"),
         skill_menu = R.game.cached("is_skill_menu_open"),
         item_menu = R.game.cached("is_mos_menu_open"),
         shop = R.game.cached("is_in_sandman_shop"),

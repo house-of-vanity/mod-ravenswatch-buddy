@@ -1,4 +1,6 @@
 mod pairs;
+mod transfiguration;
+pub(crate) use transfiguration::Transfiguration;
 // Talent names and ability tags from buildmaker.ravenswatch.com.
 // Stages and unlocks checked against each hero's /Talents page on ravenswatch.wiki.gg.
 use crate::coach::{self, Advice, AdviceKind, Row};
@@ -140,7 +142,18 @@ impl Hero {
             return self.talents.iter().find(|t| t.name == name);
         }
         let k = key(raw);
-        let mut matches = self.talents.iter().filter(|t| t.key == k);
+        // Numbered controllers use unlock order within each ultimate branch.
+        let upgrade = match k.as_str() {
+            "ultimate1upgrade1" => Some(("ultimate1", 1)),
+            "ultimate1upgrade2" => Some(("ultimate1", 9)),
+            "ultimate2upgrade1" => Some(("ultimate2", 6)),
+            "ultimate2upgrade2" => Some(("ultimate2", 9)),
+            _ => None,
+        };
+        let mut matches = self.talents.iter().filter(|t| match upgrade {
+            Some((branch, rank)) => t.stage == 3 && t.key.starts_with(branch) && t.rank == rank,
+            None => t.key == k,
+        });
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     }
@@ -890,6 +903,24 @@ mod tests {
         r["offer_count"] = json!(1);
         r["offer_1"] = json!("Skill Controller Ultimate Power 1");
         assert_eq!(hint(&r).unwrap().detail, "Wild Waltz");
+    }
+
+    #[test]
+    fn numbered_upgrades_resolve_to_distinct_hero_icons() {
+        let icons: BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../data/icons.json")).unwrap();
+        for hero in HEROES.iter() {
+            let mut found = HashSet::new();
+            for branch in [1, 2] {
+                for slot in [1, 2] {
+                    let id = format!("Skill Controller Ultimate {branch} Upgrade {slot}");
+                    let talent = hero.lookup(&id).unwrap();
+                    assert!(found.insert(&talent.name));
+                    assert!(icons.contains_key(&format!("{}/{}", hero.name, talent.name)));
+                }
+            }
+            assert!(hero.lookup("Ultimate1Upgrade3").is_none());
+        }
     }
 
     #[test]

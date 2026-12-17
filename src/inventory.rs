@@ -1,5 +1,7 @@
 mod checkpoint;
 pub use checkpoint::Checkpoint;
+#[cfg(test)]
+pub(crate) use checkpoint::tests::profile as test_profile;
 
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
@@ -69,6 +71,21 @@ fn class_index(buf: &[u8], name: &str) -> Option<u32> {
     None
 }
 
+pub(crate) fn saved_skills(buf: &[u8]) -> Option<(Vec<serde_json::Value>, Vec<serde_json::Value>)> {
+    let catalog = serde_json::from_str(include_str!("../data/save_skills.json")).ok()?;
+    let (mut held, mut pending) = skills(buf, &catalog)?;
+    let row = Checkpoint::parse(buf)
+        .map(|c| c.summary())
+        .unwrap_or_default();
+    for entry in held.iter_mut().chain(&mut pending) {
+        let id = entry["name"].as_str()?;
+        entry["name"] = crate::heroes::display(&row, id)
+            .unwrap_or(id.trim_start_matches("Skill Controller "))
+            .into();
+    }
+    Some((held, pending))
+}
+
 fn skills(
     buf: &[u8],
     catalog: &HashMap<String, String>,
@@ -97,9 +114,7 @@ fn skills(
             if *tier > 4 || !seen.insert(id) {
                 return None;
             }
-            rows.push(
-                serde_json::json!({"name":crate::coach::talent(name).unwrap_or(name),"tier":tier}),
-            );
+            rows.push(serde_json::json!({"name":name,"tier":tier}));
         }
         Some(rows)
     };
@@ -171,7 +186,6 @@ pub fn inspect(path: &Path) -> super::Result<()> {
     let buf = std::fs::read(path)?;
     let owned = saved_stacks(&buf, &catalog)?;
     let class = class_index(&buf, "HeroMOPersistentData");
-    let talents = serde_json::from_str(include_str!("../data/piper_skills.json"))?;
     let mut groups = (0..buf.len())
         .filter_map(|i| registrations(&buf[i..], &catalog, class?))
         .filter(|items| {
@@ -188,7 +202,7 @@ pub fn inspect(path: &Path) -> super::Result<()> {
     if groups.next().is_some() {
         powerups = None;
     }
-    let (held, pending) = skills(&buf, &talents).unzip();
+    let (held, pending) = saved_skills(&buf).unzip();
     println!(
         "{}",
         serde_json::json!({"saved_inventory":owned,"registered_powerups":powerups,"saved_talents":held,"possible_pending_talents":pending,"registered_melodies":melodies(&buf)})
@@ -277,7 +291,7 @@ mod tests {
 
 pub type Ranks = std::collections::BTreeMap<String, u8>;
 
-fn single_profile(state: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn single_profile(state: &Path) -> Option<std::path::PathBuf> {
     let dir = state.ancestors().nth(3)?.join("_Save");
     let mut profiles = std::fs::read_dir(dir)
         .ok()?

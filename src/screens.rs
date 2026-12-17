@@ -224,6 +224,12 @@ pub fn classify(row: &Row) -> Screen {
         return hint("Fountain", trade);
     }
     if context.contains("quest") {
+        if let Some(pick) = crate::item_coach::reward_pick(row) {
+            return Screen::Hint(pick);
+        }
+        if crate::item_coach::reward_names(row).is_some() {
+            return Screen::Normal;
+        }
         return hint(
             "Quest reward",
             if risky {
@@ -286,6 +292,21 @@ mod tests {
         assert!(title(&r).starts_with("Pick "));
         r["stock_sources"] = json!("owner_resource|owner_resource|unknown");
         assert_eq!(title(&r), "No suggestion · Wishing Well");
+    }
+
+    #[test]
+    fn quest_items_take_priority_over_generic_advice() {
+        let mut r = json!({"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","selection_context":"story_quest",
+            "level":8,"revives":4,"rerolls":2,"hp":268,"max_hp":268,
+            "stock_probe":"Upgrade_All_Talents_Once|Dash_Apply_Vulnerable|Avoid_Death_Once_Per_Chapter",
+            "stock_sources":"owner_resource|owner_resource|owner_resource"});
+        let screen = |v: &Value| classify(v.as_object().unwrap());
+        assert!(matches!(screen(&r), Screen::Hint(a) if a.title.contains("Sun Crown")));
+        r["stock_sources"] = json!("owner_resource|owner_resource|unknown");
+        assert!(matches!(screen(&r), Screen::Hint(a) if a.title=="Quest reward"));
+        r["stock_probe_status"] = json!("awaiting_reroll");
+        assert!(matches!(screen(&r), Screen::Blocked));
     }
 
     #[test]

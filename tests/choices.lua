@@ -2,7 +2,12 @@ local handlers, timers, row = {}, {}, nil
 local interact
 local tier = 1
 local observe_tier, observed, grant
+local config_changed = {}
 local R = {
+    config = {
+        get = function(k) return ({backup_saves=false, keep_runs="Unlimited", keep_saves="50"})[k] end,
+        on_change = function(k,cb) config_changed[k] = cb end,
+    },
     interact = {
         on = function(phase, cb) assert(phase == "*"); interact = cb end,
         name = function() return nil end,
@@ -295,3 +300,20 @@ handlers["run:start"]()
 grant(nil, 2, 555, 1, 0)
 timers.publish()
 assert(row.grant_history == "partial" and not row.resume_level)
+
+assert(row.backup_enabled == false)
+assert(row.keep_runs == 0 and row.keep_saves == 50)
+config_changed.backup_saves(true)
+config_changed.keep_runs("20")
+config_changed.keep_saves("Unlimited")
+handlers.hero_death({enemy_name="test"})
+handlers["gameplay:HERO_REVIVE"]({})
+timers.publish()
+assert(row.keep_runs == 20 and row.keep_saves == 0)
+assert(row.backup_enabled and row.hero_deaths == 1 and row.hero_revives == 1 and row.token_revives == 0)
+handlers.revive_token({})
+timers.publish()
+assert(row.token_revives == 1)
+handlers["run:start"]()
+timers.publish()
+assert(row.hero_deaths == 0 and row.hero_revives == 0 and row.token_revives == 0)

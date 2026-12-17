@@ -1,11 +1,31 @@
 local R = require "rsmm"
 local collector = require "collector"
 local results = require "results"
+local combat = require "combat"
 local inventory = require "inventory"
 local offers = require "offers"
 local screens = require "screens"
 local placements = require "placements"
 local evidence = require "menu_evidence"
+local config = {}
+if R.config and R.config.get then
+    local function watch(key)
+        local ok, value = pcall(R.config.get, key)
+        if ok then config[key] = value end
+        if R.config.on_change then
+            R.config.on_change(key, function(next_value) config[key] = next_value end)
+        end
+    end
+    watch("backup_saves")
+    watch("keep_runs")
+    watch("keep_saves")
+end
+
+local function attach_config(row)
+    row.backup_enabled = config.backup_saves == true
+    row.keep_runs = tonumber(config.keep_runs) or 0
+    row.keep_saves = tonumber(config.keep_saves) or 0
+end
 local captured, roster
 local candidates = {}
 
@@ -32,20 +52,28 @@ placements.start()
 local recent, held, last_count, tiers = {}, nil, nil, nil
 local melodies = require "melodies"
 local serial, pickup_requests = 0, 0
+local life = {}
+local life_events = {
+    hero_death = "hero_deaths",
+    revive_token = "token_revives",
+    ["gameplay:HERO_REVIVE"] = "hero_revives",
+    altar_revive = "altar_revives",
+}
 local function reset(started)
     recent, held, last_count, tiers = {}, nil, nil, nil
     captured, candidates, roster = nil, {}, nil
     screens.reset()
     melodies.reset()
     pickup_requests = 0
+    life = {}
     offers.clear()
     inventory.reset(started)
 end
 R.on("run:start", function() results.reset(); reset(true) end)
 R.on("run:end", function(ev) results.finish(ev); reset(false) end)
 R.on("gameplay:MAP_GENERATION_DONE", results.reset)
-R.on("gameplay:GAME_END_FAILED", function() results.signal("defeat") end)
-R.on("gameplay:GAME_END_SUCCESS_SKIP_NEXT", function() results.signal("victory") end)
+R.on("gameplay:GAME_END_FAILED", function() results.terminal("defeat") end)
+R.on("gameplay:GAME_END_SUCCESS_SKIP_NEXT", function() results.terminal("victory") end)
 
 local function sample_screen(current, opening_ptr)
     if not current then return end
@@ -72,6 +100,8 @@ end
 
 local function observe(event, fields)
     R.on(event, function(ev)
+        local counter = life_events[event]
+        if counter then life[counter] = (life[counter] or 0) + 1 end
         results.ui(event, ev.class)
         melodies.observe(event, ev)
         if event == "event_end" then inventory.refugee(ev) end
@@ -132,6 +162,9 @@ observe("event_end", { "event_name", "type", "reward", "failed", "status" })
 observe("level_up_book", { "hero_name", "level_reached" })
 observe("levelup_run", { "level_up_reach" })
 observe("open_chest", { "locked" })
+observe("hero_death", { "enemy_name" })
+observe("revive_token", {})
+observe("gameplay:HERO_REVIVE", {})
 for _, key in ipairs({ "altar_revive", "blood_fountain", "health_fountain", "key_used" }) do
     observe(key, {})
 end
@@ -156,7 +189,7 @@ for _, event in ipairs({
     observe("gameplay:" .. event, {})
 end
 for _, event in ipairs(R.events.known("gameplay")) do
-    if event:match("^REMOVE_RANDOM_.*_OBJECT$") or event:match("^REMOVE_ALL_.*_OBJECT$")
+    if event == "BABAYAGA_HOUSE_DEFEATED" or event:match("^REMOVE_RANDOM_.*_OBJECT$") or event:match("^REMOVE_ALL_.*_OBJECT$")
         or event:match("^DUPLICATE_RANDOM_.*_OBJECT$") then
         observe("gameplay:" .. event, {})
     end
@@ -217,6 +250,7 @@ end
 
 R.schedule.every_main(0.5, collector.refresh_records)
 R.schedule.every_main(0.5, function()
+    results.refresh(R.ui, os.time())
     sample_screen(screens.current())
 end)
 R.schedule.every_main(2, refresh_held)
@@ -224,13 +258,19 @@ R.schedule.every_main(1, inventory.refresh)
 local publish_interval = 0.5
 R.schedule.every(publish_interval, function()
     placements.flush()
-    local status = R.game and results.status(R.game, os.time())
+    local status, outcome
+    if R.game then status, outcome = results.status(R.game, os.time()) end
     if status then
-        R.overlay.publish{ rows = {{buddy_status=status}}, meta = {heartbeat=os.time()} }
+        local row = {buddy_status=status, run_outcome=outcome}
+        if status == "victory" or status == "defeat" then combat.result(row) end
+        attach_config(row)
+        R.overlay.publish{ rows = {row}, meta = {heartbeat=os.time()} }
         return
     end
     local snapshot = collector.sample()
     if snapshot then
+        attach_config(snapshot)
+        for _, name in pairs(life_events) do snapshot[name] = life[name] or 0 end
         snapshot.pickup_requests = pickup_requests
         inventory.attach(snapshot, recent)
         if captured == R.entity.hero() then

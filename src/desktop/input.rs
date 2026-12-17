@@ -1,0 +1,227 @@
+use eframe::egui::{self, Key};
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(not(target_os = "macos"))]
+mod sdl;
+#[cfg(target_os = "macos")]
+use macos::Controller;
+#[cfg(not(target_os = "macos"))]
+use sdl::Controller;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Device {
+    #[default]
+    Mouse,
+    Keys,
+    Xbox,
+    PlayStation,
+    DualSense,
+    Switch,
+}
+
+impl Device {
+    pub fn labels(self) -> [&'static str; 5] {
+        match self {
+            Self::PlayStation | Self::DualSense => {
+                ["Cross", "Circle", "Square", "Triangle", "L2 / R2"]
+            }
+            Self::Switch => ["B", "A", "Y", "X", "ZL / ZR"],
+            Self::Xbox => ["A", "B", "X", "Y", "LT / RT"],
+            _ => ["Enter", "Esc", "R", "F", "Tab"],
+        }
+    }
+    pub fn pad(self) -> bool {
+        !matches!(self, Self::Mouse | Self::Keys)
+    }
+}
+
+#[derive(Default)]
+pub struct Input {
+    pub inspect: [i32; 2],
+    pub row: i32,
+    pub scroll: f32,
+    pub step: i32,
+    pub tab: i32,
+    pub accept: bool,
+    pub back: bool,
+    pub action: bool,
+    pub star: bool,
+    pub player: bool,
+}
+
+struct Sample {
+    keys: [bool; 15],
+    x: i16,
+    y: i16,
+    right_y: i16,
+    triggers: [i16; 2],
+    family: Device,
+}
+
+struct Pad {
+    controller: Controller,
+    previous: [bool; 15],
+    previous_direction: [i32; 2],
+    repeat: Instant,
+}
+impl Pad {
+    fn new() -> Option<Self> {
+        Some(Self {
+            controller: Controller::new()?,
+            previous: [false; 15],
+            previous_direction: [0, 0],
+            repeat: Instant::now(),
+        })
+    }
+
+    fn poll(&mut self, device: &mut Device, input: &mut Input, focused: bool) {
+        let Some(Sample {
+            mut keys,
+            x,
+            y,
+            right_y,
+            triggers,
+            family,
+        }) = self.controller.sample()
+        else {
+            if device.pad() {
+                *device = Device::Keys;
+            }
+            self.previous.fill(false);
+            self.previous_direction = [0, 0];
+            return;
+        };
+        let now = Instant::now();
+        let old = self.previous;
+        // Keep shoulder shortcuts alongside analog triggers.
+        for (button, value) in [9, 10].into_iter().zip(triggers) {
+            keys[button] |= value > if old[button] { 8000 } else { 16000 };
+        }
+        self.previous = keys;
+        if !focused {
+            return;
+        }
+        let direction = stick_direction(x, y);
+        let right = f32::from(right_y) / 32768.;
+        if right.abs() > 0.3 {
+            input.scroll = -right * 16.;
+        }
+        let edge = |i: usize| keys[i] && !old[i];
+        let fresh = (0..keys.len()).any(edge)
+            || (direction != [0, 0] && self.previous_direction != direction);
+        self.previous_direction = direction;
+        if direction == [0, 0]
+            && input.scroll == 0.
+            && !fresh
+            && (now < self.repeat || !keys[11..].iter().any(|b| *b))
+        {
+            return;
+        }
+
+        *device = family;
+        if !fresh && now < self.repeat {
+            return;
+        }
+        self.repeat = now + Duration::from_millis(if fresh { 320 } else { 95 });
+        let delta = |a: usize, b: usize| i32::from(keys[b]) - i32::from(keys[a]);
+        input.inspect = direction;
+        input.row = delta(11, 12);
+        input.step = delta(13, 14);
+        input.tab = i32::from(edge(10)) - i32::from(edge(9));
+        input.accept = edge(0);
+        input.back = edge(1);
+        input.action = edge(2);
+        input.star = edge(3);
+        input.player = edge(4);
+    }
+}
+#[derive(Default)]
+pub struct Controls {
+    pub device: Device,
+    pad: Option<Pad>,
+}
+impl Controls {
+    pub fn new() -> Self {
+        Self {
+            device: Device::Mouse,
+            pad: Pad::new(),
+        }
+    }
+    pub fn read(&mut self, ctx: &egui::Context, settings: bool) -> Input {
+        use egui::Event;
+        ctx.input(|i| {
+            for event in &i.events {
+                match event {
+                    Event::PointerMoved(_)
+                    | Event::PointerButton { .. }
+                    | Event::MouseWheel { .. } => self.device = Device::Mouse,
+                    Event::Key { pressed: true, .. } => self.device = Device::Keys,
+                    _ => continue,
+                }
+            }
+        });
+        let mut input = Input::default();
+        if let Some(pad) = &mut self.pad {
+            pad.poll(&mut self.device, &mut input, ctx.input(|i| i.focused));
+        }
+        if self.device.pad() {
+            if settings {
+                input.inspect = [0, 0];
+            }
+            return input;
+        }
+        let typing = ctx.wants_keyboard_input();
+        ctx.input(|i| {
+            let p = |k| i.key_pressed(k);
+            if typing || !i.focused {
+                return Input {
+                    back: p(Key::Escape),
+                    ..Default::default()
+                };
+            }
+            let delta = |a, b| i32::from(p(b)) - i32::from(p(a));
+            Input {
+                inspect: if settings {
+                    [0, 0]
+                } else {
+                    [delta(Key::A, Key::D), delta(Key::W, Key::S)]
+                },
+                scroll: 0.,
+                row: delta(Key::ArrowUp, Key::ArrowDown),
+                step: delta(Key::ArrowLeft, Key::ArrowRight),
+                tab: if p(Key::Tab) {
+                    if i.modifiers.shift { -1 } else { 1 }
+                } else {
+                    0
+                },
+                accept: p(Key::Enter),
+                back: p(Key::Escape),
+                action: p(Key::R),
+                star: p(Key::F),
+                player: p(Key::P),
+            }
+        })
+    }
+}
+
+fn stick_direction(x: i16, y: i16) -> [i32; 2] {
+    if x.unsigned_abs().max(y.unsigned_abs()) < 18500 {
+        return [0, 0];
+    }
+    if x.unsigned_abs() > y.unsigned_abs() {
+        [i32::from(x.signum()), 0]
+    } else {
+        [0, i32::from(y.signum())]
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn left_stick_selects_one_grid_direction_and_ignores_drift() {
+    assert_eq!(stick_direction(5000, 2000), [0, 0]);
+    assert_eq!(stick_direction(-20000, 32767), [0, 1]);
+    assert_eq!(stick_direction(i16::MIN, 1000), [-1, 0]);
+    assert_eq!(stick_direction(19000, 0), [1, 0]);
+    assert_eq!(stick_direction(0, -19000), [0, -1]);
+}

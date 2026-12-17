@@ -23,15 +23,21 @@ pub(super) struct Breakdown {
 
 impl Breakdown {
     pub(super) fn read(row: &Row) -> Option<Self> {
+        Self::build(row, false, false)
+    }
+
+    fn build(row: &Row, final_screen: bool, checkpoint_verified: bool) -> Option<Self> {
         let totals = combat::damage_totals(row);
         let resumed = row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed");
-        let saved = totals.saved.filter(|_| totals.verified.is_some());
+        let saved = totals
+            .saved
+            .filter(|_| checkpoint_verified || totals.verified.is_some());
         let sum = if saved.is_some() {
             totals.combined
         } else {
             totals.observed
         };
-        if !sum.is_finite() || sum < 1. {
+        if !sum.is_finite() || (!final_screen && sum < 1.) {
             return None;
         }
         let label = if resumed && saved.is_none() {
@@ -47,8 +53,14 @@ impl Breakdown {
             .chain([("unclassified", 0.)])
         {
             let read = |r: &Row, key: &str| r.get(key).and_then(|v| v.as_f64()).unwrap_or_default();
-            let amount = session + saved.map_or(0., |s| read(s, kind));
-            if !amount.is_finite() || amount < 1. {
+            let mut amount = session + saved.map_or(0., |s| read(s, kind));
+            if final_screen && kind == "other" {
+                amount += saved.map_or(0., |s| read(s, "unclassified"));
+            }
+            if !amount.is_finite()
+                || (final_screen && kind == "unclassified")
+                || (!final_screen && amount < 1.)
+            {
                 continue;
             }
             let name = match kind {
@@ -74,11 +86,17 @@ impl Breakdown {
                 label: name,
                 icon,
                 amount: amount as u64,
-                tenths: (1000. * amount / sum).round().min(1000.) as u32,
+                tenths: if sum > 0. {
+                    (1000. * amount / sum).min(1000.) as u32
+                } else {
+                    0
+                },
             });
         }
         sources.sort_by_key(|s| std::cmp::Reverse(s.amount));
-        sources.truncate(3);
+        if !final_screen {
+            sources.truncate(3);
+        }
         (!sources.is_empty()).then_some(Self {
             label,
             total,
@@ -87,7 +105,7 @@ impl Breakdown {
     }
 
     fn visible(&self, panel: &Panel) -> &[Source] {
-        if panel.title.is_empty() {
+        if panel.banner || panel.title.is_empty() {
             &self.sources
         } else {
             &self.sources[..1]
@@ -99,6 +117,53 @@ impl Breakdown {
     }
 }
 
+// Only the HUD retains the enriched gameplay row. Recordings keep the terminal marker separate.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+pub(super) struct EndScreen(Option<Row>);
+
+#[cfg(any(target_os = "linux", test))]
+impl EndScreen {
+    pub(super) fn panel(&mut self, snapshot: crate::Snapshot) -> Option<Panel> {
+        let mut panel = Panel::from(&snapshot)?;
+        let crate::Snapshot::Fresh(row) = snapshot else {
+            return None;
+        };
+        if !panel.banner {
+            if row.contains_key("combat_run") {
+                self.0 = Some(row);
+            }
+        } else if let Some(run) = row.get("final_run") {
+            let mut last = self
+                .0
+                .as_ref()
+                .filter(|r| r.get("combat_run") == Some(run))
+                .cloned()
+                .unwrap_or_default();
+            panel.hero = heroes::identify(&last)
+                .map(|h| h.name.clone())
+                .unwrap_or_default();
+            // The killing blow can arrive after the last engine sample.
+            let prior = combat::damage_totals(&last);
+            let verified = prior.verified.is_some() && prior.saved.is_some();
+            let previous = prior.amounts;
+            for (kind, before) in combat::KINDS.into_iter().zip(previous) {
+                let key = format!("enemy_damage_{kind}");
+                if let Some(amount) = row.get(&format!("final_damage_{kind}")) {
+                    if amount.as_f64() != Some(before) {
+                        last.remove("damage");
+                    }
+                    last.insert(key, amount.clone());
+                }
+            }
+            panel.damage = Breakdown::build(&last, true, verified);
+        } else {
+            self.0 = None;
+        }
+        Some(panel)
+    }
+}
+
 fn count(value: u64) -> String {
     match value {
         0..1000 => value.to_string(),
@@ -107,7 +172,7 @@ fn count(value: u64) -> String {
     }
 }
 
-fn tint_symbol(icon: &mut RgbaImage, key: &str) {
+pub(crate) fn tint_symbol(icon: &mut RgbaImage, key: &str) {
     if !matches!(key, "@Dash" | "@Other") {
         return;
     }
@@ -200,7 +265,7 @@ impl Renderer {
                 y + 17,
                 14.,
                 GOLD,
-                &format!("{}.{:01}%", s.tenths / 10, s.tenths % 10),
+                &format!("{}%", s.tenths / 10),
             );
             let x0 = self.px(start);
             let end = self.px(right);
@@ -227,6 +292,64 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn result_keeps_eight_sources_and_includes_last_hit_only_for_same_run() {
+        let fresh = |v: serde_json::Value| Snapshot::Fresh(v.as_object().unwrap().clone());
+        let mut hud = EndScreen::default();
+        hud.panel(fresh(
+            json!({"combat_run":2,"chapter":2,"grant_history":"resumed",
+            "checkpoint_damage":{"total":900,"power":900},"enemy_damage_attack":100,"damage":1000}),
+        ));
+        for status in ["victory", "defeat"] {
+            let p = hud
+                .panel(fresh(
+                    json!({"buddy_status":status,"final_run":2,"final_damage_attack":300}),
+                ))
+                .unwrap();
+            let d = p.damage.as_ref().unwrap();
+            assert_eq!(d.total, 1200);
+            assert_eq!(d.visible(&p).len(), 8);
+            assert_eq!(d.sources[0].tenths, 750);
+            assert_eq!(d.sources[7].tenths, 0);
+            for width in [1280, 1920, 3840] {
+                let font = std::path::Path::new("data/germania-one/GermaniaOne-Regular.ttf");
+                let mut renderer = Renderer::new(width, Some(font)).unwrap();
+                let img = renderer.draw(&p);
+                assert!(img.height() <= renderer.px(super::super::cards::MAX_SIZE.1));
+                assert_eq!(img.height(), renderer.px(p.info_height()));
+            }
+        }
+        let other = hud
+            .panel(fresh(
+                json!({"buddy_status":"defeat","final_run":3,"final_damage_power":10}),
+            ))
+            .unwrap();
+        assert_eq!(other.damage.unwrap().total, 10);
+        assert!(
+            hud.panel(fresh(json!({"buddy_status":"ready"})))
+                .unwrap()
+                .damage
+                .is_none()
+        );
+        assert!(hud.0.is_none());
+    }
+
+    #[test]
+    fn results_truncate_the_verified_engine_total_unless_a_late_hit_arrives() {
+        let fresh = |v: serde_json::Value| Snapshot::Fresh(v.as_object().unwrap().clone());
+        let mut hud = EndScreen::default();
+        hud.panel(fresh(json!({"combat_run":2,"grant_history":"resumed",
+            "checkpoint_damage":{"total":131597.984375,"power":131597.984375},
+            "enemy_damage_attack":152314.2079,"damage":283_911.84_f32.to_bits()})));
+        for (damage, expected) in [(152314.2079, 283911), (152315.2079, 283913)] {
+            let p = hud
+                .panel(fresh(json!({"buddy_status":"victory","final_run":2,
+                "final_damage_attack":damage,"final_damage_dash":0})))
+                .unwrap();
+            assert_eq!(p.damage.unwrap().total, expected);
+        }
+    }
+
+    #[test]
     fn symbols_use_distinct_masks_and_leave_ability_art_untouched() {
         let mut icon = RgbaImage::from_pixel(1, 1, Rgba([255, 255, 255, 137]));
         tint_symbol(&mut icon, "@Power");
@@ -240,6 +363,27 @@ mod tests {
         icon[(0, 0)] = Rgba([0, 0, 0, 255]);
         tint_symbol(&mut icon, "@Dash");
         assert_eq!(icon[(0, 0)][3], 255);
+    }
+
+    #[test]
+    fn damage_labels_truncate_without_rounding_up_at_the_boundary() {
+        let row = json!({"enemy_damage_attack":1132.7499,"enemy_damage_power":991.95,"enemy_damage_trait":309.7});
+        for final_screen in [false, true] {
+            let d = Breakdown::build(row.as_object().unwrap(), final_screen, false).unwrap();
+            assert_eq!(
+                d.sources
+                    .iter()
+                    .take(3)
+                    .map(|s| s.tenths / 10)
+                    .collect::<Vec<_>>(),
+                [46, 40, 12]
+            );
+        }
+        let row = json!({"dealt_attack":9999,"dealt_trait":1});
+        assert_eq!(
+            Breakdown::read(row.as_object().unwrap()).unwrap().sources[0].tenths / 10,
+            99
+        );
     }
 
     #[test]
