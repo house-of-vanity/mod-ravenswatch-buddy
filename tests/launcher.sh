@@ -3,8 +3,8 @@
 set -euo pipefail
 : "${DISPLAY:?An X11 display is required}"
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/state" "$tmp/ravenswatch-overlay/launch.log" "$tmp"/ravenswatch-overlay/recordings/*.jsonl; rmdir "$tmp/ravenswatch-overlay/recordings" "$tmp/ravenswatch-overlay" "$tmp"' EXIT
-export RW_BUDDY_STATE="$tmp/state" RW_BUDDY_RECORD=1 XDG_STATE_HOME="$tmp"
+trap 'rm -f "$tmp/state" "$tmp/ravenswatch-overlay/launch.log" "$tmp"/ravenswatch-overlay/recordings/*.jsonl.zst "$tmp/ravenswatch-overlay/capture.lock" "$tmp/replay"; rmdir "$tmp/ravenswatch-overlay/recordings" "$tmp/ravenswatch-overlay" "$tmp"' EXIT
+export RW_BUDDY_STATE="$tmp/state" XDG_STATE_HOME="$tmp"
 export STEAM_GAME_DISPLAY_0=:1 RW_BUDDY_DISPLAY="$DISPLAY"
 python3 - <<'PY'
 import json, os, time
@@ -23,8 +23,8 @@ PY
     sleep 1
     xwininfo -name "Ravenswatch Buddy" | grep "Map State: IsUnMapped"
 '
-run=("$tmp"/ravenswatch-overlay/recordings/*.jsonl)
-grep -q '"offer_count":2' "${run[0]}"
-grep -q '"status":"inactive"' "${run[0]}"
-./ravenswatch-buddy replay "${run[0]}" --instant | cmp - "${run[0]}"
+run=("$tmp"/ravenswatch-overlay/recordings/*.jsonl.zst)
+./ravenswatch-buddy replay "${run[0]}" --instant > "$tmp/replay"
+grep -q '"offer_count":2' "$tmp/replay"
+grep -q '"status":"inactive"' "$tmp/replay"
 echo 'Launcher and recording passed'

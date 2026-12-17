@@ -6,6 +6,14 @@ local offers = require "offers"
 local screens = require "screens"
 local placements = require "placements"
 local evidence = require "menu_evidence"
+local backup_enabled = false
+if R.config and R.config.get then
+    local ok, value = pcall(R.config.get, "backup_saves")
+    backup_enabled = ok and value == true
+    if R.config.on_change then
+        R.config.on_change("backup_saves", function(enabled) backup_enabled = enabled == true end)
+    end
+end
 local captured, roster
 local candidates = {}
 
@@ -32,12 +40,20 @@ placements.start()
 local recent, held, last_count, tiers = {}, nil, nil, nil
 local melodies = require "melodies"
 local serial, pickup_requests = 0, 0
+local life = {}
+local life_events = {
+    hero_death = "hero_deaths",
+    revive_token = "token_revives",
+    ["gameplay:HERO_REVIVE"] = "hero_revives",
+    altar_revive = "altar_revives",
+}
 local function reset(started)
     recent, held, last_count, tiers = {}, nil, nil, nil
     captured, candidates, roster = nil, {}, nil
     screens.reset()
     melodies.reset()
     pickup_requests = 0
+    life = {}
     offers.clear()
     inventory.reset(started)
 end
@@ -72,6 +88,8 @@ end
 
 local function observe(event, fields)
     R.on(event, function(ev)
+        local counter = life_events[event]
+        if counter then life[counter] = (life[counter] or 0) + 1 end
         results.ui(event, ev.class)
         melodies.observe(event, ev)
         if event == "event_end" then inventory.refugee(ev) end
@@ -132,6 +150,9 @@ observe("event_end", { "event_name", "type", "reward", "failed", "status" })
 observe("level_up_book", { "hero_name", "level_reached" })
 observe("levelup_run", { "level_up_reach" })
 observe("open_chest", { "locked" })
+observe("hero_death", { "enemy_name" })
+observe("revive_token", {})
+observe("gameplay:HERO_REVIVE", {})
 for _, key in ipairs({ "altar_revive", "blood_fountain", "health_fountain", "key_used" }) do
     observe(key, {})
 end
@@ -231,6 +252,8 @@ R.schedule.every(publish_interval, function()
     end
     local snapshot = collector.sample()
     if snapshot then
+        snapshot.backup_enabled = backup_enabled
+        for _, name in pairs(life_events) do snapshot[name] = life[name] or 0 end
         snapshot.pickup_requests = pickup_requests
         inventory.attach(snapshot, recent)
         if captured == R.entity.hero() then

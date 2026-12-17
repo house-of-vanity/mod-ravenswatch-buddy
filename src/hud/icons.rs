@@ -6,7 +6,7 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Icons {
+pub(crate) struct Icons {
     paths: HashMap<String, (PathBuf, Option<Round>)>,
     bonus: Option<RgbaImage>,
     astral: Option<RgbaImage>,
@@ -100,8 +100,40 @@ impl Icons {
 }
 
 // Display names mapped to installed texture paths. No artwork is bundled.
-fn catalog() -> HashMap<String, String> {
-    serde_json::from_str(include_str!("../../data/icons.json")).expect("embedded icon paths")
+pub(crate) fn catalog() -> HashMap<String, String> {
+    let mut art: HashMap<String, String> =
+        serde_json::from_str(include_str!("../../data/icons.json")).expect("embedded icon paths");
+    for (key, file) in [
+        ("@AbilityFrame", "Abilities/HUD_Ability_Frame"),
+        ("@ButtonsPC", "Controls/ButtonControlsPcMouseKeyboard"),
+        ("@ButtonsPS4", "Controls/ButtonControlsPs4"),
+        ("@ButtonsPS5", "Controls/ButtonControlsPs5"),
+        ("@ButtonsXbox", "Controls/ButtonControlsXOne"),
+        ("@ButtonsSwitch", "Controls/ButtonControlsSwitch2"),
+    ] {
+        art.insert(key.into(), file.into());
+    }
+    for (name, folder, id) in [
+        ("Sun Wukong", "SunWukong", "SunWukong"),
+        ("The Snow Queen", "SnowQueen", "Snow_Queen"),
+        ("Pied Piper", "Piper", "Piper"),
+        ("Scarlet", "Red", "RED"),
+        ("Juliet", "Juliet", "Juliet"),
+        ("Romeo", "Romeo", "Romeo"),
+        ("Aladdin", "Aladdin", "Aladdin"),
+        ("Merlin", "Merlin", "Merlin"),
+        ("Carmilla", "Carmilla", "Carmilla"),
+        ("Kintaro", "Kintaro", "Kintaro"),
+        ("Melusine", "Melusine", "Melusine"),
+        ("Beowulf", "Beowulf", "Beowulf"),
+        ("Geppetto", "Geppetto", "Geppetto"),
+    ] {
+        art.insert(
+            format!("{name}/@Portrait"),
+            format!("Heroes/{folder}/Portrait_{id}_01"),
+        );
+    }
+    art
 }
 
 pub(crate) fn check(game: &Path) -> Result<()> {
@@ -120,7 +152,7 @@ pub(crate) fn check(game: &Path) -> Result<()> {
 }
 
 fn load_texture(path: &Path) -> Option<RgbaImage> {
-    if std::fs::metadata(path).ok()?.len() > 384 * 384 + 200 {
+    if std::fs::metadata(path).ok()?.len() > 1024 * 512 + 200 {
         return None;
     }
     decode(&std::fs::read(path).ok()?)
@@ -132,20 +164,31 @@ fn decode(data: &[u8]) -> Option<RgbaImage> {
     if data.get(20..29)? != b"oCTexture" || !data.ends_with(&0xaabb2222u32.to_le_bytes()) {
         return None;
     }
-    let w = word(137)?;
-    if !matches!(w, 40 | 128 | 132 | 164 | 192 | 232 | 256 | 384) || word(141)? != w {
-        return None;
-    }
-    let stride = match word(149)? {
-        4 => 8,
-        5 => 16,
+    let (w, h, format) = (word(137)?, word(141)?, word(149)?);
+    let stride = match (w, h, format) {
+        (114, 114, 0) => 4,   // Uncompressed HUD frames.
+        (1024, 512, 5) => 16, // Controller sheets.
+        (40 | 128 | 132 | 164 | 192 | 232 | 256 | 384, _, 4 | 5) if w == h => {
+            if format == 4 {
+                8
+            } else {
+                16
+            }
+        }
         _ => return None,
     };
-    let size = (w / 4).pow(2) as usize * stride;
+    let size = if format == 0 {
+        (w * h * 4) as usize
+    } else {
+        (w * h / 16) as usize * stride
+    };
     if data.len() != size + 200 || word(153)? as usize != size || word(157)? as usize != size {
         return None;
     }
-    let mut image = RgbaImage::new(w, w);
+    if format == 0 {
+        return RgbaImage::from_raw(w, h, data[161..161 + size].to_vec());
+    }
+    let mut image = RgbaImage::new(w, h);
     let mut pixels = [0u8; 64];
     for (i, block) in data[161..161 + size].chunks_exact(stride).enumerate() {
         if stride == 8 {

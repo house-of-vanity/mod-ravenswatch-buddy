@@ -3,7 +3,7 @@ local M = {}
 local kinds = {attack=true, power=true, special=true, defense=true,
     trait=true, ultimate=true, dash=true, other=true}
 local counters, run = nil, 0
-local window, next_hit
+local window, next_hit, peers
 local limit = 100
 
 local function add(key, amount)
@@ -19,10 +19,29 @@ local function recent(kind, amount)
 end
 
 local function observe(hit)
-    if not counters or hit.is_local ~= true or hit.kind ~= "dealt" then return end
+    if not counters or hit.kind ~= "dealt" then return end
     local amount = hit.amount
     if type(amount) ~= "number" or not (amount > 0 and amount < math.huge) then return end
     local kind = kinds[hit.damage_kind] and hit.damage_kind or "other"
+    if hit.is_local ~= true then
+        if hit.is_local ~= false or type(hit.slot) ~= "number" or hit.slot < 0 then return end
+        local index
+        for i, slot in ipairs(peers) do
+            if slot == hit.slot then index = i; break end
+        end
+        if not index then
+            if #peers >= 3 then return end
+            index = #peers + 1
+            peers[index] = hit.slot
+        end
+        local prefix = "party_" .. index .. "_"
+        counters[prefix .. "label"] = hit.label or ("Player " .. hit.slot)
+        add(prefix .. "dealt_" .. kind, amount)
+        local key = hit.is_enemy == true and ("enemy_damage_" .. kind)
+            or (hit.is_enemy == false and "scenery_damage" or "unknown_target_damage")
+        add(prefix .. key, amount)
+        return
+    end
     add("dealt_" .. kind, amount)
     if hit.is_enemy == true then
         add("enemy_damage_" .. kind, amount)
@@ -46,7 +65,7 @@ local ok, enabled = pcall(connect)
 if ok and enabled then
     R.on("run:start", function()
         run = run + 1
-        window, next_hit = {}, 1
+        window, next_hit, peers = {}, 1, {}
         counters = {combat_run=run}
     end)
     R.on("run:end", function()
@@ -60,7 +79,7 @@ if ok and enabled then
             R.log("[buddy] session enemy damage", table.concat(totals, " "),
                 "scenery", counters.scenery_damage or 0, "unknown", counters.unknown_target_damage or 0)
         end
-        counters, window = nil, nil
+        counters, window, peers = nil, nil, nil
     end)
 end
 

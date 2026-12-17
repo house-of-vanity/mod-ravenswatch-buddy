@@ -1,0 +1,1147 @@
+mod build;
+mod commands;
+use super::{
+    App, Confirm, Request, Tab,
+    input::Input,
+    review::{self, Kind, Run, clock, hero, num, text},
+    source::Source,
+};
+use crate::{coach::Row, combat, items};
+use eframe::egui::{Frame, *};
+use serde_json::Value;
+use std::{sync::Arc, time::Instant};
+
+const BG: Color32 = Color32::from_rgb(19, 19, 25);
+const INK: Color32 = Color32::from_rgb(29, 28, 34);
+const PANEL: Color32 = Color32::from_rgb(37, 34, 37);
+const EDGE: Color32 = Color32::from_rgb(82, 68, 55);
+const GOLD: Color32 = Color32::from_rgb(234, 187, 110);
+const PAPER: Color32 = Color32::from_rgb(248, 231, 198);
+const DUST: Color32 = Color32::from_rgb(182, 170, 155);
+const MINT: Color32 = Color32::from_rgb(117, 205, 177);
+const RED: Color32 = Color32::from_rgb(239, 131, 109);
+const ICE: Color32 = Color32::from_rgb(126, 199, 232);
+const VIOLET: Color32 = Color32::from_rgb(200, 158, 228);
+
+fn face(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("Chronicle".into()))
+}
+fn title(s: impl Into<String>, size: f32) -> RichText {
+    RichText::new(s).font(face(size)).color(PAPER)
+}
+fn small(s: impl Into<String>) -> RichText {
+    RichText::new(s).size(12.).color(DUST)
+}
+fn input_box(ui: &mut Ui, value: &mut String, hint: &str, reserve: f32) -> Response {
+    ui.add_sized(
+        [ui.available_width() - reserve, 26.],
+        TextEdit::singleline(value)
+            .hint_text(hint)
+            .vertical_align(Align::Center)
+            .margin(Margin::symmetric(7, 2)),
+    )
+}
+
+fn paper() -> Frame {
+    Frame::new()
+        .fill(PANEL)
+        .inner_margin(14)
+        .stroke(Stroke::new(1_f32, EDGE))
+        .corner_radius(3)
+}
+fn color(tier: &str) -> Color32 {
+    match tier {
+        "Rare" => ICE,
+        "Epic" => VIOLET,
+        "Legendary" | "Ultimate" => GOLD,
+        "Cursed" => RED,
+        _ => PAPER,
+    }
+}
+fn pin(k: Kind) -> Color32 {
+    match k {
+        Kind::Chapter | Kind::Result => GOLD,
+        Kind::Level => PAPER,
+        Kind::Item => MINT,
+        Kind::Choice => VIOLET,
+        Kind::Loss => RED,
+        Kind::Gap => DUST,
+        Kind::Talent => ICE,
+    }
+}
+fn diamond(p: &Painter, c: Pos2, r: f32, fill: Color32, border: Color32) {
+    p.add(Shape::convex_polygon(
+        vec![
+            c - vec2(0., r),
+            c + vec2(r, 0.),
+            c + vec2(0., r),
+            c - vec2(r, 0.),
+        ],
+        fill,
+        Stroke::new(1_f32, border),
+    ));
+}
+fn crest(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(48., 42.), Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    for sign in [-1., 1.] {
+        for i in 0..3 {
+            let d = i as f32 * 5.;
+            p.add(Shape::convex_polygon(
+                vec![
+                    c + vec2(sign * 4., d),
+                    c + vec2(sign * (23. - d * 0.55), d - 14.),
+                    c + vec2(sign * (17. - d * 0.55), d - 5.),
+                ],
+                GOLD,
+                Stroke::NONE,
+            ));
+        }
+    }
+    diamond(p, c, 11., BG, GOLD);
+    diamond(p, c, 5., GOLD, GOLD);
+}
+fn section(ui: &mut Ui, name: &str, count: Option<usize>) {
+    ui.horizontal(|ui| {
+        ui.label(title(name, 20.).color(GOLD));
+        if let Some(n) = count {
+            ui.label(small(n.to_string()));
+        }
+        let (r, _) =
+            ui.allocate_exact_size(vec2(ui.available_width().max(0.), 10.), Sense::hover());
+        if r.width() > 10. {
+            ui.painter()
+                .hline(r.x_range(), r.center().y, Stroke::new(1_f32, EDGE));
+            diamond(
+                ui.painter(),
+                r.right_center() - vec2(4., 0.),
+                3.,
+                EDGE,
+                GOLD,
+            );
+        }
+    });
+    ui.add_space(5.);
+}
+pub fn style(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "Germania".into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../data/germania-one/GermaniaOne-Regular.ttf"
+        ))),
+    );
+    let mut family = vec!["Germania".into()];
+    family.extend(fonts.families[&FontFamily::Proportional].clone());
+    fonts
+        .families
+        .insert(FontFamily::Name("Chronicle".into()), family);
+    ctx.set_fonts(fonts);
+    let mut v = Visuals::dark();
+    v.panel_fill = BG;
+    v.window_fill = INK;
+    v.override_text_color = Some(PAPER);
+    v.selection.bg_fill = EDGE;
+    v.selection.stroke = Stroke::new(1_f32, GOLD);
+    v.extreme_bg_color = BG;
+    v.widgets.inactive.weak_bg_fill = PANEL;
+    v.widgets.hovered.weak_bg_fill = EDGE;
+    v.widgets.active.weak_bg_fill = EDGE;
+    v.widgets.hovered.bg_stroke = Stroke::new(1_f32, GOLD);
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = vec2(9., 7.);
+        s.spacing.button_padding = vec2(11., 6.);
+        s.animation_time = 0.1;
+    });
+}
+
+fn badge(ui: &Ui, c: Pos2, name: &str, tint: Color32) {
+    let p = ui.painter();
+    diamond(p, c, 19., BG, tint);
+    let initials: String = name
+        .split_whitespace()
+        .filter(|s| *s != "The")
+        .take(2)
+        .filter_map(|s| s.chars().next())
+        .collect();
+    p.text(c, Align2::CENTER_CENTER, initials, face(15.), tint);
+}
+fn result_color(s: &str) -> Color32 {
+    match s {
+        "Victory" | "Saved" => MINT,
+        "Defeat" => RED,
+        "Recovery" => VIOLET,
+        _ => DUST,
+    }
+}
+fn outcome(r: &Run) -> &str {
+    if r.result == "Recovery" && !r.last().contains_key("hero_name") {
+        "Previous profile"
+    } else {
+        hero(r.last())
+    }
+}
+
+impl App {
+    fn tab(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.selected = None;
+            self.search.clear();
+            self.starred = false;
+            self.setting = 0;
+        }
+    }
+    fn favorite(&mut self, run: &Run) {
+        if !self.settings.favorites.remove(&run.id) {
+            self.settings.favorites.insert(run.id.clone());
+        }
+        self.request(Request::Settings(self.settings.clone(), false));
+    }
+    fn header(&mut self, ctx: &Context) {
+        TopBottomPanel::top("crown")
+            .frame(
+                Frame::new()
+                    .fill(INK)
+                    .inner_margin(Margin::symmetric(19, 10)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    crest(ui);
+                    if ui.available_width() > 850. {
+                        ui.label(title("Ravenswatch Buddy", 25.));
+                        ui.add_space(20.);
+                    }
+                    for (tab, name) in [
+                        (Tab::Runs, "Run History"),
+                        (Tab::Saves, "Saved Games"),
+                        (Tab::Options, "Settings"),
+                    ] {
+                        if tab != Tab::Runs {
+                            ui.add_space(16.);
+                        }
+                        let active = self.tab == tab;
+                        let response = ui.add(
+                            Button::new(title(name, 18.).color(if active { GOLD } else { DUST }))
+                                .frame(false),
+                        );
+                        if active {
+                            ui.painter().hline(
+                                response.rect.x_range(),
+                                response.rect.bottom() + 6.,
+                                Stroke::new(2_f32, GOLD),
+                            );
+                        }
+                        if response.clicked() {
+                            self.tab(tab);
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let offline = self.connection.error().is_some();
+                        if ui
+                            .add_enabled(self.pending == 0, Button::new("Refresh"))
+                            .clicked()
+                        {
+                            self.request(Request::Scan(true));
+                        }
+                        if ui.available_width() > 200. {
+                            let updating = self.pending != 0 && !offline;
+                            let label = if updating {
+                                "Updating…".to_owned()
+                            } else {
+                                self.connection.label()
+                            };
+                            let response = ui.label(small(label));
+                            if offline {
+                                response.on_hover_text(
+                                    "Retrying every minute. Use Refresh to try now.",
+                                );
+                            }
+                            ui.painter().circle_filled(
+                                ui.cursor().right_center() - vec2(3., 0.),
+                                3.,
+                                if updating {
+                                    GOLD
+                                } else if offline {
+                                    RED
+                                } else {
+                                    MINT
+                                },
+                            );
+                        }
+                    });
+                });
+            });
+    }
+    fn server_picker(&mut self, ui: &mut Ui) {
+        let current = self.src.host.as_deref().unwrap_or(if self.src.local {
+            "Remote Hosts"
+        } else {
+            "Local folder"
+        });
+        let mut selected = None;
+        let mut add = false;
+        ComboBox::from_id_salt("library-picker")
+            .selected_text(RichText::new(current).color(GOLD))
+            .width(148.)
+            .truncate()
+            .show_ui(ui, |ui| {
+                ui.set_min_width(170.);
+                ui.label(RichText::new("Remote Hosts").color(GOLD));
+                for host in &self.servers.0 {
+                    if ui
+                        .selectable_label(self.src.host.as_ref() == Some(host), host)
+                        .clicked()
+                    {
+                        selected = Some(format!("ssh://{host}"));
+                    }
+                }
+                ui.separator();
+                if ui.button("+ Add server").clicked() {
+                    add = true;
+                    ui.close();
+                }
+                ui.separator();
+                let local = if cfg!(target_os = "macos") {
+                    "This Mac"
+                } else {
+                    "This device"
+                };
+                if ui.selectable_label(self.src.local, local).clicked() {
+                    selected = Some(String::new());
+                }
+            })
+            .response
+            .on_hover_text(self.connection.error().unwrap_or(current));
+        if add {
+            self.tab(Tab::Options);
+            self.setting = 0;
+            self.address.clear();
+            self.focus_address = true;
+        } else if let Some(value) = selected {
+            match Source::new(Some(&value)) {
+                Ok(src) => self.switch(src),
+                Err(e) => self.tell(e.to_string()),
+            }
+        }
+    }
+
+    fn list(&mut self, ctx: &Context, input: &Input) -> Option<Arc<Run>> {
+        let mut pick = None;
+        let w = (ctx.content_rect().width() * 0.209).clamp(232., 284.);
+        SidePanel::left("library")
+            .resizable(false)
+            .exact_width(w)
+            .frame(Frame::new().fill(INK).inner_margin(11))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let r = input_box(ui, &mut self.search, "Search heroes or dates", 42.);
+                    if input.back {
+                        r.surrender_focus();
+                    }
+                    if ui
+                        .selectable_label(self.starred, RichText::new("★").color(GOLD))
+                        .on_hover_text("Favorites only")
+                        .clicked()
+                    {
+                        self.starred = !self.starred;
+                    }
+                });
+                let term = self.search.to_lowercase();
+                let list: Vec<_> = self
+                    .records
+                    .iter()
+                    .filter(|r| {
+                        r.save.is_some() == (self.tab == Tab::Saves)
+                            && (!self.starred || self.settings.favorites.contains(&r.id))
+                            && (term.is_empty()
+                                || format!(
+                                    "{} {} {}",
+                                    outcome(r),
+                                    r.result,
+                                    r.when.format("%Y-%m-%d")
+                                )
+                                .to_lowercase()
+                                .contains(&term))
+                    })
+                    .cloned()
+                    .collect();
+                ui.label(small(format!("{}  /  NEWEST FIRST", list.len())));
+                if list.is_empty() {
+                    return;
+                }
+                let current = list
+                    .iter()
+                    .position(|r| self.matches(r))
+                    .unwrap_or_default();
+                let index = current
+                    .saturating_add_signed(input.row as isize)
+                    .min(list.len() - 1);
+                if !self.matches(&list[index]) {
+                    self.select(&list[index]);
+                }
+                pick = Some(list[index].clone());
+                ScrollArea::vertical()
+                    .id_salt(("entries", self.tab == Tab::Runs))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for r in &list {
+                            let chosen = self.matches(r);
+                            let star = self.settings.favorites.contains(&r.id);
+                            let (rect, response) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 76.),
+                                Sense::click(),
+                            );
+                            if chosen && self.scroll {
+                                response.scroll_to_me(Some(Align::Center));
+                                self.scroll = false;
+                            }
+                            let p = ui.painter();
+                            let bg = if chosen {
+                                Color32::from_rgb(63, 49, 39)
+                            } else if response.hovered() {
+                                PANEL
+                            } else {
+                                INK
+                            };
+                            p.rect_filled(rect, 3., bg);
+                            if chosen {
+                                p.rect_stroke(
+                                    rect,
+                                    3.,
+                                    Stroke::new(1_f32, EDGE),
+                                    StrokeKind::Inside,
+                                );
+                                p.vline(rect.left() + 1., rect.y_range(), Stroke::new(3_f32, GOLD));
+                            }
+                            let center = rect.left_center() + vec2(27., 0.);
+                            let key = self.texture(ui, outcome(r), "@Portrait");
+                            if let Some(texture) = self.textures.get(&key) {
+                                let area = Rect::from_center_size(center, Vec2::splat(44.));
+                                p.image(
+                                    texture.id(),
+                                    area,
+                                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                                    Color32::WHITE,
+                                );
+                            } else {
+                                badge(
+                                    ui,
+                                    rect.left_center() + vec2(27., 0.),
+                                    outcome(r),
+                                    if chosen { GOLD } else { DUST },
+                                );
+                            }
+                            let at = rect.min + vec2(53., 9.);
+                            p.text(
+                                at,
+                                Align2::LEFT_TOP,
+                                outcome(r),
+                                face(18.),
+                                if chosen { GOLD } else { PAPER },
+                            );
+                            if star {
+                                p.text(
+                                    rect.right_top() + vec2(-10., 10.),
+                                    Align2::RIGHT_TOP,
+                                    "★",
+                                    FontId::proportional(14.),
+                                    GOLD,
+                                );
+                            }
+                            p.text(
+                                at + vec2(0., 25.),
+                                Align2::LEFT_TOP,
+                                r.when.format("%b %d   ·   %H:%M").to_string(),
+                                FontId::proportional(12.),
+                                DUST,
+                            );
+                            let label = if r.save.is_none() {
+                                format!(
+                                    "{}   ·   {}{}",
+                                    r.result,
+                                    if r.timing == review::Timing::Estimated {
+                                        "~"
+                                    } else {
+                                        ""
+                                    },
+                                    clock(r.end())
+                                )
+                            } else if r.result == "Recovery"
+                                && let Some(ch) = num(r.last(), "chapter")
+                            {
+                                format!("Previous profile · Ch. {}", ch + 1)
+                            } else if let Some(ch) = num(r.last(), "chapter") {
+                                format!(
+                                    "Chapter {}   ·   Level {}",
+                                    ch + 1,
+                                    num(r.last(), "level").unwrap_or(1)
+                                )
+                            } else {
+                                "Recovery".to_string()
+                            };
+                            p.text(
+                                at + vec2(0., 43.),
+                                Align2::LEFT_TOP,
+                                label,
+                                FontId::proportional(12.),
+                                result_color(&r.result),
+                            );
+                            if response.clicked() {
+                                self.select(r);
+                                pick = Some(r.clone());
+                            }
+                        }
+                    });
+            });
+        pick
+    }
+    fn timeline(&mut self, ui: &mut Ui, r: &Run, input: &Input) {
+        let end = r.end().max(1);
+        let mut seek = input.step;
+        if input.accept {
+            self.follow = true;
+        }
+        if self.follow {
+            self.cursor = r.end();
+        }
+        self.cursor = self.cursor.min(r.end());
+        ui.horizontal(|ui| {
+            ui.label(title(clock(self.cursor), 22.).color(GOLD));
+            let (label, reason) = match r.timing {
+                review::Timing::Game => ("Game", "Based on game clock samples."),
+                review::Timing::Estimated => (
+                    "Est.",
+                    "Estimated from recorded pauses and chapter transitions.",
+                ),
+                review::Timing::Recorded => {
+                    ("Recorded", "Game time unavailable. Includes idle time.")
+                }
+            };
+            ui.label(small(format!("/  {}   {label}", clock(r.end()))))
+                .on_hover_text(format!("{reason} Recording length {}", clock(r.wall_ms)));
+            ui.add_space(5.);
+            if ui.small_button("‹  Previous").clicked() {
+                seek = -1;
+            }
+            if ui.small_button("Next  ›").clicked() {
+                seek = 1;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.selectable_label(self.follow, "Latest").clicked() {
+                    self.follow = true;
+                }
+                if ui.available_width() > 130. {
+                    ui.label(small(format!("{} events", r.marks.len())));
+                }
+            });
+        });
+        if seek != 0 {
+            self.cursor = if seek < 0 {
+                r.marks
+                    .iter()
+                    .rev()
+                    .find(|m| m.ms < self.cursor)
+                    .map_or(0, |m| m.ms)
+            } else {
+                r.marks
+                    .iter()
+                    .find(|m| m.ms > self.cursor)
+                    .map_or(end, |m| m.ms)
+            };
+            self.follow = false;
+        }
+        let (rect, resp) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 51.), Sense::click_and_drag());
+        let bar = rect.shrink2(vec2(7., 0.));
+        let x = |ms| bar.left() + bar.width() * (ms as f32 / end as f32);
+        let y = bar.center().y + 6.;
+        let p = ui.painter();
+        p.hline(bar.x_range(), y, Stroke::new(3_f32, EDGE));
+        p.hline(bar.left()..=x(self.cursor), y, Stroke::new(3_f32, GOLD));
+        for w in r.frames.windows(2).filter(|w| w[0].gap) {
+            p.hline(
+                x(w[0].ms)..=x(w[1].ms),
+                y,
+                Stroke::new(5_f32, Color32::from_gray(75)),
+            );
+        }
+        let mut label_x = f32::NEG_INFINITY;
+        for m in &r.marks {
+            let pos = pos2(x(m.ms), y);
+            if m.kind == Kind::Chapter && pos.x > label_x + 88. && pos.x < bar.right() - 78. {
+                p.text(
+                    pos2(pos.x, bar.top()),
+                    Align2::LEFT_TOP,
+                    &m.label,
+                    face(14.),
+                    GOLD,
+                );
+                label_x = pos.x;
+            }
+            if matches!(
+                m.kind,
+                Kind::Level | Kind::Chapter | Kind::Result | Kind::Loss
+            ) {
+                diamond(p, pos, 5., pin(m.kind), BG);
+            } else {
+                p.circle_filled(pos, 3., pin(m.kind));
+            }
+        }
+        if let Some(pos) = resp.interact_pointer_pos().or_else(|| resp.hover_pos()) {
+            let ms =
+                (((pos.x - bar.left()) / bar.width()).clamp(0., 1.) * end as f32).round() as u64;
+            let nearby = r
+                .marks
+                .iter()
+                .min_by_key(|m| m.ms.abs_diff(ms))
+                .filter(|m| (x(m.ms) - pos.x).abs() < 6.);
+            if resp.clicked() || resp.dragged() {
+                self.cursor = if resp.clicked() {
+                    nearby.map_or(ms, |m| m.ms)
+                } else {
+                    ms
+                };
+                self.follow = false;
+            }
+            resp.on_hover_text_at_pointer(
+                nearby.map_or_else(|| clock(ms), |m| format!("{}   {}", clock(m.ms), m.label)),
+            );
+        }
+        p.vline(x(self.cursor), bar.y_range(), Stroke::new(1.5_f32, PAPER));
+        diamond(p, pos2(x(self.cursor), y), 7., GOLD, PAPER);
+    }
+}
+
+impl App {
+    fn texture(&mut self, ui: &Ui, hero: &str, name: &str) -> String {
+        let key = format!("{hero}/{name}");
+        if !self.textures.contains_key(&key)
+            && let Some((img, _)) = self.icons.get(hero, name)
+        {
+            let mut tinted;
+            let img = if matches!(name, "@Dash" | "@Other") {
+                tinted = img.clone();
+                crate::hud::damage::tint_symbol(&mut tinted, name);
+                &tinted
+            } else {
+                img
+            };
+            let pixels = ColorImage::from_rgba_unmultiplied(
+                [img.width() as usize, img.height() as usize],
+                img.as_raw(),
+            );
+            let texture = ui.ctx().load_texture(&key, pixels, TextureOptions::LINEAR);
+            self.textures.insert(key.clone(), texture);
+        }
+        key
+    }
+    fn detail(&mut self, ui: &mut Ui, r: &Arc<Run>, input: &Input) {
+        let saved = r.save.is_some();
+        let star = self.settings.favorites.contains(&r.id);
+        let can_restore = self.ready && self.pending == 0;
+        let mut restore = input.action && saved && can_restore;
+        let stamp = format!(
+            "{}   /   {}",
+            r.when.format("%d %b %Y   %H:%M"),
+            if r.result == "Recovery" {
+                "PREVIOUS PROFILE".into()
+            } else {
+                r.result.to_uppercase()
+            }
+        );
+        let compact = ui.available_width() < 620.;
+        ui.horizontal(|ui| {
+            ui.label(title(outcome(r), if compact { 24. } else { 30. }));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let favorite = Button::new(
+                    RichText::new(if star { "★" } else { "☆" })
+                        .size(18.)
+                        .color(GOLD),
+                )
+                .min_size(vec2(34., 32.));
+                if ui
+                    .add(favorite)
+                    .on_hover_text("Favorite · protected from cleanup")
+                    .clicked()
+                    || input.star
+                {
+                    self.favorite(r);
+                }
+                if saved && self.src.can_restore() {
+                    restore |= ui
+                        .add_enabled(can_restore, Button::new("Restore").min_size(vec2(88., 32.)))
+                        .on_disabled_hover_text("Close Ravenswatch and use a single local profile")
+                        .clicked();
+                }
+                if !compact {
+                    ui.label(small(&stamp));
+                }
+            });
+        });
+        if compact {
+            ui.label(small(stamp));
+        }
+        if restore {
+            self.confirm = Some(Confirm::Restore(r.clone()));
+        }
+        ui.add_space(5.);
+        if !saved {
+            paper().show(ui, |ui| self.timeline(ui, r, input));
+        }
+        let frame = r.at(self.cursor);
+        if frame.party.len() > 1 {
+            if input.player {
+                self.player = (self.player + 1) % frame.party.len();
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (i, p) in frame.party.iter().enumerate() {
+                    ui.selectable_value(&mut self.player, i, hero(p));
+                }
+                ui.label(small(match self.controls.device {
+                    super::input::Device::PlayStation | super::input::Device::DualSense => {
+                        "Share · switch"
+                    }
+                    super::input::Device::Switch => "− · switch",
+                    super::input::Device::Xbox => "View · switch",
+                    _ => "P · switch",
+                }));
+            });
+        } else {
+            self.player = 0;
+        }
+        let Some(row) = frame.row(self.player) else {
+            self.player = 0;
+            return;
+        };
+        let scroll_id = (&r.id, r.offset, self.player);
+        let side = !saved && ui.available_width() >= 675.;
+        let area = ui.available_rect_before_wrap();
+        let mut left = area;
+        if side {
+            left.max.x = area.left() + (area.width() * 0.55).min(622.).min(area.width() - 274.);
+            let mut right = area;
+            right.min.x = left.right() + 10.;
+            ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
+                self.events(ui, r, input.scroll)
+            });
+        }
+        ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
+            let details = |ui: &mut Ui| {
+                    if saved && input.scroll != 0. {
+                        ui.scroll_with_delta(vec2(0., input.scroll));
+                    }
+                    if r.result == "Recovered" {
+                        ui.label(small(match r.timing {
+                            review::Timing::Estimated => "Partial history from RSMM logs · Known breaks excluded · Other idle time may remain",
+                            review::Timing::Recorded => "Partial history from RSMM logs · Last known build · Elapsed time includes breaks",
+                            review::Timing::Game => "Partial history from RSMM logs · Game clock",
+                        }));
+                    }
+                    if saved && self.src.can_restore() {
+                        ui.label(small("Whole profile restore · Buddy backs up your current ranks and unlocks under Previous profile before switching."));
+                        ui.add_space(5.);
+                    }
+                    if r.result == "Recovery" && !row.contains_key("level") {
+                        ui.label("Safety copy of your profile before a restore. No saved chapter.");
+                        return;
+                    }
+                    if self.player == 0 {
+                        stats(ui, row);
+                        if !frame.offers.is_empty() {
+                            paper().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(title("Offered", 17.).color(GOLD));
+                                ui.label(&frame.offers);
+                                if !frame.advice.is_empty() {
+                                    ui.label(small(format!("Current advice   ·   {}", frame.advice)));
+                                }
+                            });
+                        }
+                    } else if row.get("peer_partial").is_some() {
+                        ui.label(small(
+                            "Party observation · only damage visible to this client is available",
+                        ));
+                        self.damage(ui, row);
+                        return;
+                    } else {
+                        stats(ui, row);
+                    }
+                    self.damage(ui, row);
+                    self.build(ui, row, input);
+                    if !side && !saved { self.events(ui, r, input.scroll); }
+            };
+            if saved || !side {
+                ScrollArea::vertical().id_salt(scroll_id).auto_shrink([false,false]).show(ui,details);
+            }else{
+                ui.push_id(scroll_id,details);
+            }
+        });
+    }
+
+    fn events(&mut self, ui: &mut Ui, r: &Run, scroll: f32) {
+        paper().show(ui, |ui| {
+            section(ui, "Chronicle", Some(r.marks.len()));
+            let index = r.marks.partition_point(|m| m.ms <= self.cursor);
+            let id = ui.id().with(("chronicle", &r.id, r.offset));
+            let changed = ui.data_mut(|d| {
+                let old = d.get_temp::<usize>(id);
+                d.insert_temp(id, index);
+                old != Some(index)
+            });
+            let height = ui.available_height().clamp(100., 4096.);
+            ScrollArea::vertical()
+                .id_salt(id)
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if scroll != 0. {
+                        ui.scroll_with_delta(vec2(0., scroll));
+                    }
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    for (i, m) in r.marks.iter().enumerate() {
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
+                        let p = ui.painter();
+                        if scroll == 0. && changed && i + 1 == index.max(1) {
+                            response.scroll_to_me(Some(Align::Center));
+                        }
+                        if response.hovered() || i + 1 == index {
+                            p.rect_filled(rect, 2., EDGE);
+                        }
+                        let c = rect.left_center() + vec2(6., 0.);
+                        p.vline(c.x, rect.y_range(), Stroke::new(1_f32, EDGE));
+                        diamond(p, c, 4., pin(m.kind), pin(m.kind));
+                        p.text(
+                            c + vec2(10., 0.),
+                            Align2::LEFT_CENTER,
+                            clock(m.ms),
+                            FontId::monospace(11.),
+                            DUST,
+                        );
+                        let mut job = text::LayoutJob::simple_singleline(
+                            m.label.clone(),
+                            FontId::proportional(12.),
+                            if i >= index { DUST } else { PAPER },
+                        );
+                        job.wrap.max_rows = 1;
+                        job.wrap.break_anywhere = true;
+                        job.wrap.max_width = (rect.width() - 66.).max(20.);
+                        let galley = p.layout_job(job);
+                        p.galley(
+                            rect.left_center() + vec2(63., -galley.size().y / 2.),
+                            galley,
+                            PAPER,
+                        );
+                        if response.clicked() {
+                            self.cursor = m.ms;
+                            self.follow = false;
+                        }
+                        response.on_hover_text(&m.label);
+                    }
+                });
+        });
+    }
+}
+fn stats(ui: &mut Ui, row: &Row) {
+    let mut list = Vec::new();
+    if let Some(n) = num(row, "chapter") {
+        list.push(("Chapter", (n + 1).to_string()));
+    }
+    for (field, key) in [
+        ("level", "Level"),
+        ("hero_rank", "Rank"),
+        ("hp", "Health"),
+        ("armor", "Armor"),
+        ("shards", "Shards"),
+        ("rerolls", "Stars"),
+        ("revives", "Feathers"),
+    ] {
+        if let Some(n) = row.get(field).and_then(Value::as_f64) {
+            if n < 0. && matches!(field, "rerolls" | "revives" | "shards") {
+                continue;
+            }
+            let value = if field == "hp"
+                && let Some(max) = row.get("max_hp").and_then(Value::as_f64)
+            {
+                format!("{n:.0}/{max:.0}")
+            } else {
+                format!("{n:.0}")
+            };
+            list.push((key, value));
+        }
+    }
+    let columns = if ui.available_width() < 550. {
+        4
+    } else {
+        list.len().max(1)
+    };
+    for chunk in list.chunks(columns) {
+        ui.columns(chunk.len(), |cols| {
+            for (ui, (key, value)) in cols.iter_mut().zip(chunk) {
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.;
+                    ui.label(small(*key));
+                    ui.label(title(value, 18.).color(if *key == "Health" { MINT } else { PAPER }));
+                });
+            }
+        });
+    }
+    ui.add_space(4.);
+}
+impl App {
+    fn options(&mut self, ui: &mut Ui, input: &Input) {
+        let hosts = self.servers.0.len();
+        let max = hosts + if self.src.local { 2 } else { 0 };
+        if self.setting <= hosts && input.step != 0 {
+            self.setting = (self.setting as i32 + input.step).rem_euclid(hosts as i32 + 1) as usize;
+        }
+        self.setting = self
+            .setting
+            .saturating_add_signed(input.row as isize)
+            .min(max);
+        ui.label(title("Library settings", 32.));
+        ui.add_space(10.);
+        let mut connect = input.accept && self.setting == 0;
+        paper().show(ui, |ui| {
+            section(ui, "Data source", None);
+            ui.label(
+                "Enter an SSH alias, user@host or a local folder. Leave blank for the local library.",
+            );
+            ui.horizontal(|ui| {
+                ui.set_min_height(32.);
+                let r = input_box(ui, &mut self.address, "SSH alias or user@host", 114.);
+                if std::mem::take(&mut self.focus_address){r.request_focus();}
+                if r.clicked() {
+                    self.setting = 0;
+                }
+                connect |= ui
+                    .button(title("Connect", 17.).color(if self.setting == 0 {
+                        GOLD
+                    } else {
+                        PAPER
+                    }))
+                    .clicked()
+                    || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+            });
+            if let Some(error)=self.connection.error() {ui.colored_label(RED,error);}
+            if !self.servers.0.is_empty(){
+                ui.add_space(6.);
+                ui.label(title("Saved servers",18.));
+                let mut forget=None;
+                for (idx,host) in self.servers.0.iter().enumerate(){
+                    ui.horizontal(|ui|{
+                        let active=self.src.host.as_ref()==Some(host);
+                        let selected = self.setting == idx + 1;
+                        let label = RichText::new(host).color(if selected { GOLD } else { PAPER });
+                        let row = ui.selectable_label(active,label);
+                        if selected && (input.row != 0 || input.step != 0) { row.scroll_to_me(None); }
+                        if row.clicked() || (selected && input.accept) {
+                            self.address=format!("ssh://{host}"); connect=true;
+                        }
+                        if active {ui.label(small("Current"));}
+                        else if ui.small_button("Forget").on_hover_text("Remove from list and keep cached files").clicked(){forget=Some(idx);}
+                    });
+                }
+                if let Some(idx)=forget {self.servers.0.remove(idx);self.setting=0;self.remember();}
+            }
+            ui.label(small(self.src.root.display().to_string()));
+            if self.src.host.is_some() {
+                ui.label(small(if self.connection.error().is_some(){
+                    "Offline · retrying every minute · use Refresh to try now"
+                }else{
+                    "Read-only SSH cache · local favorites · refreshes every 30 seconds"
+                }));
+            }
+        });
+        if connect {
+            match Source::new(Some(self.address.trim())) {
+                Ok(src) => self.switch(src),
+                Err(e) => self.tell(e.to_string()),
+            }
+        }
+        if self.src.local {
+            paper().show(ui, |ui| {
+                section(ui, "Keep recent history", None);
+                ui.label(small("Favorites, manual backups, recovery copies and older imported files are protected."));
+                let limits = [(1, "Runs", self.settings.runs), (2, "Saves", self.settings.saves)];
+                for (idx, name, limit) in limits {
+                    ui.horizontal_wrapped(|ui| {
+                        let active = self.setting == hosts + idx;
+                        let color = if active { GOLD } else { PAPER };
+                        ui.add_sized([76., 32.], Label::new(title(name, 18.).color(color)));
+                        let options = [0, 10, 50, 100, 500];
+                        let pos = options.iter().position(|&n| n == limit).unwrap_or_default();
+                        let target = pos.saturating_add_signed(input.step as isize).min(4);
+                        for (i, n) in options.into_iter().enumerate() {
+                            let button = if n == 0 { "Forever".into() } else { n.to_string() };
+                            let clicked = ui.selectable_label(n == limit, button).clicked();
+                            if n != limit && (clicked || active && i == target && input.step != 0) {
+                                self.setting = hosts + idx;
+                                let mut next = self.settings.clone();
+                                if idx == 1 { next.runs = n; } else { next.saves = n; }
+                                self.confirm = Some(Confirm::Limits(next));
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        paper().show(ui, |ui| {
+            section(ui, "Save & Quit", None);
+            ui.label("In Ravenswatch, open Settings > Mods > Ravenswatch Buddy and enable “Back up saves on Save & Quit”.");
+            ui.label(small("Restoring rolls back the entire profile. Buddy first saves a verified copy under Saved Games > Previous profile."));
+        });
+    }
+
+    fn modal(&mut self, ctx: &Context, input: &Input) {
+        let mut accept = false;
+        let mut cancel = input.back;
+        let device = self.controls.device;
+        let sheet = device.sheet();
+        let texture = self.textures.get(&format!("/{sheet}")).map(|t| t.id());
+        let Some(confirm) = &self.confirm else { return };
+        Modal::new(Id::new("confirm")).frame(paper().inner_margin(26)).show(ctx, |ui| {
+            ui.set_width(430.);
+            ui.spacing_mut().item_spacing.y=10.;
+            match confirm {
+                Confirm::Restore(r) => {
+                    ui.label(title("Restore this profile?", 26.));
+                    let chapter=num(r.last(),"chapter").map(|n|format!("   ·   Chapter {}",n+1)).unwrap_or_default();
+                    ui.label(format!("{}{chapter}   ·   {}", outcome(r), r.when.format("%d %b %Y  %H:%M")));
+                    ui.label(title("Your current profile will be backed up",19.).color(GOLD));
+                    ui.label("Buddy verifies a recovery copy before switching profiles. If the backup fails, nothing changes.");
+                    ui.label("You’ll play with the ranks and unlocks from this save. To switch back, restore Previous profile in Saved Games. Progress from the two profiles stays separate.");
+                    ui.label(small("Keep the game closed until restoration completes."));
+                }
+                Confirm::Limits(s) => {
+                    ui.label(title("Change retention?", 26.));
+                    let label = |n: usize| if n == 0 { "all".to_owned() } else { n.to_string() };
+                    ui.label(format!("Keep {} runs and {} saves, plus favorites.", label(s.runs), label(s.saves)));
+                    ui.label("Buddy will delete older unprotected archives beyond these limits now.");
+                }
+            }
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                let [a,b,..]=device.labels();
+                let button=|ui:&mut Ui,key:&str,label:&str,cell:usize,tint:Color32|{
+                    let text=RichText::new(label).color(tint).size(16.);
+                    let button=if let Some(id)=texture.filter(|_|device.pad()){
+                        let uv=Rect::from_min_size(pos2(cell as f32/8.,0.),vec2(0.125,0.25)).shrink(0.0007);
+                        Button::image_and_text(Image::new((id,Vec2::splat(25.))).uv(uv),text)
+                    }else{
+                        Button::new(RichText::new(format!("{key}   {label}")).size(16.).color(tint))
+                    };
+                    ui.add_sized(vec2(210.,38.),button.fill(INK).stroke(Stroke::new(1_f32, EDGE))).clicked()
+                };
+                cancel |= button(ui,b,"Cancel",1,PAPER);
+                accept=button(ui,a,"OK",0,GOLD) || input.accept;
+            });
+        });
+        if cancel {
+            self.confirm = None;
+        } else if accept {
+            match self.confirm.take().unwrap() {
+                Confirm::Limits(settings) => self.request(Request::Settings(settings, true)),
+                Confirm::Restore(r) => {
+                    self.request(Request::Restore(r.file.clone(), r.save.clone().unwrap()))
+                }
+            }
+        }
+    }
+    pub(super) fn show(&mut self, ctx: &Context) {
+        let mut raw = self.controls.read(ctx, self.tab == Tab::Options);
+        if self.confirm.is_some() {
+            ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
+        }
+        self.header(ctx);
+        if self.confirm.is_none() {
+            self.command_bar(ctx, &mut raw);
+        } else {
+            TopBottomPanel::bottom("keys")
+                .exact_height(111.)
+                .frame(Frame::new().fill(INK))
+                .show(ctx, |ui| {
+                    self.texture(ui, "", self.controls.device.sheet());
+                });
+        }
+        let modal = self.confirm.is_some();
+        if raw.tab != 0 {
+            ctx.memory_mut(|m| m.stop_text_input());
+        }
+        let input = if modal { &Input::default() } else { &raw };
+        if input.tab != 0 {
+            let tabs = [Tab::Runs, Tab::Saves, Tab::Options];
+            let idx = tabs.iter().position(|&t| t == self.tab).unwrap();
+            self.tab(tabs[(idx as i32 + input.tab).rem_euclid(3) as usize]);
+        }
+        if input.back && self.tab != Tab::Runs {
+            self.tab(Tab::Runs);
+        }
+
+        let pick = if self.tab == Tab::Options {
+            None
+        } else {
+            self.list(ctx, input)
+        };
+        CentralPanel::default()
+            .frame(Frame::new().fill(BG).inner_margin(18))
+            .show(ctx, |ui| {
+                if self.tab == Tab::Options {
+                    ScrollArea::vertical().show(ui, |ui| {
+                        if input.scroll != 0. {
+                            ui.scroll_with_delta(vec2(0., input.scroll));
+                        }
+                        self.options(ui, input)
+                    });
+                } else if let Some(r) = pick {
+                    self.detail(ui, &r, input);
+                } else {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(ui.available_height() * 0.32);
+                        crest(ui);
+                        let (heading, reason) = if self.connection.error().is_some() && self.records.is_empty() {
+                            ("Offline", "No cached library yet. Buddy will try again every minute.")
+                        } else if self.pending != 0 && self.connection.error().is_none() {
+                            (
+                                "Opening the archives…",
+                                "Reading the library in the background.",
+                            )
+                        } else if self.starred || !self.search.is_empty() {
+                            ("No matches", "Clear the search or favorites filter.")
+                        } else if self.tab == Tab::Saves {
+                            (
+                                "No saved chapters",
+                                "Enable backups in Ravenswatch under Settings > Mods > Ravenswatch Buddy.",
+                            )
+                        } else {
+                            (
+                                "Your story begins here",
+                                "Play a run with Buddy or connect to a library in Settings.",
+                            )
+                        };
+                        ui.label(title(heading, 30.));
+                        ui.label(small(reason));
+                    });
+                }
+            });
+        if modal {
+            self.modal(ctx, &raw);
+        }
+        if let Some((note, until)) = &self.toast
+            && Instant::now() < *until
+        {
+            Area::new(Id::new("toast"))
+                .order(Order::Foreground)
+                .anchor(Align2::CENTER_BOTTOM, [0., -50.])
+                .show(ctx, |ui| {
+                    paper().show(ui, |ui| {
+                        ui.set_max_width(500.);
+                        ui.label(note);
+                    });
+                });
+        }
+    }
+}

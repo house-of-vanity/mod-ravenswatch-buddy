@@ -66,7 +66,11 @@ fn parse(text: &str, now: f64) -> Option<Snapshot> {
     } else if age >= 8.0 {
         Snapshot::Stale
     } else {
-        Snapshot::Fresh(row.clone())
+        let mut first = row.clone();
+        if rows.len() > 1 && rows.len() <= 4 && rows.iter().all(Value::is_object) {
+            first.insert("party_rows".into(), Value::Array(rows.clone()));
+        }
+        Snapshot::Fresh(first)
     })
 }
 

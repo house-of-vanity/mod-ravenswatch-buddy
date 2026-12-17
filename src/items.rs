@@ -161,7 +161,7 @@ pub struct Pick {
     score: u8,
 }
 
-fn set_size(rarity: &str, lucky: bool) -> Option<u64> {
+pub(crate) fn set_size(rarity: &str, lucky: bool) -> Option<u64> {
     let count = match rarity {
         "Common" => 5,
         "Rare" => 4,
@@ -172,7 +172,7 @@ fn set_size(rarity: &str, lucky: bool) -> Option<u64> {
 }
 
 // Collection effects from buildmaker.ravenswatch.com.
-fn collection_bonus(id: &str) -> Option<&'static str> {
+pub(crate) fn collection_bonus(id: &str) -> Option<&'static str> {
     Some(match id {
         "Copy_Card" => "+25% crit DMG per other card type",
         "Damage_Per_Vitality" => "+20% crit chance",

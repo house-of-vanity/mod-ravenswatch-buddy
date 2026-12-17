@@ -1,6 +1,6 @@
 # Ravenswatch Buddy
 
-An offline SteamOS overlay for Ravenswatch. It shows hero stats and recommends talents, items, and shrine rewards. Talent matching is experimental across 13 heroes. Prices marked `~` are estimates.
+A SteamOS overlay and standalone run history viewer for Ravenswatch. It shows hero stats and recommends talents, items, and shrine rewards. Talent matching is experimental across 13 heroes. Prices marked `~` are estimates.
 
 ## Install
 
@@ -27,7 +27,7 @@ The overlay reads hero ranks automatically when there is one save profile. To ov
 
 ## Resuming a run
 
-Buddy reads the saved inventory automatically when a single profile matches your hero, chapter, level and starting shards. It adds new pickups as you play. If the inventory is uncertain, Buddy skips advice that depends on ownership. It never writes to the save.
+Buddy reads the saved inventory automatically when a single profile matches your hero, chapter, level and starting shards. It adds new pickups as you play. If the inventory is uncertain, Buddy skips advice that depends on ownership. Recording and inventory checks leave the save untouched.
 
 ## Screenshots
 
@@ -39,9 +39,22 @@ Take a screenshot as usual while the panel is visible. Buddy saves a `-buddy` co
 
 To combine a saved image and matching JSON snapshot offline, run `./ravenswatch-buddy screenshot game.jpg snapshot.json result.png`. Optionally add `--at X Y` to position the panel in pixels.
 
-## Optional recording
+## Desktop app
 
-Prefix the Steam launch options with `RW_BUDDY_RECORD=1` to save run history. Recordings default to `~/.local/state/ravenswatch-overlay/recordings/`. Review a recording with these commands.
+Open `ravenswatch-buddy` on Linux or **Ravenswatch Buddy.app** on macOS. The Steam launcher records runs automatically, even with the viewer closed. Buddy compresses completed recordings with Zstandard and reads older JSONL files.
+
+- **Run History** lets you drag the timeline, jump between events and review hero stats, talents, items and damage. Party controls appear when teammates are recorded. The timeline uses game time when available. A tilde marks estimates from pause events. Recorded times include idle time. Hover over the duration for the original length.
+- **Saved Games** lists chapter backups. Enable **Back up saves on Save & Quit** under **Mods → Ravenswatch Buddy** in the game. With one local profile, use **Save & Quit** and wait at the menu for the save to finish.
+- **Restore** requires Ravenswatch to be closed on the Linux gaming PC. It rolls back the entire profile, including permanent progression. Buddy saves and verifies a recovery copy first. To undo a restore, select the newest **Previous profile** in **Saved Games**.
+- **Settings** keeps everything by default. Separate limits apply to Buddy recordings and automatic chapter backups. Favorites and recovery copies are protected.
+
+Inspect talents and magical objects with the left stick, WASD or mouse hover. Use the D-pad to browse runs, events and saves, triggers or shoulder buttons to switch pages and the right stick to scroll the Chronicle in Run History. On Saved Games, use X (Xbox), Square (PlayStation) or R (keyboard) to review a restore before confirming. Keyboard shortcuts appear when you press a key. Gamepad support uses SDL2 when available.
+
+Select **Add server** at the bottom right and enter a trusted SSH alias or `user@host`. Buddy uses OpenSSH and your SSH config with key authentication. The `ssh://` prefix is optional. Switch libraries from the same menu and manage saved servers in **Settings**. Buddy caches recordings, profiles and icon files locally for offline viewing. Remote access is read-only. If a sync fails, Buddy keeps the cached library open and retries quietly every minute. It reconnects automatically. Use **Refresh** to retry immediately. Clear the address and connect to return to the local library.
+
+## Recording tools
+
+Recordings live under `~/.local/state/ravenswatch-overlay/recordings/` by default. These commands accept `.jsonl` and `.jsonl.zst` files.
 
 - `./ravenswatch-buddy history <recording.jsonl>` lists picks, purchases, and encounters.
 - `./ravenswatch-buddy choices <recording.jsonl>` shows offers and rerolls. Add `--advice` to recalculate suggestions. For an older recording that starts at a checkpoint, add `--checkpoint <Profile_1.ob>` with the matching save. Shop pools may include hidden items.
@@ -51,11 +64,6 @@ Prefix the Steam launch options with `RW_BUDDY_RECORD=1` to save run history. Re
 
 ## Build from source
 
-Install stable Rust, Python 3, and a linker for the Linux musl target. From the repository root, run
+Use stable Rust, Python 3 and a C compiler. On Linux, run `bash package.sh` to build `target/ravenswatch-buddy-linux-x86_64.tar.gz`. Cross-compilation requires the `x86_64-unknown-linux-gnu` Rust target and a matching C toolchain and linker.
 
-```sh
-rustup target add x86_64-unknown-linux-musl
-bash package.sh
-```
-
-Extract `target/ravenswatch-buddy-linux-x86_64.tar.gz` and follow the installation steps above.
+On macOS, run `bash package.sh --macos` to build `target/Ravenswatch Buddy.app`.

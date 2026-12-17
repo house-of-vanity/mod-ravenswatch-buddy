@@ -4,6 +4,8 @@ mod choices;
 mod coach;
 mod combat;
 mod coverage;
+#[cfg(feature = "desktop")]
+mod desktop;
 mod grants;
 mod heroes;
 mod history;
@@ -11,15 +13,17 @@ mod hud;
 mod inventory;
 mod item_coach;
 mod items;
+mod library;
 mod melodies;
 mod screens;
 mod telemetry;
+mod vault;
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs::File,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, Write},
     path::PathBuf,
     thread,
     time::{Duration, Instant, SystemTime},
@@ -37,6 +41,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Record every run in the current game session.
+    Capture {
+        #[arg(long)]
+        state: Option<PathBuf>,
+    },
+    #[cfg(feature = "desktop")]
+    /// Browse recorded runs and saved chapters.
+    Desktop {
+        /// Library directory or ssh://user@host
+        #[arg(long)]
+        source: Option<String>,
+        #[arg(long)]
+        check: bool,
+    },
     /// Render a passive Gamescope or X11 HUD on Linux.
     #[cfg(target_os = "linux")]
     Overlay {
@@ -157,6 +175,7 @@ fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
 
 #[derive(Default)]
 struct LiveProfile {
+    forms: heroes::Transfiguration,
     ranks: Option<inventory::Ranks>,
     checkpoint: std::cell::OnceCell<Option<inventory::Checkpoint>>,
 }
@@ -176,6 +195,7 @@ impl LiveProfile {
                 self.ranks
                     .get_or_insert_with(|| inventory::local_ranks(path)),
             );
+            self.forms.observe(row);
             if row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed") {
                 if let Some(checkpoint) = self
                     .checkpoint
@@ -188,7 +208,8 @@ impl LiveProfile {
             }
             grants::annotate(row);
         } else {
-            *self = Self::default();
+            self.ranks = None;
+            self.checkpoint.take();
         }
         Ok(snapshot)
     }
@@ -265,7 +286,14 @@ fn main() -> Result<()> {
 }
 
 fn run() -> Result<()> {
+    #[cfg(feature = "desktop")]
+    if env::args_os().len() == 1 {
+        return desktop::open(None, false);
+    }
     match Cli::parse().command {
+        Command::Capture { state } => library::capture(&state_path(state)?)?,
+        #[cfg(feature = "desktop")]
+        Command::Desktop { source, check } => desktop::open(source, check)?,
         #[cfg(target_os = "linux")]
         Command::Overlay {
             state,
@@ -312,10 +340,10 @@ fn run() -> Result<()> {
                 .preview(&snapshot, &output, &items)?;
         }
         Command::Coverage { input } => {
-            coverage::run(BufReader::new(File::open(input)?), io::stdout().lock())?
+            coverage::run(library::reader(&input)?, io::stdout().lock())?
         }
         Command::Damage { input, checkpoint } => combat::run(
-            BufReader::new(File::open(input)?),
+            library::reader(&input)?,
             io::stdout().lock(),
             checkpoint
                 .as_deref()
@@ -323,9 +351,7 @@ fn run() -> Result<()> {
                 .transpose()?
                 .as_ref(),
         )?,
-        Command::Audit { input } => {
-            audit::run(BufReader::new(File::open(input)?), io::stdout().lock())?
-        }
+        Command::Audit { input } => audit::run(library::reader(&input)?, io::stdout().lock())?,
         Command::ItemCoverage => items::coverage(),
         Command::RankItems { snapshot, choices } => {
             let Snapshot::Fresh(mut row) = serde_json::from_reader(File::open(snapshot)?)? else {
@@ -370,7 +396,7 @@ fn run() -> Result<()> {
             advice,
             checkpoint,
         } => choices::run(
-            BufReader::new(File::open(input)?),
+            library::reader(&input)?,
             io::stdout().lock(),
             advice,
             checkpoint
@@ -379,14 +405,10 @@ fn run() -> Result<()> {
                 .transpose()?
                 .as_ref(),
         )?,
-        Command::History { input } => {
-            history::run(BufReader::new(File::open(input)?), io::stdout().lock())?
+        Command::History { input } => history::run(library::reader(&input)?, io::stdout().lock())?,
+        Command::Replay { input, instant } => {
+            replay(library::reader(&input)?, instant, io::stdout().lock())?
         }
-        Command::Replay { input, instant } => replay(
-            BufReader::new(File::open(input)?),
-            instant,
-            io::stdout().lock(),
-        )?,
     }
     Ok(())
 }

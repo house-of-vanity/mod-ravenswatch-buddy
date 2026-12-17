@@ -34,9 +34,16 @@ fn definition(data: &[u8]) -> Option<(&str, &[u8])> {
 }
 
 fn hero_key(name: &str) -> String {
-    name.trim_start_matches("The ")
+    let key = name
+        .trim_start_matches("The ")
         .replace([' ', '_', '-'], "")
-        .to_ascii_lowercase()
+        .to_ascii_lowercase();
+    match key.as_str() {
+        "red" => "scarlet".into(),
+        "piper" => "piedpiper".into(),
+        "wukong" => "sunwukong".into(),
+        _ => key,
+    }
 }
 
 // Score fields follow the result page order, starting with Dash and Trait.
@@ -84,7 +91,7 @@ impl Checkpoint {
         Self::parse(&bytes).ok_or_else(|| "No unambiguous supported checkpoint".into())
     }
 
-    fn parse(buf: &[u8]) -> Option<Self> {
+    pub(crate) fn parse(buf: &[u8]) -> Option<Self> {
         let run = record(buf, "oCDtCurrentRunProfileData")?;
         let score = record(buf, "HeroScoreData")?;
         // HeroScoreData's first field can stay at 5 across chapter transitions.
@@ -149,6 +156,20 @@ impl Checkpoint {
         })
     }
 
+    pub(crate) fn summary(&self) -> Row {
+        let heroes: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../../data/heroes.json")).unwrap();
+        let name = heroes
+            .values()
+            .find(|name| hero_key(name) == self.hero)
+            .unwrap_or(&self.hero);
+        json!({"hero_name":name,"chapter":self.chapter,"level":self.level,"shards":self.shards,
+            "item_stacks":self.items, "inventory_status":"saved", "saved_damage":self.damage})
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
     // Older recordings label the whole resumed chapter as partial. Only
     // reconstruct its opening fields when explicitly given a matching save.
     pub fn matches_opening(&self, row: &Row) -> bool {
@@ -197,7 +218,7 @@ impl Checkpoint {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::grants;
 
@@ -219,7 +240,7 @@ mod tests {
         }
     }
 
-    fn profile() -> Vec<u8> {
+    pub(crate) fn profile() -> Vec<u8> {
         fn number(b: &mut Vec<u8>, n: u32) {
             b.extend(n.to_le_bytes());
         }

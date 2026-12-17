@@ -40,16 +40,17 @@ cleanup() {
     kill "$overlay_pid" 2>/dev/null || true
     if [ -n "$recorder_pid" ]; then
         kill "$recorder_pid" 2>/dev/null || true
+        wait "$recorder_pid" 2>/dev/null || true
     fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [ "${RW_BUDDY_RECORD:-0}" = 1 ] && [ -x "$binary" ] && mkdir -p "$log_dir/recordings"; then
+if [ -x "$binary" ] && mkdir -p "$log_dir/recordings"; then
     (
         unset LD_PRELOAD
         umask 077
-        set -- record "$log_dir/recordings/$(date +%Y%m%d-%H%M%S)-$$.jsonl"
+        set -- capture
         if [ -n "${RW_BUDDY_STATE:-}" ]; then
             set -- "$@" --state "$RW_BUDDY_STATE"
         fi

@@ -62,3 +62,12 @@ assert(not sample().recent_attack_seconds)
 R.damage.enable = function() error("unavailable") end
 package.loaded.combat = nil
 assert(require("combat").attach({}) == nil)
+handlers["run:start"]()
+hit{kind="dealt", slot=2, label="Ally", is_local=false, damage_kind="attack", amount=10, is_enemy=true}
+hit{kind="dealt", slot=2, label="Ally", is_local=false, damage_kind="attack", amount=6, is_enemy=false}
+row=sample()
+assert(row.party_1_label=="Ally" and row.party_1_enemy_damage_attack==10)
+assert(row.party_1_dealt_attack==16 and not row.dealt_attack and not row.party_2_label)
+handlers["run:end"]()
+handlers["run:start"]()
+assert(not sample().party_1_label)

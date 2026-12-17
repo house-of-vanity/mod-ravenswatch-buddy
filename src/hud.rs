@@ -8,8 +8,8 @@ use std::path::Path;
 use typography::Fonts;
 
 mod cards;
-mod damage;
-mod icons;
+pub(crate) mod damage;
+pub(crate) mod icons;
 mod parchment;
 mod placement;
 pub mod shots;

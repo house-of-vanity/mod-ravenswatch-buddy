@@ -20,7 +20,7 @@ pub(crate) fn talent_tier(row: &coach::Row, prefix: &str, i: u64) -> Option<&'st
     )
 }
 
-fn talent_cards(row: &coach::Row) -> String {
+pub(crate) fn talent_cards(row: &coach::Row) -> String {
     let candidate = row.contains_key("candidate_count");
     let (prefix, count) = if candidate {
         ("candidate", "candidate_count")

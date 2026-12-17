@@ -107,7 +107,7 @@ fn count(value: u64) -> String {
     }
 }
 
-fn tint_symbol(icon: &mut RgbaImage, key: &str) {
+pub(crate) fn tint_symbol(icon: &mut RgbaImage, key: &str) {
     if !matches!(key, "@Dash" | "@Other") {
         return;
     }

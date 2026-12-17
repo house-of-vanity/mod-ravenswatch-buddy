@@ -44,3 +44,13 @@ collector.refresh_records()
 row = collector.sample()
 assert(row.crit_chance_secondary == 0.4 and not row.attack_power_basic)
 assert(row.special_cooldown_multiplier == 0.75 and not row.cooldown_reduction_secondary)
+
+package.loaded.rsmm.game.cached = function(key)
+    if key == "play_time" then return 42.375 end
+    if key == "is_in_pause" then return 1 end
+    return 0
+end
+row = collector.sample()
+assert(row.play_ms == 42375 and row.paused == 1)
+package.loaded.rsmm.game.cached = function() return nil end
+assert(collector.sample().play_ms == nil)

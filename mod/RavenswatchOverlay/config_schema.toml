@@ -1,0 +1,4 @@
+[fields.backup_saves]
+type = "bool"
+label = "Back up saves on Save & Quit"
+default = false
