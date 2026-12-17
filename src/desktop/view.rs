@@ -195,7 +195,11 @@ impl App {
         }
     }
     fn favorite(&mut self, run: &Run) {
-        if !self.settings.favorites.remove(&run.id) {
+        if run.favorite(&self.settings) {
+            for id in &run.parts {
+                self.settings.favorites.remove(id);
+            }
+        } else {
             self.settings.favorites.insert(run.id.clone());
         }
         self.request(Request::Favorites(self.settings.clone()));
@@ -355,7 +359,7 @@ impl App {
                     .iter()
                     .filter(|r| {
                         r.save.is_some() == (self.tab == Tab::Saves)
-                            && (!self.starred || self.settings.favorites.contains(&r.id))
+                            && (!self.starred || r.favorite(&self.settings))
                             && (term.is_empty()
                                 || format!(
                                     "{} {} {}",
@@ -389,7 +393,7 @@ impl App {
                     .show(ui, |ui| {
                         for r in &list {
                             let chosen = self.matches(r);
-                            let star = self.settings.favorites.contains(&r.id);
+                            let star = r.favorite(&self.settings);
                             let (rect, response) = ui.allocate_exact_size(
                                 vec2(ui.available_width(), 76.),
                                 Sense::click(),
@@ -569,16 +573,23 @@ impl App {
             );
         }
         let mut label_x = f32::NEG_INFINITY;
+        let mut chapter_hover = None;
         for m in &r.marks {
             let pos = pos2(x(m.ms), y);
             if m.kind == Kind::Chapter && pos.x > label_x + 88. && pos.x < bar.right() - 78. {
-                p.text(
+                let label = p.text(
                     pos2(pos.x, bar.top()),
                     Align2::LEFT_TOP,
                     &m.label,
                     face(14.),
                     GOLD,
                 );
+                if resp
+                    .hover_pos()
+                    .is_some_and(|pt| label.expand(2.).contains(pt))
+                {
+                    chapter_hover = Some(m);
+                }
                 label_x = pos.x;
             }
             if matches!(
@@ -593,11 +604,12 @@ impl App {
         if let Some(pos) = resp.interact_pointer_pos().or_else(|| resp.hover_pos()) {
             let ms =
                 (((pos.x - bar.left()) / bar.width()).clamp(0., 1.) * end as f32).round() as u64;
-            let nearby = r
-                .marks
-                .iter()
-                .min_by_key(|m| m.ms.abs_diff(ms))
-                .filter(|m| (x(m.ms) - pos.x).abs() < 6.);
+            let nearby = chapter_hover.or_else(|| {
+                r.marks
+                    .iter()
+                    .min_by_key(|m| m.ms.abs_diff(ms))
+                    .filter(|m| (x(m.ms) - pos.x).abs() < 6.)
+            });
             if resp.clicked() || resp.dragged() {
                 self.cursor = if resp.clicked() {
                     nearby.map_or(ms, |m| m.ms)
@@ -640,7 +652,7 @@ impl App {
     }
     fn detail(&mut self, ui: &mut Ui, r: &Arc<Run>, input: &Input) {
         let saved = r.save.is_some();
-        let star = self.settings.favorites.contains(&r.id);
+        let star = r.favorite(&self.settings);
         let can_restore = self.ready && self.pending == 0;
         let mut restore = input.action && saved && can_restore;
         let stamp = format!(

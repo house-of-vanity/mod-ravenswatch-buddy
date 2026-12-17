@@ -24,6 +24,11 @@ impl App {
         }
         values.sort_by(|a, b| b.1.total_cmp(&a.1));
         let total = values.iter().map(|(_, n)| *n).sum::<f64>();
+        let reported = row
+            .get("damage")
+            .and_then(Value::as_f64)
+            .and_then(|raw| combat::game_total(raw, total))
+            .unwrap_or(total);
         paper().show(ui, |ui| {
             ui.horizontal(|ui| {
                 let label = if saved.is_none() && text(row, "grant_history") == "resumed" {
@@ -33,7 +38,7 @@ impl App {
                 };
                 ui.label(title(label, 20.).color(GOLD));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(title(number(total), 22.));
+                    ui.label(title(number(reported), 22.));
                 });
             });
             let colors = [

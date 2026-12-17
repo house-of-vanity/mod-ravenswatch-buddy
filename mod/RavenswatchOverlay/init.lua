@@ -71,8 +71,8 @@ end
 R.on("run:start", function() results.reset(); reset(true) end)
 R.on("run:end", function(ev) results.finish(ev); reset(false) end)
 R.on("gameplay:MAP_GENERATION_DONE", results.reset)
-R.on("gameplay:GAME_END_FAILED", function() results.signal("defeat") end)
-R.on("gameplay:GAME_END_SUCCESS_SKIP_NEXT", function() results.signal("victory") end)
+R.on("gameplay:GAME_END_FAILED", function() results.terminal("defeat") end)
+R.on("gameplay:GAME_END_SUCCESS_SKIP_NEXT", function() results.terminal("victory") end)
 
 local function sample_screen(current, opening_ptr)
     if not current then return end
@@ -256,9 +256,10 @@ R.schedule.every_main(1, inventory.refresh)
 local publish_interval = 0.5
 R.schedule.every(publish_interval, function()
     placements.flush()
-    local status = R.game and results.status(R.game, os.time())
+    local status, outcome
+    if R.game then status, outcome = results.status(R.game, os.time()) end
     if status then
-        local row = {buddy_status=status}
+        local row = {buddy_status=status, run_outcome=outcome}
         attach_config(row)
         R.overlay.publish{ rows = {row}, meta = {heartbeat=os.time()} }
         return

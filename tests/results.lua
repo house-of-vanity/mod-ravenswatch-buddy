@@ -39,3 +39,16 @@ flags.is_in_loading_screen=1
 assert(not status(16))
 flags.is_in_loading_screen,flags.is_in_main_menu=0,0
 assert(not status(17))
+
+for _, result in ipairs({"victory", "defeat"}) do
+    results.reset()
+    results.terminal(result)
+    results.finish({reason="menu"})
+    flags.is_in_main_menu=1
+    local ready, outcome = status(20)
+    assert(ready=="ready" and outcome==result)
+    results.reset()
+    results.signal(result)
+    ready, outcome = status(22)
+    assert(ready=="ready" and not outcome)
+end

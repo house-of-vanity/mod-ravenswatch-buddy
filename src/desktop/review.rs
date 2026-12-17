@@ -1,3 +1,4 @@
+mod chapters;
 mod timing;
 use crate::{Event, Result, Snapshot, coach::Row, heroes, items, library, vault};
 use chrono::{DateTime, Local};
@@ -96,6 +97,7 @@ pub fn stacks(r: &Row) -> BTreeMap<String, u64> {
     list
 }
 
+#[derive(Clone)]
 pub struct Frame {
     pub ms: u64,
     pub party: Vec<Row>,
@@ -120,13 +122,16 @@ pub enum Kind {
     Result,
     Level,
 }
+#[derive(Clone)]
 pub struct Mark {
     pub ms: u64,
     pub kind: Kind,
     pub label: String,
 }
+#[derive(Clone)]
 pub struct Run {
     pub id: String,
+    pub parts: Vec<String>,
     pub file: PathBuf,
     pub when: DateTime<Local>,
     pub result: String,
@@ -295,6 +300,11 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
                 | "transformed_hero"
                 | "hero_unresolved"
                 | "combat_run"
+                | "recording_parent"
+                | "resume_level"
+                | "resume_chapter"
+                | "resume_shards"
+                | "chapter_boss"
                 | "saved_talents"
                 | "talent_tiers"
                 | "held_talents"
@@ -361,6 +371,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     };
     let base = |offset| Run {
         id: id.clone(),
+        parts: vec![id.clone()],
         file: path.to_owned(),
         when: DateTime::from(modified),
         offset,
@@ -389,6 +400,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     let mut timer = timing::Clock::default();
     let mut forms = heroes::Transfiguration::default();
     let mut end = 0;
+    let mut last_boss = None;
     let mut size = 0;
     for line in library::reader(path)?.lines() {
         let line = line?;
@@ -422,27 +434,43 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             heroes::annotate(&mut row);
         }
         forms.observe(&mut row);
+        if let Some(serial) = library::continuity::boss(&row) {
+            let chapter = num(&row, "chapter");
+            if last_boss.is_none_or(|(seen, _)| seen != serial) {
+                last_boss = Some((serial, chapter));
+            }
+            if last_boss == Some((serial, chapter)) {
+                row.insert("chapter_boss".into(), true.into());
+            }
+        }
         let status = text(&row, "buddy_status");
         if !status.is_empty() {
             if let Some(mut run) = current.take() {
+                // Stop at the last gameplay sample, before the loading screen.
+                if run.frames.last().is_some_and(|f| f.gap) {
+                    run.frames.pop();
+                    run.marks.pop_if(|m| m.kind == Kind::Gap);
+                }
+                let final_chapter = num(run.last(), "chapter") == Some(2);
                 run.result = match status {
+                    "ready" if text(&row, "run_outcome") == "defeat" => "Defeat",
+                    "ready" if text(&row, "run_outcome") == "finished" => "Finished",
+                    "ready" if final_chapter && text(&row, "run_outcome") == "victory" => "Victory",
+                    "ready"
+                        if final_chapter
+                            && run.last().get("chapter_boss") == Some(&true.into()) =>
+                    {
+                        "Victory"
+                    }
                     "victory" => "Victory",
                     "defeat" => "Defeat",
                     "finished" => "Finished",
                     _ => "Recorded",
                 }
                 .into();
-                let ms = end - run.offset;
-                run.mark(ms, Kind::Result, run.result.clone());
-                let last = run.frames.last().unwrap();
-                run.frames.push(Frame {
-                    ms,
-                    party: last.party.clone(),
-                    gap: last.gap,
-                    offers: String::new(),
-                    advice: String::new(),
-                });
+                run.mark(run.end(), Kind::Result, run.result.clone());
                 std::mem::take(&mut timer).finish(&mut run);
+                run.wall_ms = end - run.offset;
                 runs.push(run);
             }
             continue;
@@ -499,12 +527,16 @@ fn dependencies(path: &Path) -> [Option<FileStamp>; 2] {
     }
 }
 #[derive(Default)]
-pub struct Index(HashMap<PathBuf, Cached>);
+pub struct Index(HashMap<PathBuf, Cached>, Option<Vec<Arc<Run>>>);
 impl Index {
     pub fn scan(&mut self, root: &Path) -> Result<Vec<Arc<Run>>> {
         let mut paths = Vec::new();
         super::source::collect(root, 4, &mut paths)?;
+        let count = self.0.len();
         self.0.retain(|p, _| paths.contains(p));
+        if self.0.len() != count {
+            self.1 = None;
+        }
         for p in paths {
             let Ok(m) = p.metadata() else { continue };
             let time = m.modified()?;
@@ -513,6 +545,7 @@ impl Index {
             if self.0.get(&p).is_some_and(|v| v.0 == stamp && v.1 == deps) {
                 continue;
             }
+            self.1 = None;
             match load(&p, time) {
                 Ok(records) => {
                     self.0.insert(p, (stamp, deps, records));
@@ -522,12 +555,16 @@ impl Index {
                 }
             }
         }
-        let mut list = self
+        if let Some(list) = &self.1 {
+            return Ok(list.clone());
+        }
+        let list = self
             .0
             .values()
             .flat_map(|v| v.2.iter().cloned())
             .collect::<Vec<_>>();
-        list.sort_by_key(|r| std::cmp::Reverse(r.when));
+        let list = chapters::group(list);
+        self.1 = Some(list.clone());
         Ok(list)
     }
 }
@@ -580,6 +617,22 @@ mod tests {
         assert_eq!((run.end(), run.timing), (4000, Timing::Estimated));
         let run = timed(&[(0, json!({"play_ms":0})), (32000, json!({"play_ms":0}))]);
         assert_eq!((run.end(), run.timing), (32000, Timing::Recorded));
+    }
+
+    #[test]
+    fn previous_boss_in_the_event_buffer_does_not_win_the_final_chapter() {
+        let run = timed(&[
+            (
+                0,
+                json!({"chapter":1,"choice_1_event":"gameplay:BOSS_DEFEATED","choice_1_serial":55}),
+            ),
+            (
+                500,
+                json!({"chapter":2,"choice_1_event":"gameplay:BOSS_DEFEATED","choice_1_serial":55}),
+            ),
+            (1000, json!({"buddy_status":"ready"})),
+        ]);
+        assert_eq!(run.result, "Recorded");
     }
 
     #[test]

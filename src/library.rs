@@ -1,3 +1,4 @@
+pub(crate) mod continuity;
 use crate::{Event, LiveProfile, Result, Snapshot, coach::Row, vault};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -106,28 +107,33 @@ pub fn trim(root: &Path, archive: Archive, row: &Row) -> Result<()> {
         let ty = e.file_type()?;
         let name = e.file_name().to_string_lossy().to_string();
         let id = name.strip_suffix(".jsonl.zst").unwrap_or(&name);
-        if settings.favorites.contains(id) {
-            continue;
-        }
         let run = folder == "recordings"
             && ty.is_file()
-            && id.strip_prefix("run-").is_some_and(|s| {
-                chrono::NaiveDateTime::parse_from_str(s, "%Y%m%d-%H%M%S-%6f").is_ok()
-            })
+            && continuity::id(&e.path()).is_some()
             && name.ends_with(".jsonl.zst");
         let checkpoint = folder == "checkpoints"
             && ty.is_dir()
             && name.starts_with("save-")
             && vault::managed(&e.path());
-        if run || checkpoint {
+        if run || (checkpoint && !settings.favorites.contains(id)) {
             entries.push(e.path());
         }
     }
     entries.sort();
-    for path in entries.into_iter().rev().skip(limit as usize) {
-        if folder == "recordings" {
-            fs::remove_file(path)?;
-        } else {
+    if folder == "recordings" {
+        let groups = continuity::groups(entries)?;
+        let unstarred = groups.into_iter().rev().filter(|group| {
+            !group
+                .iter()
+                .any(|path| continuity::id(path).is_some_and(|id| settings.favorites.contains(id)))
+        });
+        for group in unstarred.skip(limit as usize) {
+            for path in group {
+                fs::remove_file(path)?;
+            }
+        }
+    } else {
+        for path in entries.into_iter().rev().skip(limit as usize) {
             vault::remove(&path)?;
         }
     }
@@ -216,19 +222,31 @@ pub fn capture(state: &Path) -> Result<()> {
     });
     loop {
         let done = stop.load(Ordering::Relaxed);
-        let sample = profile.sample(state).unwrap_or(Snapshot::Invalid);
-        let fresh = match &sample {
+        let mut sample = profile.sample(state).unwrap_or(Snapshot::Invalid);
+        let mut fresh = match &mut sample {
             Snapshot::Fresh(r) => Some(r),
             _ => None,
         };
-        let status = fresh.is_some_and(|r| r.contains_key("buddy_status"));
-        if let Some(row) = fresh.filter(|r| r.contains_key("level") && !status) {
+        let status = fresh
+            .as_ref()
+            .is_some_and(|r| r.contains_key("buddy_status"));
+        if let Some(row) = fresh
+            .as_deref_mut()
+            .filter(|r| r.contains_key("level") && !status)
+        {
             if active.as_ref().is_some_and(|a| restarted(&a.last, row)) {
                 tx.send(active.take().unwrap())?;
             }
             if active.is_none() {
                 let session = Session::new(&root)?;
                 eprintln!("Recording {}", session.path.display());
+                let parent = watcher
+                    .begin(&root, continuity::id(&session.path).unwrap(), row)
+                    .unwrap_or_else(|e| {
+                        eprintln!("Run continuity: {e}");
+                        String::new()
+                    });
+                row.insert("recording_parent".into(), parent.into());
                 active = Some(session);
                 previous = None;
             }
@@ -247,12 +265,15 @@ pub fn capture(state: &Path) -> Result<()> {
         if let Some(a) = &mut active
             && previous.as_ref() != Some(&sample)
         {
-            let ev = Event {
+            let mut ev = Event {
                 version: 1,
                 elapsed_ms: a.start.elapsed().as_millis() as u64,
                 snapshot: sample,
             };
             writeln!(a.file, "{}", serde_json::to_string(&ev)?)?;
+            if let Snapshot::Fresh(row) = &mut ev.snapshot {
+                row.remove("recording_parent");
+            }
             previous = Some(ev.snapshot);
         }
         if let Err(e) = watcher.poll(&root, done) {
@@ -318,7 +339,9 @@ pub(crate) mod tests {
         fs::create_dir(&dir).unwrap();
         let id = |i| format!("run-20261217-120000-{i:06}");
         for i in 0..12 {
-            fs::write(dir.join(format!("{}.jsonl.zst", id(i))), "").unwrap();
+            let path = dir.join(format!("{}.jsonl", id(i)));
+            fs::write(&path, "").unwrap();
+            compress(&path).unwrap();
         }
         for f in ["run-manual.jsonl.zst", "run-20251001-120000-000000.jsonl"] {
             fs::write(dir.join(f), "").unwrap();

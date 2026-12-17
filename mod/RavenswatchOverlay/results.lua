@@ -1,7 +1,8 @@
 local M = {}
-local outcome, ended, score, ready_until, was_menu
+local outcome, ended, score, ready_until, was_menu, terminal
 
 function M.reset()
+    terminal = nil
     outcome, ended, score, ready_until, was_menu = nil, false, false, nil, false
 end
 
@@ -11,8 +12,20 @@ function M.signal(value)
     end
 end
 
+-- Keep explicit end events through a skipped score page.
+function M.terminal(value)
+    if terminal and terminal ~= value then terminal = "finished" else terminal = value end
+    M.signal(value)
+end
+
+local function menu_reset()
+    local result = terminal
+    M.reset()
+    terminal = result
+end
+
 function M.finish(ev)
-    if ev and ev.reason == "menu" then M.reset(); return end
+    if ev and ev.reason == "menu" then menu_reset(); return end
     ended = true
 end
 
@@ -32,10 +45,10 @@ function M.status(game, now)
     end
     if game.cached("is_in_main_menu") == 1 then
         if not was_menu then
-            M.reset()
+            menu_reset()
             was_menu, ready_until = true, now + 5
         end
-        if ready_until and now < ready_until then return "ready" end
+        if ready_until and now < ready_until then return "ready", terminal end
         return
     end
     was_menu, ready_until = false, nil

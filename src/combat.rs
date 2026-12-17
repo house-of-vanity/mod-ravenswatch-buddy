@@ -40,7 +40,7 @@ fn number(row: &Row, key: &str) -> Option<f64> {
 
 // Some SDK builds read the game's float counter as a u32. Only accept that
 // interpretation when the independently accumulated hit amounts agree.
-fn game_total(raw: f64, observed: f64) -> Option<f64> {
+pub(crate) fn game_total(raw: f64, observed: f64) -> Option<f64> {
     let matches =
         |n: f64| n.is_finite() && n >= 0. && (n - observed).abs() <= 1.0_f64.max(observed * 0.02);
     if matches(raw) {

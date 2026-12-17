@@ -97,6 +97,7 @@ pub struct Watcher {
     seen: Option<SystemTime>,
     pending: Option<(Row, Instant)>,
     last: Option<Row>,
+    recording: Option<String>,
 }
 
 impl Watcher {
@@ -111,16 +112,39 @@ impl Watcher {
             seen,
             pending: None,
             last: None,
+            recording: None,
         }
     }
+    pub fn begin(&mut self, root: &Path, id: &str, row: &Row) -> Result<String> {
+        self.recording = Some(id.to_owned());
+        let marker = root.join("continuation");
+        let Ok(value) = fs::read_to_string(&marker) else {
+            return Ok(String::new());
+        };
+        fs::remove_file(marker)?;
+        if row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed")
+            && let Some((parent, hash)) = value.split_once(' ')
+            && let Some(path) = single_profile(&self.state)
+            && let Ok(bytes) = read_profile(&path)
+            && blake3::hash(&bytes).to_hex().as_str() == hash
+        {
+            return Ok(parent.to_owned());
+        }
+        Ok(String::new())
+    }
+
     pub fn observe(&mut self, row: &Row) {
         if let Some(status) = row.get("buddy_status") {
             if status == "ready" {
                 if let Some(mut last) = self.last.take()
-                    && row.get("backup_enabled").and_then(|v| v.as_bool()) != Some(false)
+                    && (last.contains_key("recording_id")
+                        || row.get("backup_enabled").and_then(|v| v.as_bool()) != Some(false))
                 {
                     if let Some(limit) = row.get("keep_saves") {
                         last.insert("keep_saves".into(), limit.clone());
+                    }
+                    if row.get("backup_enabled") == Some(&false.into()) {
+                        last.insert("backup_enabled".into(), false.into());
                     }
                     self.pending = Some((last, Instant::now()));
                 }
@@ -128,7 +152,15 @@ impl Watcher {
                 self.last = None;
             }
         } else if row.contains_key("level") {
-            self.last = (row.get("backup_enabled") == Some(&true.into())).then(|| row.clone());
+            self.last = (self.recording.is_some()
+                || row.get("backup_enabled") == Some(&true.into()))
+            .then(|| {
+                let mut last = row.clone();
+                if let Some(id) = &self.recording {
+                    last.insert("recording_id".into(), id.clone().into());
+                }
+                last
+            });
         }
     }
     pub fn poll(&mut self, root: &Path, done: bool) -> Result<()> {
@@ -170,6 +202,19 @@ impl Watcher {
             || !matches!((current,saved),(Some(a),Some(b)) if a.checked_add(1)==Some(b) || a==b)
         {
             self.seen = Some(time);
+            return Ok(());
+        }
+        if let Some(id) = row.get("recording_id").and_then(|v| v.as_str())
+            && current.and_then(|n| n.checked_add(1)) == saved
+        {
+            let marker = format!("{id} {}", blake3::hash(&bytes).to_hex());
+            if let Err(e) = atomic(&root.join("continuation"), marker.as_bytes()) {
+                eprintln!("Run continuity: {e}");
+            }
+        }
+        if row.get("backup_enabled") != Some(&true.into()) {
+            self.seen = Some(time);
+            self.pending = None;
             return Ok(());
         }
         for k in [
@@ -399,6 +444,12 @@ fn restore_closed(
     if game_open(processes)? {
         return Err("Ravenswatch opened during restore. Profile unchanged.".into());
     }
+    // A replay of an archived save starts a new history entry.
+    if let Err(e) = fs::remove_file(root.join("continuation"))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.into());
+    }
     RestoreJournal::begin(root, &target, recovery.clone(), &old, &data)?;
     let temp = companion(&target)?;
     let write = |bytes: &[u8]| -> Result<()> {
@@ -517,7 +568,9 @@ mod tests {
         assert!(restore_closed(root, &state, &backup, "wrong", &processes).is_err());
         assert_eq!(pair(&path).unwrap(), original);
         assert_eq!(fs::read_dir(root.join("checkpoints")).unwrap().count(), 1);
+        fs::write(root.join("continuation"), "old run").unwrap();
         let undo = restore_closed(root, &state, &backup, &hash, &processes).unwrap();
+        assert!(!root.join("continuation").exists());
         assert_eq!(pair(&path).unwrap(), bytes);
         assert_eq!(pair(&undo).unwrap(), original);
         assert!(managed(undo.parent().unwrap()));
@@ -539,6 +592,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pair(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn continuation_is_single_use_and_independent_of_backups() {
+        for (backup, changed) in [(false, false), (true, false), (true, true)] {
+            let tmp = Temp::new();
+            let root = &tmp.0;
+            let (state, path) = fixture(root);
+            let mut watcher = Watcher::new(&state);
+            let bytes = test_profile();
+            let mut row = Checkpoint::parse(&bytes).unwrap().summary();
+            row.insert("chapter".into(), 0.into());
+            row.insert("backup_enabled".into(), backup.into());
+            assert_eq!(watcher.begin(root, "chapter1", &row).unwrap(), "");
+            watcher.observe(&row);
+            fs::write(&path, &bytes).unwrap();
+            fs::write(companion(&path).unwrap(), &bytes).unwrap();
+            watcher.observe(json!({"buddy_status":"ready"}).as_object().unwrap());
+            watcher.poll(root, true).unwrap();
+            assert_eq!(root.join("checkpoints").exists(), backup);
+            if changed {
+                fs::write(&path, 0xaabb2222u32.to_le_bytes()).unwrap();
+            }
+            let mut watcher = Watcher::new(&state);
+            row.insert("grant_history".into(), "resumed".into());
+            assert_eq!(
+                watcher.begin(root, "chapter2", &row).unwrap(),
+                if changed { "" } else { "chapter1" }
+            );
+            assert_eq!(watcher.begin(root, "restored", &row).unwrap(), "");
+        }
     }
 
     #[test]
