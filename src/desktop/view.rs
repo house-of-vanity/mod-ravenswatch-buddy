@@ -752,8 +752,10 @@ impl App {
                         if !frame.offers.is_empty() {
                             paper().show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.label(title("Offered", 17.).color(GOLD));
-                                ui.label(&frame.offers);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(title("Offered", 17.).color(GOLD));
+                                    ui.label(&frame.offers);
+                                });
                                 if !frame.advice.is_empty() {
                                     ui.label(small(format!("Current advice   ·   {}", frame.advice)));
                                 }
@@ -772,11 +774,10 @@ impl App {
                     self.build(ui, row, input);
                     if !side && !saved { self.events(ui, r, input.scroll); }
             };
-            if saved || !side {
-                ScrollArea::vertical().id_salt(scroll_id).auto_shrink([false,false]).show(ui,details);
-            }else{
-                ui.push_id(scroll_id,details);
-            }
+            ScrollArea::vertical()
+                .id_salt(scroll_id)
+                .auto_shrink([false, false])
+                .show(ui, details);
         });
     }
 
@@ -802,7 +803,7 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 0.;
                     for (i, m) in r.marks.iter().enumerate() {
                         let (rect, response) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
+                            ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::click());
                         let p = ui.painter();
                         if scroll == 0. && changed && i + 1 == index.max(1) {
                             response.scroll_to_me(Some(Align::Center));
@@ -1088,21 +1089,9 @@ impl App {
             ui.label("You’ll play with the ranks and unlocks from this save. To switch back, restore Previous profile in Saved Games. Progress from the two profiles stays separate.");
             ui.label(small("Keep the game closed until restoration completes."));
             ui.add_space(6.);
-            ui.horizontal(|ui| {
-                let [a,b,..]=device.labels();
-                let button=|ui:&mut Ui,key:&str,label:&str,cell:usize,tint:Color32|{
-                    let text=RichText::new(label).color(tint).size(16.);
-                    let button=if let Some(id)=texture.filter(|_|device.pad()){
-                        let uv=Rect::from_min_size(pos2(cell as f32/8.,0.),vec2(0.125,0.25)).shrink(0.0007);
-                        Button::image_and_text(Image::new((id,Vec2::splat(25.))).uv(uv),text)
-                    }else{
-                        Button::new(RichText::new(format!("{key}   {label}")).size(16.).color(tint))
-                    };
-                    ui.add_sized(vec2(210.,38.),button.fill(INK).stroke(Stroke::new(1_f32, EDGE))).clicked()
-                };
-                cancel |= button(ui,b,"Cancel",1,PAPER);
-                accept=button(ui,a,"OK",0,GOLD) || input.accept;
-            });
+            let [back, ok] = commands::restore_buttons(ui, device, texture);
+            cancel |= back;
+            accept = ok || input.accept;
         });
         if cancel {
             self.confirm = None;
@@ -1120,16 +1109,7 @@ impl App {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
         self.header(ctx);
-        if self.confirm.is_none() {
-            self.command_bar(ctx, &mut raw);
-        } else {
-            TopBottomPanel::bottom("keys")
-                .exact_height(111.)
-                .frame(Frame::new().fill(INK))
-                .show(ctx, |ui| {
-                    self.texture(ui, "", self.controls.device.sheet());
-                });
-        }
+        self.command_bar(ctx, &mut raw);
         let modal = self.confirm.is_some();
         if raw.tab != 0 {
             ctx.memory_mut(|m| m.stop_text_input());

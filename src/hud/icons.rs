@@ -104,7 +104,6 @@ pub(crate) fn catalog() -> HashMap<String, String> {
     let mut art: HashMap<String, String> =
         serde_json::from_str(include_str!("../../data/icons.json")).expect("embedded icon paths");
     for (key, file) in [
-        ("@AbilityFrame", "Abilities/HUD_Ability_Frame"),
         ("@ButtonsPC", "Controls/ButtonControlsPcMouseKeyboard"),
         ("@ButtonsPS4", "Controls/ButtonControlsPs4"),
         ("@ButtonsPS5", "Controls/ButtonControlsPs5"),

@@ -7,7 +7,7 @@ pub struct Checkpoint {
     hero: String,
     chapter: u32,
     level: u32,
-    shards: u32,
+    shards: f32,
     items: Value,
     damage: Option<Value>,
     unknown_melody: bool,
@@ -121,7 +121,7 @@ impl Checkpoint {
         }
         let controller = record(buf, "oCDtEntityCpntHeroControllerPersistentData")?;
         let shards = f32::from_le_bytes(controller.get(29..33)?.try_into().ok()?);
-        if !shards.is_finite() || shards < 0. || shards.fract() != 0. {
+        if !shards.is_finite() || shards < 0. {
             return None;
         }
 
@@ -149,7 +149,7 @@ impl Checkpoint {
             hero,
             chapter,
             level,
-            shards: shards as u32,
+            shards,
             items: Value::Object(items),
             damage: saved_damage(score),
             unknown_melody,
@@ -170,6 +170,12 @@ impl Checkpoint {
         .clone()
     }
 
+    fn matches_shards(&self, value: Option<&Value>) -> bool {
+        value
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n as f32 == self.shards)
+    }
+
     // Older recordings label the whole resumed chapter as partial. Only
     // reconstruct its opening fields when explicitly given a matching save.
     pub fn matches_opening(&self, row: &Row) -> bool {
@@ -177,7 +183,7 @@ impl Checkpoint {
             && !row.contains_key("item_registrations")
             && row.get("chapter").and_then(Value::as_u64) == Some(self.chapter.into())
             && row.get("level").and_then(Value::as_u64) == Some(self.level.into())
-            && row.get("shards").and_then(Value::as_u64) == Some(self.shards.into())
+            && self.matches_shards(row.get("shards"))
     }
 
     pub fn mark_resume(&self, row: &mut Row) {
@@ -195,7 +201,7 @@ impl Checkpoint {
             || hero_key(&hero.name) != self.hero
             || row.get("resume_chapter").and_then(Value::as_u64) != Some(self.chapter.into())
             || row.get("resume_level").and_then(Value::as_u64) != Some(self.level.into())
-            || row.get("resume_shards").and_then(Value::as_u64) != Some(self.shards.into())
+            || !self.matches_shards(row.get("resume_shards"))
         {
             return false;
         }
@@ -241,6 +247,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn profile() -> Vec<u8> {
+        profile_with_shards(206.)
+    }
+
+    fn profile_with_shards(shards: f32) -> Vec<u8> {
         fn number(b: &mut Vec<u8>, n: u32) {
             b.extend(n.to_le_bytes());
         }
@@ -270,7 +280,7 @@ pub(crate) mod tests {
         }
         begin(&mut b, 0);
         b.extend([0; 29]);
-        b.extend(206f32.to_le_bytes());
+        b.extend(shards.to_le_bytes());
         number(&mut b, end);
         begin(&mut b, 1);
         string(&mut b, "Definitions");
@@ -300,6 +310,23 @@ pub(crate) mod tests {
         number(&mut b, end);
         number(&mut b, end);
         b
+    }
+
+    #[test]
+    fn fractional_shards_survive_backup_and_resume() {
+        let cp = Checkpoint::parse(&profile_with_shards(58.5)).unwrap();
+        let mut row = cp.summary();
+        assert_eq!(row["shards"], 58.5);
+        row.insert("grant_totals".into(), "".into());
+        assert!(cp.matches_opening(&row));
+        let mut live = resumed();
+        live.insert("resume_shards".into(), 58.into());
+        assert!(!cp.attach(&mut live));
+        cp.mark_resume(&mut live);
+        assert!(cp.attach(&mut live));
+        for invalid in [-1., f32::INFINITY, f32::NAN] {
+            assert!(Checkpoint::parse(&profile_with_shards(invalid)).is_none());
+        }
     }
 
     fn resumed() -> Row {

@@ -123,16 +123,7 @@ impl App {
         let groups = [talents, items];
         let lengths = groups.each_ref().map(Vec::len);
         let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2. - 30.;
-        let height = (ui.available_height() - 94.).max(32.);
-        let longest = lengths[0].max(lengths[1]).max(1);
-        let mut columns = ((width / 44.).floor().min(5.))
-            .max((width / 58.).floor())
-            .max(1.) as usize;
-        while longest.div_ceil(columns) as f32 * 46. > height && width / (columns + 1) as f32 >= 32.
-        {
-            columns += 1;
-        }
-        let max_side = height / longest.div_ceil(columns) as f32 - ui.spacing().item_spacing.y - 8.;
+        let columns = grid_columns(width);
         let id = ui.id().with(("inspect", self.player));
         let mut focus = ui.data(|d| d.get_temp::<(usize, usize)>(id));
         if input.inspect != [0, 0] {
@@ -175,7 +166,7 @@ impl App {
                         }));
                     }
                     let stride = ui.available_width() / columns as f32;
-                    let side = (stride - 9.).min(max_side).clamp(20., 48.);
+                    let side = (stride - 9.).clamp(32., 48.);
                     for (line, chunk) in entries.chunks(columns).enumerate() {
                         let (strip, _) = ui.allocate_exact_size(
                             vec2(ui.available_width(), side + 8.),
@@ -241,6 +232,11 @@ impl App {
         });
     }
 }
+// Keep the grid stable when an offer appears or more items are acquired.
+fn grid_columns(width: f32) -> usize {
+    (width / 54.).floor().max(1.) as usize
+}
+
 fn source_icon(row: &Row, name: &str) -> String {
     if name == "Ultimate" {
         if let Some((skill, _)) = review::talents(row)
@@ -385,6 +381,16 @@ fn stack_effect(name: &str, n: u64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grid_uses_full_size_icons_in_standard_build_panels() {
+        for width in [228., 320., 640.] {
+            let stride = width / grid_columns(width) as f32;
+            assert!(stride >= 54.);
+        }
+        assert_eq!(grid_columns(228.), 4);
+        assert_eq!(grid_columns(155.), 2);
+    }
+
     #[test]
     fn inspect_crosses_grids_and_handles_missing_entries() {
         assert_eq!(navigate(None, [0, 3], 5, [1, 0]), Some((1, 0)));
