@@ -407,10 +407,14 @@ impl Renderer {
                 .max(font.measure(&panel.detail, 13.))
                 .ceil() as u32
                 + 2 * cards::INSET;
-            let mut img = self.background(width, if panel.detail.is_empty() { 42 } else { 63 });
+            let width = width.max(self.info_width(panel));
+            let mut img = self.background(width, panel.info_height());
             font.centered(&mut img, (width / 2, 28), 21., GOLD, &panel.title);
             if !panel.detail.is_empty() {
                 font.centered(&mut img, (width / 2, 49), 13., WHITE, &panel.detail);
+            }
+            if let Some(damage) = &panel.damage {
+                self.draw_damage(&mut img, panel, damage, width);
             }
             return img;
         }

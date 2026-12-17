@@ -10,6 +10,7 @@ pub struct Checkpoint {
     shards: f32,
     items: Value,
     damage: Option<Value>,
+    play_ms: Option<u64>,
     unknown_melody: bool,
 }
 
@@ -81,6 +82,15 @@ fn saved_damage(score: &[u8]) -> Option<Value> {
     )
 }
 
+// The current-run hero definition is followed by two words, cumulative seconds and a string.
+fn saved_play_ms(fields: &[u8]) -> Option<u64> {
+    let seconds = f32::from_le_bytes(fields.get(8..12)?.try_into().ok()?);
+    if word(fields.get(12..)?)? != 112 || fields.len() < 128 || !(1.0..=86400.).contains(&seconds) {
+        return None;
+    }
+    Some((f64::from(seconds) * 1000.).round() as u64)
+}
+
 impl Checkpoint {
     pub fn local(state: &Path) -> Option<Self> {
         Self::read(&single_profile(state)?).ok()
@@ -108,7 +118,7 @@ impl Checkpoint {
         let path = header
             .windows(15)
             .position(|w| w == b"\x0b\0\0\0Definitions")?;
-        let (name, _) = definition(&header[path..])?;
+        let (name, hero_fields) = definition(&header[path..])?;
         let stem = name.strip_prefix("Heroes\\")?.strip_suffix(".herodef.ot")?;
         let hero = hero_key(stem.split("_Update").next()?);
         let (mode, fields) = definition(record(buf, "GameModeDefault")?)?;
@@ -152,6 +162,7 @@ impl Checkpoint {
             shards,
             items: Value::Object(items),
             damage: saved_damage(score),
+            play_ms: saved_play_ms(hero_fields),
             unknown_melody,
         })
     }
@@ -164,7 +175,7 @@ impl Checkpoint {
             .find(|name| hero_key(name) == self.hero)
             .unwrap_or(&self.hero);
         json!({"hero_name":name,"chapter":self.chapter,"level":self.level,"shards":self.shards,
-            "item_stacks":self.items, "inventory_status":"saved", "saved_damage":self.damage})
+            "checkpoint_play_ms":self.play_ms, "item_stacks":self.items, "inventory_status":"saved", "saved_damage":self.damage})
         .as_object()
         .unwrap()
         .clone()
@@ -216,6 +227,9 @@ impl Checkpoint {
             row.entry("checkpoint_damage")
                 .or_insert_with(|| damage.clone());
         }
+        if let Some(ms) = self.play_ms {
+            row.entry("checkpoint_play_ms").or_insert_with(|| ms.into());
+        }
         if self.unknown_melody {
             row.insert("melody_seen".into(), true.into());
         }
@@ -227,6 +241,18 @@ impl Checkpoint {
 pub(crate) mod tests {
     use super::*;
     use crate::grants;
+
+    #[test]
+    fn saved_time_requires_a_recognized_header() {
+        let mut b = [0; 128];
+        b[8..12].copy_from_slice(&2321.5117_f32.to_le_bytes());
+        assert_eq!(saved_play_ms(&b), None);
+        b[12..16].copy_from_slice(&112u32.to_le_bytes());
+        assert_eq!(saved_play_ms(&b), Some(2321512));
+        assert_eq!(saved_play_ms(&b[..127]), None);
+        b[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(saved_play_ms(&b), None);
+    }
 
     #[test]
     fn score_damage_requires_consistent_finite_totals() {

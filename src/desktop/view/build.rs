@@ -96,7 +96,7 @@ impl App {
                         p.text(
                             r.right_top() + vec2(-2., 18.),
                             Align2::RIGHT_TOP,
-                            format!("{:.1}%", n / total * 100.),
+                            format!("{}%", (100. * n / total) as u32),
                             FontId::proportional(12.),
                             colors[line * cols + j],
                         );
@@ -257,7 +257,7 @@ fn source_icon(row: &Row, name: &str) -> String {
     format!("@{name}")
 }
 fn number(n: f64) -> String {
-    let s = format!("{n:.0}");
+    let s = (n as u64).to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {

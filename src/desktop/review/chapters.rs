@@ -6,8 +6,16 @@ impl Run {
         self.parts.iter().any(|id| settings.favorites.contains(id))
     }
 
-    fn append(&mut self, next: &Run) {
-        let offset = self.end().saturating_add(1);
+    fn append(&mut self, next: &Run, saves: &[Arc<Run>]) {
+        let mut offset = self.end().saturating_add(1);
+        // Only a recording starting in Dark Hills shares the save's time origin.
+        if num(&self.frames[0].party[0], "chapter") == Some(0)
+            && let Some(ms) = resume_time(next, saves)
+            && ms >= offset
+            && ms <= self.wall_ms
+        {
+            offset = ms;
+        }
         let inventory = stacks(self.last());
         let damage = damage_before_resume(self.last());
         self.parts.push(next.id.clone());
@@ -54,6 +62,30 @@ impl Run {
     }
 }
 
+fn resume_time(next: &Run, saves: &[Arc<Run>]) -> Option<u64> {
+    let row =
+        next.frames.iter().map(|f| &f.party[0]).find(|r| {
+            r.contains_key("checkpoint_play_ms") || r.contains_key("checkpoint_damage")
+        })?;
+    if let Some(ms) = num(row, "checkpoint_play_ms") {
+        return Some(ms);
+    }
+    // Older recordings have the checkpoint counters but no saved clock.
+    let damage = row.get("checkpoint_damage")?.as_object()?;
+    let mut matches = saves.iter().filter(|s| s.save.is_some()).filter_map(|s| {
+        let saved = s.last();
+        if hero(saved) != hero(row)
+            || num(saved, "chapter") != num(row, "chapter")
+            || saved.get("saved_damage")?.as_object()? != damage
+        {
+            return None;
+        }
+        num(saved, "checkpoint_play_ms")
+    });
+    let ms = matches.next()?;
+    matches.all(|v| v == ms).then_some(ms)
+}
+
 fn damage_before_resume(row: &Row) -> Value {
     let totals = combat::damage_totals(row);
     let base = row
@@ -94,7 +126,7 @@ pub(super) fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
                 &opening.party[0],
             )
         {
-            Arc::make_mut(previous).append(&next);
+            Arc::make_mut(previous).append(&next, &other);
         } else {
             grouped.push(next);
         }
@@ -186,6 +218,29 @@ mod tests {
             stars.favorites.insert(second);
             assert!(run.favorite(&stars));
             assert!(Arc::ptr_eq(run, &index.scan(root).unwrap()[0]));
+        }
+    }
+
+    #[test]
+    fn resume_clock_anchors_the_next_chapter_only_for_complete_runs() {
+        for (start, ms, expected) in [(0, 2500, 3501), (0, 99999, 2003), (1, 2500, 2003)] {
+            let tmp = library::tests::Temp::new();
+            let first = segment(&tmp.0, start, Some(""), "");
+            let second = segment(&tmp.0, start + 1, Some(&first), "defeat");
+            let path = tmp.0.join(format!("{second}.jsonl"));
+            let body = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(
+                &path,
+                body.replace(
+                    r#""resume_level":6"#,
+                    &format!(r#""resume_level":6,"checkpoint_play_ms":{ms}"#),
+                ),
+            )
+            .unwrap();
+            let runs = Index::default().scan(&tmp.0).unwrap();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].end(), expected);
+            assert_eq!(runs[0].marks.last().unwrap().ms, expected);
         }
     }
 

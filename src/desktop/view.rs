@@ -157,6 +157,19 @@ pub fn style(ctx: &Context) {
     });
 }
 
+fn recovery_badge(p: &Painter, c: Pos2, tint: Color32) {
+    diamond(p, c, 19., BG, tint);
+    let arc = (0..=32)
+        .map(|step| c + Vec2::angled((-135.0 + 285.0 * step as f32 / 32.0).to_radians()) * 8.)
+        .collect();
+    p.add(Shape::line(arc, Stroke::new(2_f32, tint)));
+    p.add(Shape::convex_polygon(
+        vec![c + vec2(-9., -2.), c + vec2(-8., -10.), c + vec2(-1., -3.)],
+        tint,
+        Stroke::NONE,
+    ));
+}
+
 fn badge(ui: &Ui, c: Pos2, name: &str, tint: Color32) {
     let p = ui.painter();
     diamond(p, c, 19., BG, tint);
@@ -422,7 +435,9 @@ impl App {
                             }
                             let center = rect.left_center() + vec2(27., 0.);
                             let key = self.texture(ui, outcome(r), "@Portrait");
-                            if let Some(texture) = self.textures.get(&key) {
+                            if r.result == "Recovery" && !r.last().contains_key("hero_name") {
+                                recovery_badge(p, center, if chosen { GOLD } else { VIOLET });
+                            } else if let Some(texture) = self.textures.get(&key) {
                                 let area = Rect::from_center_size(center, Vec2::splat(44.));
                                 p.image(
                                     texture.id(),
@@ -884,7 +899,14 @@ fn chronicle_stops_growing_on_wide_windows() {
 fn stats(ui: &mut Ui, row: &Row) {
     let mut list = Vec::new();
     if let Some(n) = num(row, "chapter") {
-        list.push(("Chapter", (n + 1).to_string()));
+        list.push((
+            "Chapter",
+            if n == 3 {
+                "Epilogue".into()
+            } else {
+                n.saturating_add(1).to_string()
+            },
+        ));
     }
     for (field, key) in [
         ("level", "Level"),

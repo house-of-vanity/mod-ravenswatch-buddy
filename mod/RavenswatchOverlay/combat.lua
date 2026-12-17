@@ -3,7 +3,7 @@ local M = {}
 local kinds = {attack=true, power=true, special=true, defense=true,
     trait=true, ultimate=true, dash=true, other=true}
 local counters, run = nil, 0
-local window, next_hit, peers
+local window, next_hit, peers, final
 local limit = 100
 
 local function add(key, amount)
@@ -64,11 +64,13 @@ end
 local ok, enabled = pcall(connect)
 if ok and enabled then
     R.on("run:start", function()
+        final = nil
         run = run + 1
         window, next_hit, peers = {}, 1, {}
         counters = {combat_run=run}
     end)
     R.on("run:end", function()
+        final = counters or final
         if counters and R.log then
             local totals = {}
             for kind in pairs(kinds) do
@@ -81,6 +83,15 @@ if ok and enabled then
         end
         counters, window, peers = nil, nil, nil
     end)
+end
+
+function M.result(row)
+    local totals = counters or final
+    if not totals then return end
+    row.final_run = totals.combat_run
+    for kind in pairs(kinds) do
+        row["final_damage_" .. kind] = totals["enemy_damage_" .. kind] or 0
+    end
 end
 
 function M.attach(row)

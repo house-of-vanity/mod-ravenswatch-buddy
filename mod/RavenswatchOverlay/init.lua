@@ -1,6 +1,7 @@
 local R = require "rsmm"
 local collector = require "collector"
 local results = require "results"
+local combat = require "combat"
 local inventory = require "inventory"
 local offers = require "offers"
 local screens = require "screens"
@@ -188,7 +189,7 @@ for _, event in ipairs({
     observe("gameplay:" .. event, {})
 end
 for _, event in ipairs(R.events.known("gameplay")) do
-    if event:match("^REMOVE_RANDOM_.*_OBJECT$") or event:match("^REMOVE_ALL_.*_OBJECT$")
+    if event == "BABAYAGA_HOUSE_DEFEATED" or event:match("^REMOVE_RANDOM_.*_OBJECT$") or event:match("^REMOVE_ALL_.*_OBJECT$")
         or event:match("^DUPLICATE_RANDOM_.*_OBJECT$") then
         observe("gameplay:" .. event, {})
     end
@@ -249,6 +250,7 @@ end
 
 R.schedule.every_main(0.5, collector.refresh_records)
 R.schedule.every_main(0.5, function()
+    results.refresh(R.ui, os.time())
     sample_screen(screens.current())
 end)
 R.schedule.every_main(2, refresh_held)
@@ -260,6 +262,7 @@ R.schedule.every(publish_interval, function()
     if R.game then status, outcome = results.status(R.game, os.time()) end
     if status then
         local row = {buddy_status=status, run_outcome=outcome}
+        if status == "victory" or status == "defeat" then combat.result(row) end
         attach_config(row)
         R.overlay.publish{ rows = {row}, meta = {heartbeat=os.time()} }
         return

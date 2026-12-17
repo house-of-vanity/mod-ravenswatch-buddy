@@ -22,6 +22,9 @@ impl Panel {
         self.base_height() + self.damage.as_ref().map_or(0, |d| d.height(self))
     }
     pub(super) fn base_height(&self) -> u32 {
+        if self.banner {
+            return if self.detail.is_empty() { 42 } else { 63 };
+        }
         self.chapter_height()
             + HERO_HEIGHT
             + if self.bonuses.is_empty() {
@@ -41,6 +44,16 @@ pub(super) const MAX_SIZE: (u32, u32) = (
 );
 const RULE: Rgba<u8> = Rgba([104, 89, 68, 255]);
 
+fn chapter_title(chapter: u64) -> String {
+    match chapter {
+        1 => "Dark Hills".into(),
+        2 => "Storm Island".into(),
+        3 => "Avalon".into(),
+        4 => "House of Nightmares".into(),
+        _ => format!("Chapter {chapter}"),
+    }
+}
+
 impl Renderer {
     pub(super) fn info_width(&self, panel: &Panel) -> u32 {
         let face = self.heading();
@@ -49,7 +62,7 @@ impl Renderer {
             .map_or(0., |n| face.measure(&format!("Rank {n}"), 14.) + 16.);
         let mut content = face.measure(&panel.hero, 16.) + rank;
         if let Some(chapter) = panel.chapter {
-            content = content.max(face.measure(&format!("Chapter {chapter}"), 21.));
+            content = content.max(face.measure(&chapter_title(chapter), 21.));
         }
         for (name, value) in &panel.bonuses {
             content = content.max(face.measure(name, 12.5) + face.measure(value, 13.) + 16.);
@@ -68,7 +81,7 @@ impl Renderer {
                 (width / 2, 21 + CHAPTER_PAD),
                 21.,
                 GOLD,
-                &format!("Chapter {chapter}"),
+                &chapter_title(chapter),
             );
         }
         let mut y = panel.chapter_height();
@@ -239,5 +252,36 @@ impl Renderer {
             }
         }
         Some(img)
+    }
+}
+
+#[cfg(test)]
+mod chapter_tests {
+    use super::*;
+
+    #[test]
+    fn chapter_titles_fit_the_idle_overlay() {
+        let font = std::path::Path::new("data/germania-one/GermaniaOne-Regular.ttf");
+        for width in [1280, 1920, 3840] {
+            let mut renderer = Renderer::new(width, Some(font)).unwrap();
+            for (chapter, title) in [
+                (1, "Dark Hills"),
+                (2, "Storm Island"),
+                (3, "Avalon"),
+                (4, "House of Nightmares"),
+                (5, "Chapter 5"),
+            ] {
+                assert_eq!(chapter_title(chapter), title);
+                let panel = Panel {
+                    chapter: Some(chapter),
+                    hero: "Merlin".into(),
+                    ..Panel::default()
+                };
+                let required = renderer.heading().measure(title, 21.).ceil() as u32 + 2 * INSET;
+                let image = renderer.draw(&panel);
+                assert!(image.width() >= renderer.px(required));
+                assert!(image.width() <= renderer.px(MAX_SIZE.0));
+            }
+        }
     }
 }

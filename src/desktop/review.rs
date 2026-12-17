@@ -167,7 +167,12 @@ impl Run {
         if let Some(ch) = num(r, "chapter")
             && old.and_then(|o| num(o, "chapter")) != Some(ch)
         {
-            changes.push((Kind::Chapter, format!("Chapter {}", ch + 1)));
+            let title = if ch == 3 {
+                "Epilogue · House of Nightmares".into()
+            } else {
+                format!("Chapter {}", ch.saturating_add(1))
+            };
+            changes.push((Kind::Chapter, title));
         }
         if let Some(label) = r.get("recovered_event").and_then(Value::as_str) {
             self.result = "Recovered".into();
@@ -281,6 +286,7 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
         matches!(
             k.as_str(),
             "chapter"
+                | "game_difficulty"
                 | "level"
                 | "hero_rank"
                 | "hp"
@@ -314,6 +320,7 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
                 | "grant_totals"
                 | "grant_history"
                 | "saved_damage"
+                | "checkpoint_play_ms"
                 | "checkpoint_damage"
                 | "damage"
                 | "unknown_target_damage"
@@ -451,13 +458,20 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
                     run.frames.pop();
                     run.marks.pop_if(|m| m.kind == Kind::Gap);
                 }
-                let final_chapter = num(run.last(), "chapter") == Some(2);
+                let chapter = num(run.last(), "chapter");
                 run.result = match status {
                     "ready" if text(&row, "run_outcome") == "defeat" => "Defeat",
                     "ready" if text(&row, "run_outcome") == "finished" => "Finished",
-                    "ready" if final_chapter && text(&row, "run_outcome") == "victory" => "Victory",
                     "ready"
-                        if final_chapter
+                        if matches!(chapter, Some(2 | 3))
+                            && text(&row, "run_outcome") == "victory" =>
+                    {
+                        "Victory"
+                    }
+                    // Legacy recordings predate difficulty telemetry. Avalon can lead to the epilogue.
+                    "ready"
+                        if chapter == Some(2)
+                            && !run.last().contains_key("game_difficulty")
                             && run.last().get("chapter_boss") == Some(&true.into()) =>
                     {
                         "Victory"
@@ -617,6 +631,39 @@ mod tests {
         assert_eq!((run.end(), run.timing), (4000, Timing::Estimated));
         let run = timed(&[(0, json!({"play_ms":0})), (32000, json!({"play_ms":0}))]);
         assert_eq!((run.end(), run.timing), (32000, Timing::Recorded));
+    }
+
+    #[test]
+    fn epilogue_requires_a_terminal_result() {
+        let avalon = json!({"chapter":2,"game_difficulty":2,"choice_1_event":"gameplay:BOSS_DEFEATED","choice_1_serial":55});
+        assert_eq!(
+            timed(&[(0, avalon.clone()), (500, json!({"buddy_status":"ready"}))]).result,
+            "Recorded"
+        );
+        for (outcome, expected) in [
+            ("", "Recorded"),
+            ("victory", "Victory"),
+            ("defeat", "Defeat"),
+        ] {
+            let run = timed(&[
+                (0, avalon.clone()),
+                (
+                    500,
+                    json!({"chapter":3,"choice_1_event":"gameplay:BABAYAGA_HOUSE_DEFEATED","choice_1_serial":56}),
+                ),
+                (1000, json!({"buddy_status":"ready","run_outcome":outcome})),
+            ]);
+            assert_eq!(run.result, expected);
+            assert_eq!(
+                run.marks.iter().filter(|m| m.kind == Kind::Chapter).count(),
+                2
+            );
+            assert!(
+                run.marks
+                    .iter()
+                    .any(|m| m.label.contains("House of Nightmares"))
+            );
+        }
     }
 
     #[test]
