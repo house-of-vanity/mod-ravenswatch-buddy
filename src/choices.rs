@@ -40,8 +40,11 @@ pub(crate) fn talent_cards(row: &coach::Row) -> String {
             names.push(format!("{name} ({reason})"));
             continue;
         }
-        let tier = talent_tier(row, prefix, i).unwrap_or("?");
-        names.push(format!("{name} ({tier})"));
+        if let Some(tier) = talent_tier(row, prefix, i) {
+            names.push(format!("{name} ({tier})"));
+        } else {
+            names.push(name.to_owned());
+        }
     }
     names.join(" / ")
 }

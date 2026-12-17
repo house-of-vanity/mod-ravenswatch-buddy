@@ -322,10 +322,48 @@ pub fn display(row: &Row, id: &str) -> Option<&'static str> {
 pub fn annotate(row: &mut Row) {
     if let Some(h) = identify(row) {
         row.insert("hero_name".into(), h.name.clone().into());
+        infer_starters(h, row);
     } else if row.contains_key("hero_controllers") {
         row.insert("hero_unresolved".into(), true.into());
     }
     row.remove("hero_controllers");
+}
+
+// Only the opening pool is fixed. Controller order and tiers are not card evidence.
+fn infer_starters(hero: &Hero, row: &mut Row) {
+    let number = |k: &str| row.get(k).and_then(|v| v.as_u64());
+    let text = |k: &str| row.get(k).and_then(|v| v.as_str());
+    if number("level") != Some(1)
+        || number("chapter") != Some(0)
+        || number("talent_count") != Some(0)
+        || text("held_talents") != Some("")
+        || number("skill_menu") != Some(1)
+        || number("item_menu") != Some(0)
+        || text("selection_screen") != Some("SelectionMenu")
+        || text("selection_flow") != Some("talent")
+        || row.contains_key("selection_blocked")
+        || row.contains_key("talent_stage")
+        || row
+            .keys()
+            .any(|k| k.starts_with("candidate_") || k.starts_with("offer_"))
+    {
+        return;
+    }
+    let starters: BTreeMap<_, _> = words(row, "hero_controllers")
+        .filter_map(|id| {
+            let talent = hero.lookup(id)?;
+            (talent.stage == 0).then(|| (talent.name.as_str(), id.to_owned()))
+        })
+        .collect();
+    if starters.len() != 4 {
+        return;
+    }
+    row.insert("talent_stage".into(), "starting".into());
+    row.insert("candidate_source".into(), "starter_roster".into());
+    row.insert("candidate_count".into(), 4.into());
+    for (i, id) in starters.into_values().enumerate() {
+        row.insert(format!("candidate_{}", i + 1), id.into());
+    }
 }
 
 fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
@@ -728,6 +766,40 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn restricted_sdk_recovers_fixed_starters_without_guessing_tiers() {
+        let open = json!({"skill_menu":1,"item_menu":0,"level":1,"chapter":0,
+            "selection_screen":"SelectionMenu","selection_flow":"talent","selection_kind":"talent",
+            "talent_count":0,"held_talents":"","hero_rank":9,
+            "hero_controllers":"Skill Controller Attack Move Speed|Skill Controller Defensive Armor Quest|Skill Controller Secondary Chill|Skill Controller Trait More Controllable Pets|Skill Controller Attack Ghost Notes|Skill Controller Basic Big Shots|Skill Controller Primary Evasion|Skill Controller Dash Trap"});
+        let mut row = open.as_object().unwrap().clone();
+        annotate(&mut row);
+        assert_eq!(row["candidate_source"], "starter_roster");
+        assert!(!row.contains_key("candidate_tier_1") && !row.contains_key("offer_count"));
+        assert_eq!(
+            coach::recommend(&row).unwrap().title,
+            "Suggested · Virtuoso"
+        );
+        row.insert("hero_rank".into(), 2.into());
+        assert_eq!(coach::recommend(&row).unwrap().title, "Suggested · Horde");
+
+        for change in [
+            json!({"selection_flow":"chest"}),
+            json!({"selection_blocked":true}),
+            json!({"level":2}),
+            json!({"talent_count":1}),
+            json!({"skill_menu":0}),
+            json!({"candidate_count":2}),
+            json!({"offer_count":2}),
+            json!({"hero_controllers":"AttackMoveSpeed|DefensiveArmorQuest|SecondaryChill|SecondaryChill","hero_name":"Pied Piper"}),
+        ] {
+            let mut row = open.as_object().unwrap().clone();
+            row.extend(change.as_object().unwrap().clone());
+            annotate(&mut row);
+            assert!(!row.contains_key("candidate_source"), "{change}");
+        }
+    }
 
     #[test]
     fn catalog_matches_profiles_and_starter_sets() {

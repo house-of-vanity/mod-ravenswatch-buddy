@@ -4,16 +4,29 @@ An unofficial SteamOS overlay and desktop run viewer for Ravenswatch. Get sugges
 
 ## Install on SteamOS
 
-1. Run Ravenswatch once through Steam, then close it. Extract the Linux x86-64 archive from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) to a permanent folder.
-2. In [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager), select **Install from ZIP** in your profile and choose the included `RavenswatchOverlay.zip`. Enable **Ravenswatch Buddy**.
-3. Use **Commands → Apply mods** to keep the mod installed between Steam launches. **Launch Modded** only applies mods for one session.
-4. In Steam, open **Ravenswatch → Properties → Launch Options** and enter `"/absolute/path/to/launch.sh" %command%`. Replace the path with your extracted launcher. Keep it beside `ravenswatch-buddy` and start the game from Steam.
+1. In Desktop Mode, extract the Linux x86-64 archive from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) into its own folder.
+2. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) to set up your profile, then close both. The viewer works on its own.
+3. Open **Install Ravenswatch Buddy.desktop** or run `sh install.sh` in the extracted folder. Choose the viewer, overlay or both. Leave Steam running to add the viewer to **Library → Non-Steam**.
+4. For the overlay, confirm the active RSMM profile and paste the generated command into **Ravenswatch → Properties → Launch Options**. Keep any unrelated options you need. Start the game from Steam.
+
+**Enhanced telemetry is optional.** On restricted loaders it enables randomized talent and chest suggestions. It grants native game access to **every loaded mod**. Use it only if you trust them all. Standard mode supports recording, stats and starting talent suggestions.
+
+Run the new installer again to update. To uninstall, remove Buddy's wrapper and any native access flag you added from Launch Options, then run `~/Applications/ravenswatch-buddy/uninstall.sh`. Remove the shortcut from Steam manually. Recordings, saves and the shared RSMM loader stay in place.
+
+<details>
+<summary>Manual overlay installation</summary>
+
+1. Keep the extracted folder. In RSMM, select **Install from ZIP**, choose `RavenswatchOverlay.zip` and enable **Ravenswatch Buddy**.
+2. Open **Settings → Diagnostics**, expand **Commands**, select **Apply mods** and confirm. Run **Doctor**. If the loader is missing, run **Doctor + repair** with the game closed.
+3. Set Steam launch options to `"/absolute/path/to/launch.sh" %command%` using the actual path. For enhanced telemetry, prepend `RSMM_ALLOW_RAW_NATIVE=1 `.
+
+</details>
 
 The overlay appears above the minimap during gameplay. Buddy reads icons from the installed game. Recommendations are experimental, especially in co-op. The panel shows up to three damage sources during play and all eight on the results screen.
 
 ## Browse runs
 
-- **Linux** — Open `ravenswatch-buddy`. On SteamOS you can add the executable as a non-Steam game for Game Mode.
+- **Linux** — Open **Ravenswatch Buddy** from the applications menu or run `ravenswatch-buddy` directly.
 - **Mac with Apple silicon** — Open the DMG from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), drag **Ravenswatch Buddy** into **Applications**, then eject the disk image. The app is ad-hoc signed and has not been notarized.
 
 The viewer can open existing libraries without the game or mod. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
@@ -32,6 +45,8 @@ Run and backup retention default to **Unlimited**. In the mod settings, choose 5
 
 ## Troubleshooting
 
+- If Steam artwork is missing, open Buddy from Game Mode after Steam saves the shortcut. Restart Steam if the artwork still hasn't refreshed. Existing custom artwork takes priority.
+- For terminal installation, run `sh install.sh --help`. For custom RSMM paths set `RSMM_CLI` to the executable and `RSMM_MODS_DIR` to the active profile folder.
 - If the overlay is missing, verify the mod is enabled and check `~/.local/state/ravenswatch-overlay/launch.log`. Buddy stores runs in `recordings/` and backups in `checkpoints/` beside that log. If set, `XDG_STATE_HOME` replaces `~/.local/state`. Live profiles stay in the game's `_Save/` folder.
 - Buddy checks Steam libraries including SD cards. To select a specific installation, set `RW_BUDDY_GAME_DIR` to the full path of the folder containing `Ravenswatch.exe` for the launcher and Linux viewer.
 - If icons are missing, run `./ravenswatch-buddy icon-check "/path/to/Ravenswatch"`.

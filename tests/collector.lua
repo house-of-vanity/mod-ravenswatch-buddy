@@ -57,3 +57,17 @@ assert(row.chapter == 3 and row.game_difficulty == 2)
 assert(row.play_ms == 42375 and row.paused == 1)
 package.loaded.rsmm.game.cached = function() return nil end
 assert(collector.sample().play_ms == nil)
+
+-- A restricted loader can reject debug calls even though the functions exist.
+local sdk = package.loaded.rsmm
+sdk.log = function() end
+sdk.game.cached = zero
+for _, debug_api in ipairs({{observe = function() error("raw native access disabled") end}, false}) do
+    sdk.debug = debug_api
+    package.loaded.collector = nil
+    local restricted = require "collector"
+    restricted.refresh_records()
+    local sample = restricted.sample()
+    assert(sample.level == 0 and sample.crit_chance_secondary == 0.4)
+    assert(sample.item_registrations == nil)
+end

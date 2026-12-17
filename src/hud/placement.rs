@@ -21,6 +21,16 @@ pub(super) struct Placement {
     file: Option<std::path::PathBuf>,
 }
 
+// The Deck scans out a rotated panel. Gamescope draws in desktop orientation.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn surface_size(desktop: (u16, u16), output: Option<(u16, u16)>) -> (u16, u16) {
+    match output {
+        Some((w, h)) if (h, w) == desktop => desktop,
+        Some(size) => size,
+        None => desktop,
+    }
+}
+
 // Only use a single active scanout. Multiple outputs can have different origins.
 #[cfg(any(test, target_os = "linux"))]
 pub(super) fn scanout(modes: &str) -> Option<(u16, u16)> {
@@ -136,6 +146,13 @@ impl Placement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gamescope_respects_rotated_panels_and_external_monitor_modes() {
+        assert_eq!(surface_size((1280, 800), Some((800, 1280))), (1280, 800));
+        assert_eq!(surface_size((1920, 1080), Some((3840, 2160))), (3840, 2160));
+        assert_eq!(surface_size((1280, 800), None), (1280, 800));
+    }
+
     #[test]
     fn drag_never_pushes_a_panel_off_screen() {
         for (width, height) in [

@@ -78,7 +78,7 @@ fn run_display(
     }
     let desktop = (screen.width_in_pixels, screen.height_in_pixels);
     let (width_px, height_px) = if gamescope {
-        output_size().unwrap_or(desktop)
+        super::placement::surface_size(desktop, output_size())
     } else {
         desktop
     };
