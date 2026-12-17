@@ -55,10 +55,31 @@ PY
         bin="$tmp/install/ravenswatch-buddy"
         notices="$tmp/install/licenses"
         [[ -x "$tmp/install/launch.sh" ]]
-        mod="$tmp/install/mod/RavenswatchOverlay"
+        export RSMM_MODS_DIR="$tmp/profile"
+        python3 - "$tmp/install/RavenswatchOverlay.zip" <<'PY'
+import os
+from pathlib import Path
+import sys
+import zipfile
+
+root = Path("mod/RavenswatchOverlay")
+expected = {str(f.relative_to("mod")) for f in root.glob("*.lua")}
+expected.update({"RavenswatchOverlay/manifest.toml", "RavenswatchOverlay/config_schema.toml"})
+with zipfile.ZipFile(sys.argv[1]) as mod:
+    assert sorted(mod.namelist()) == sorted(expected)
+    assert mod.testzip() is None
+    if "RSMM_SRC" not in os.environ:
+        mod.extractall(os.environ["RSMM_MODS_DIR"])
+if "RSMM_SRC" in os.environ:
+    sys.path.insert(0, os.environ["RSMM_SRC"])
+    from rsmm.cli import json_bridge
+    assert Path(json_bridge.MODS_DIR).resolve() == Path(os.environ["RSMM_MODS_DIR"]).resolve()
+    sys.exit(json_bridge.main(["install-local-mod", sys.argv[1]]))
+PY
+        mod="$RSMM_MODS_DIR/RavenswatchOverlay"
         grep -Fxq "version = \"$version\"" "$mod/manifest.toml"
         for f in mod/RavenswatchOverlay/*.lua mod/RavenswatchOverlay/*.toml; do
-            cmp "$f" "$tmp/install/$f"
+            cmp "$f" "$mod/${f##*/}"
         done
         [[ ! -e "$mod/.rsmm_state" ]]
         ;;

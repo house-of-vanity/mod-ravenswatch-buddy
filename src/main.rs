@@ -16,6 +16,7 @@ mod items;
 mod library;
 mod melodies;
 mod screens;
+mod steam;
 mod telemetry;
 mod vault;
 use clap::{Parser, Subcommand};
@@ -28,6 +29,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime},
 };
+use steam::state_path;
 use telemetry::{Snapshot, inspect};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -160,17 +162,6 @@ struct Event {
     version: u8,
     elapsed_ms: u64,
     snapshot: Snapshot,
-}
-
-fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
-    let path = match path {
-        Some(p) => p,
-        None => PathBuf::from(env::var_os("HOME").ok_or("set HOME or pass --state")?).join(
-            ".local/share/Steam/steamapps/common/Ravenswatch/mods/RavenswatchOverlay/.rsmm_state",
-        ),
-    };
-    eprintln!("Reading {}", path.display());
-    Ok(path)
 }
 
 #[derive(Default)]

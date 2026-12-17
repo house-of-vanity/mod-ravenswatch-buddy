@@ -7,4 +7,5 @@ description = "Hero, inventory, combat and choice telemetry for the Ravenswatch 
 enabled = true
 sdk_version = ">=3.0,<4"
 loader_flags = ["RSMM_ENABLE_HERO_CAPTURE"]
-tags = ["debug"]
+# RSMM checks the debug tag for telemetry observers that use R.debug.
+tags = ["overlay", "telemetry", "builds", "debug"]

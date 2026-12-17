@@ -64,9 +64,11 @@ elif [[ $# == 0 ]]; then
     python3 packaging/notices.py "$target" target/ThirdPartyNotices.txt
     archive="ravenswatch-buddy-$version-linux-x86_64.tar.gz"
     python3 - "$target" "$archive" <<'PY'
+import io
 from pathlib import Path
 import sys
 import tarfile
+import zipfile
 
 def public(info):
     info.uid = info.gid = 0
@@ -79,9 +81,15 @@ with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
     archive.add('data/germania-one/OFL.txt', arcname='licenses/GermaniaOne-OFL.txt', filter=public)
     for path in ['README.md', 'CHANGELOG.md', 'launch.sh']:
         archive.add(path, filter=public)
-    for path in sorted(Path('mod/RavenswatchOverlay').iterdir()):
-        if path.suffix == '.lua' or path.name in {'manifest.toml', 'config_schema.toml'}:
-            archive.add(path, filter=public)
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, 'w', compression=zipfile.ZIP_DEFLATED) as mod:
+        for path in sorted(Path('mod/RavenswatchOverlay').iterdir()):
+            if path.suffix == '.lua' or path.name in {'manifest.toml', 'config_schema.toml'}:
+                mod.write(path, path.relative_to('mod'))
+    info = tarfile.TarInfo('RavenswatchOverlay.zip')
+    info.size = payload.tell()
+    payload.seek(0)
+    archive.addfile(info, payload)
 PY
 else
     echo "Usage: $0 [--macos]" >&2

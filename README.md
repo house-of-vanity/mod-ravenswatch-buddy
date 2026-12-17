@@ -4,10 +4,10 @@ An unofficial SteamOS overlay and desktop run viewer for Ravenswatch. Get sugges
 
 ## Install on SteamOS
 
-1. Close Ravenswatch. Download the Linux x86-64 archive from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) and extract it to a permanent folder.
-2. In [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager), import `mod/RavenswatchOverlay`, enable **Ravenswatch Buddy**, and apply the profile.
-3. In Steam, open **Ravenswatch → Properties → Launch Options** and enter `"/absolute/path/to/launch.sh" %command%`. Replace the path with your extracted launcher. Keep it beside `ravenswatch-buddy`.
-4. Launch through the mod manager the first time. Once the profile is installed, start Ravenswatch from Steam as usual.
+1. Run Ravenswatch once through Steam, then close it. Extract the Linux x86-64 archive from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) to a permanent folder.
+2. In [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager), select **Install from ZIP** in your profile and choose the included `RavenswatchOverlay.zip`. Enable **Ravenswatch Buddy**.
+3. Use **Commands → Apply mods** to keep the mod installed between Steam launches. **Launch Modded** only applies mods for one session.
+4. In Steam, open **Ravenswatch → Properties → Launch Options** and enter `"/absolute/path/to/launch.sh" %command%`. Replace the path with your extracted launcher. Keep it beside `ravenswatch-buddy` and start the game from Steam.
 
 The overlay appears above the minimap during gameplay. Buddy reads icons from the installed game. Recommendations are experimental, especially in co-op. The panel shows up to three damage sources during play and all eight on the results screen.
 
@@ -32,9 +32,10 @@ Run and backup retention default to **Unlimited**. In the mod settings, choose 5
 
 ## Troubleshooting
 
-- If the overlay is missing, verify the mod is enabled and check `~/.local/state/ravenswatch-overlay/launch.log`. Recordings and backups are in the same folder under `recordings/` and `checkpoints/`.
+- If the overlay is missing, verify the mod is enabled and check `~/.local/state/ravenswatch-overlay/launch.log`. Buddy stores runs in `recordings/` and backups in `checkpoints/` beside that log. If set, `XDG_STATE_HOME` replaces `~/.local/state`. Live profiles stay in the game's `_Save/` folder.
+- Buddy checks Steam libraries including SD cards. To select a specific installation, set `RW_BUDDY_GAME_DIR` to the full path of the folder containing `Ravenswatch.exe` for the launcher and Linux viewer.
 - If icons are missing, run `./ravenswatch-buddy icon-check "/path/to/Ravenswatch"`.
-- For an extra copy of each screenshot with Buddy visible, put the absolute path to Steam’s Ravenswatch screenshot folder or an export folder in `~/.config/ravenswatch-buddy/screenshots-dir`. Steam lists only the original.
+- For optional screenshot copies with Buddy visible, put the absolute path of an existing Steam screenshot or export folder in `~/.config/ravenswatch-buddy/screenshots-dir`. A missing folder disables copies for that session. Steam lists only the original.
 - Damage by source can differ slightly from the game. **Since resume** means earlier damage could not be verified. Higher-difficulty epilogue tracking still needs confirmation.
 
 ## Build from source

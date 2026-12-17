@@ -7,6 +7,7 @@
 ### Added
 
 - SteamOS overlay with hero stats, damage shares, and recommendations for talents, magical objects and other rewards.
+- Mod Manager ZIP and automatic discovery of Steam libraries, including games on SD cards.
 - In-game icons from the local installation and optional screenshot copies with Buddy visible.
 - Automatic run recording, compressed history, and a timeline for exploring builds and combat events.
 - Linux and macOS viewers with controller support, favorites, SSH libraries and offline browsing.
