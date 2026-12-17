@@ -81,6 +81,12 @@ with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
     archive.add('data/germania-one/OFL.txt', arcname='licenses/GermaniaOne-OFL.txt', filter=public)
     for path in ['README.md', 'CHANGELOG.md', 'launch.sh']:
         archive.add(path, filter=public)
+    archive.add('src/steam.sh', arcname='steam.sh', filter=public)
+    archive.add('data/app-icon.png', arcname='artwork/icon.png', filter=public)
+    linux = Path('packaging/linux')
+    for path in sorted(linux.rglob('*')):
+        if path.is_file() and path.suffix in {'.desktop', '.py', '.sh', '.jpg'}:
+            archive.add(path, arcname=str(path.relative_to(linux)), filter=public)
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, 'w', compression=zipfile.ZIP_DEFLATED) as mod:
         for path in sorted(Path('mod/RavenswatchOverlay').iterdir()):

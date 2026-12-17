@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Ravenswatch Buddy
+Comment=Set up the run viewer and optional in-game overlay
+Icon=applications-games
+Exec=python3 -c "import os,sys,urllib.parse as u; p=sys.argv[1]; p=u.unquote(u.urlsplit(p).path) if p.startswith('file:') else p; os.execl('/bin/sh','sh',os.path.join(os.path.dirname(p),'install.sh'))" %k
+Terminal=false
+Categories=Game;

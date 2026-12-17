@@ -18,7 +18,7 @@ cat <<EOF
 
 ### Installation
 
-- **SteamOS / Linux x86-64** — Extract \`ravenswatch-buddy-$version-linux-x86_64.tar.gz\`. In Ravenswatch Mod Manager, use **Install from ZIP** with the included \`RavenswatchOverlay.zip\`. Follow the [Steam setup instructions](https://github.com/pegasd/mod-ravenswatch-buddy/blob/v$version/README.md#install-on-steamos) to enable the overlay and automatic recording.
+- **SteamOS / Linux x86-64** — Extract \`ravenswatch-buddy-$version-linux-x86_64.tar.gz\`. In Desktop Mode, open \`Install Ravenswatch Buddy.desktop\` and select the viewer, overlay or both. Follow the [Steam setup instructions](https://github.com/pegasd/mod-ravenswatch-buddy/blob/v$version/README.md#install-on-steamos) to enable the overlay and automatic recording.
 - **Mac with Apple silicon** — Open \`ravenswatch-buddy-$version-macos-arm64.dmg\` and drag **Ravenswatch Buddy** into **Applications**. The viewer is ad-hoc signed and has not been notarized.
 
 Save backups are opt-in. [Restoring a save](https://github.com/pegasd/mod-ravenswatch-buddy/blob/v$version/README.md#save-and-restore) replaces the whole profile, including permanent progression. Buddy keeps a recovery copy.

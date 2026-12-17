@@ -55,6 +55,8 @@ PY
         bin="$tmp/install/ravenswatch-buddy"
         notices="$tmp/install/licenses"
         [[ -x "$tmp/install/launch.sh" ]]
+        [[ -x "$tmp/install/Install Ravenswatch Buddy.desktop" ]]
+        python3 -B tests/installer.py "$tmp/install" -q
         export RSMM_MODS_DIR="$tmp/profile"
         python3 - "$tmp/install/RavenswatchOverlay.zip" <<'PY'
 import os
