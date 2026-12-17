@@ -1,12 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+version=$(cargo pkgid --locked | sed 's/.*[#@]//')
+grep -Fxq "version = \"$version\"" mod/RavenswatchOverlay/manifest.toml || {
+    echo 'Cargo and RSMM versions differ' >&2
+    exit 1
+}
+if [[ -n ${GITHUB_REF_NAME:-} && ${GITHUB_REF_TYPE:-} == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+    echo 'Tag and package versions differ' >&2
+    exit 1
+fi
+
 if [[ ${1:-} == --macos ]]; then
+    target=$(rustc -vV | sed -n 's/^host: //p')
+    [[ $target == *-apple-darwin ]] || { echo 'Build the macOS app on macOS' >&2; exit 1; }
     cargo build --locked --release --features desktop
-    app="target/Ravenswatch Buddy.app"
+    stage=$(mktemp -d target/macos.XXXXXXXX)
+    trap 'rm -rf "$stage"' EXIT
+    app="$stage/Ravenswatch Buddy.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp target/release/ravenswatch-buddy "$app/Contents/MacOS/"
-    icons=target/AppIcon.iconset
+    icons="$stage/AppIcon.iconset"
     mkdir -p "$icons"
     for size in 16 32 128 256 512; do
         sips -z "$size" "$size" data/app-icon-macos.png --out "$icons/icon_${size}x${size}.png" >/dev/null
@@ -15,7 +29,8 @@ if [[ ${1:-} == --macos ]]; then
     done
     iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
     cp data/germania-one/OFL.txt "$app/Contents/Resources/GermaniaOne-OFL.txt"
-    python3 - "$app" <<'PY'
+    python3 packaging/notices.py "$target" "$app/Contents/Resources/ThirdPartyNotices.txt"
+    python3 - "$app" "$version" <<'PY'
 from pathlib import Path
 import plistlib
 import sys
@@ -23,6 +38,8 @@ info = dict(
     CFBundleExecutable="ravenswatch-buddy",
     CFBundleIdentifier="local.ravenswatch.buddy",
     CFBundleName="Ravenswatch Buddy",
+    CFBundleShortVersionString=sys.argv[2],
+    CFBundleVersion=sys.argv[2],
     CFBundleIconFile="AppIcon.icns",
     CFBundlePackageType="APPL",
     NSHighResolutionCapable=True,
@@ -32,20 +49,47 @@ info = dict(
 PY
     codesign --force --sign - "$app"
     codesign --verify --strict "$app"
-    exit
-fi
-target=x86_64-unknown-linux-gnu
-cargo build --locked --release --features desktop --target "$target"
-python3 - "$target" <<'PY'
+    archive="ravenswatch-buddy-$version-macos-$(uname -m).dmg"
+    python3 -m venv target/dmg-env
+    target/dmg-env/bin/python -m pip --disable-pip-version-check install -q \
+        --only-binary=:all: --require-hashes -r packaging/dmg-requirements.txt
+    swift packaging/forest.swift "$stage"
+    target/dmg-env/bin/dmgbuild -s packaging/dmg.py -D "app=$PWD/$app" \
+        "Ravenswatch Buddy" "$stage/$archive"
+    mv "$stage/$archive" "target/$archive"
+    rsync -a --delete "$app/" "target/Ravenswatch Buddy.app/"
+elif [[ $# == 0 ]]; then
+    target=x86_64-unknown-linux-gnu
+    cargo build --locked --release --features desktop --target "$target"
+    python3 packaging/notices.py "$target" target/ThirdPartyNotices.txt
+    archive="ravenswatch-buddy-$version-linux-x86_64.tar.gz"
+    python3 - "$target" "$archive" <<'PY'
 from pathlib import Path
 import sys
 import tarfile
-with tarfile.open('target/ravenswatch-buddy-linux-x86_64.tar.gz', 'w:gz') as archive:
-    archive.add(f'target/{sys.argv[1]}/release/ravenswatch-buddy', arcname='ravenswatch-buddy')
-    archive.add('data/germania-one/OFL.txt', arcname='licenses/GermaniaOne-OFL.txt')
-    for path in ['README.md', 'launch.sh']:
-        archive.add(path)
+
+def public(info):
+    info.uid = info.gid = 0
+    info.uname = info.gname = "root"
+    return info
+
+with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
+    archive.add(f'target/{sys.argv[1]}/release/ravenswatch-buddy', arcname='ravenswatch-buddy', filter=public)
+    archive.add('target/ThirdPartyNotices.txt', arcname='licenses/ThirdPartyNotices.txt', filter=public)
+    archive.add('data/germania-one/OFL.txt', arcname='licenses/GermaniaOne-OFL.txt', filter=public)
+    for path in ['README.md', 'CHANGELOG.md', 'launch.sh']:
+        archive.add(path, filter=public)
     for path in sorted(Path('mod/RavenswatchOverlay').iterdir()):
         if path.suffix == '.lua' or path.name in {'manifest.toml', 'config_schema.toml'}:
-            archive.add(path)
+            archive.add(path, filter=public)
 PY
+else
+    echo "Usage: $0 [--macos]" >&2
+    exit 2
+fi
+(cd target && if [[ $archive == *.dmg ]]; then
+    shasum -a 256 "$archive" > "$archive.sha256"
+else
+    sha256sum "$archive" > "$archive.sha256"
+fi)
+echo "Built target/$archive"

@@ -1,9 +1,9 @@
 [mod]
 id = "RavenswatchOverlay"
 name = "Ravenswatch Buddy"
-version = "0.0.0"
-author = "Local"
-description = "Read-only hero, inventory and choice telemetry for Ravenswatch Buddy."
+version = "0.1.0"
+author = "pegasd"
+description = "Hero, inventory, combat and choice telemetry for the Ravenswatch Buddy companion."
 enabled = true
 sdk_version = ">=3.0,<4"
 loader_flags = ["RSMM_ENABLE_HERO_CAPTURE"]

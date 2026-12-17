@@ -33,7 +33,7 @@ use telemetry::{Snapshot, inspect};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Parser)]
-#[command(about = "Inspect and replay Ravenswatch Buddy telemetry")]
+#[command(version, about = "Browse runs and inspect Ravenswatch Buddy telemetry")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
