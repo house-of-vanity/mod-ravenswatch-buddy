@@ -84,6 +84,9 @@ pub fn classify(row: &Row) -> Screen {
         if let Some(advice) = crate::heroes::ultimate(row) {
             return Screen::Hint(advice);
         }
+        if crate::heroes::upgrade_selection(row) {
+            return hint("Ultimate upgrade", "");
+        }
         if text("talent_stage") == Some("ultimate") {
             return hint("Ultimate selection", "Check the ability and its cooldown");
         }

@@ -427,6 +427,11 @@ const ULTIMATE_CANDIDATES: &str = "Ultimate candidates";
 
 const UNLOCKED_UPGRADES: &str = "Unlocked upgrades";
 
+pub fn upgrade_selection(row: &Row) -> bool {
+    row.get("level").and_then(|v| v.as_u64()) == Some(10)
+        && row.get("talent_count").and_then(|v| v.as_u64()) == Some(9)
+}
+
 pub fn ultimate(row: &Row) -> Option<Advice> {
     let h = identify(row)?;
     let rank = h.rank(row);
@@ -463,28 +468,28 @@ pub fn ultimate(row: &Row) -> Option<Advice> {
             .map(|t| t.name.as_str())
             .collect();
         (AdviceKind::Unlocked, "Unlocked ultimates", names)
-    } else if stage == Some("level_up")
-        && num("talent_count") == Some(9)
-        && count == Some(2)
-        && num("level") == Some(10)
-    {
+    } else if stage == Some("level_up") && upgrade_selection(row) && count == Some(2) {
         rank?;
-        let ult = h.held(row).find(|t| t.stage == 2)?;
+        let mut held = h.held(row).filter(|t| t.stage == 2);
+        let ult = held.next()?;
         let branch = ult.key.strip_prefix("ultimatepower")?;
         let prefix = format!("ultimate{branch}");
-        let mut ids = [
-            key(row.get("offer_1")?.as_str()?),
-            key(row.get("offer_2")?.as_str()?),
+        // A single menu can mix named and numbered upgrade controllers.
+        let cards = [
+            h.lookup(row.get("offer_1")?.as_str()?)?,
+            h.lookup(row.get("offer_2")?.as_str()?)?,
         ];
-        ids.sort();
-        if ids != [format!("{prefix}upgrade1"), format!("{prefix}upgrade2")] {
+        if held.next().is_some()
+            || cards[0].key == cards[1].key
+            || cards
+                .iter()
+                .any(|t| t.stage != 3 || !t.key.starts_with(&prefix))
+        {
             return None;
         }
-        let names = h
-            .talents
-            .iter()
+        let names = cards
+            .into_iter()
             .filter(known)
-            .filter(|t| t.stage == 3 && t.key.starts_with(&prefix))
             .map(|t| t.name.as_str())
             .collect();
         (AdviceKind::OfferedTalent, UNLOCKED_UPGRADES, names)
@@ -1002,6 +1007,36 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_offers_resolve_aliases_in_screen_order_for_every_hero() {
+        for hero in HEROES.iter() {
+            for branch in [1, 2] {
+                let first = format!("Ultimate{branch}Upgrade1");
+                let second = format!("Ultimate{branch}Upgrade2");
+                let a = hero.lookup(&first).unwrap();
+                let b = hero.lookup(&second).unwrap();
+                for left in [&first, &a.key] {
+                    for right in [&second, &b.key] {
+                        for (one, two, expected) in [(left, right, [a, b]), (right, left, [b, a])] {
+                            let mut row = json!({"hero_name":hero.name,"hero_rank":9,
+                                "level":10,"talent_count":9,"talent_stage":"level_up",
+                                "held_talents":format!("UltimatePower{branch}"),
+                                "offer_count":2,"offer_1":one,"offer_2":two});
+                            let read =
+                                |r: &serde_json::Value| ultimate(r.as_object().unwrap()).unwrap();
+                            let pair = read(&row).pair.unwrap();
+                            assert_eq!(pair.each_ref().map(|c| &c.name), expected.map(|t| &t.name));
+                            row["hero_rank"] = a.rank.into();
+                            let single = read(&row);
+                            assert!(single.pair.is_none());
+                            assert_eq!(single.detail, a.name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn wild_waltz_upgrades_respect_hero_rank() {
         let mut row = json!({"hero_name":"Juliet","hero_rank":6,"level":10,"talent_count":9,
             "held_talents":"Skill Controller Ultimate Power 1","talent_stage":"level_up",
@@ -1011,7 +1046,7 @@ mod tests {
         assert!(single.pair.is_none());
         row["hero_rank"] = json!(9);
         let pair = ultimate(row.as_object().unwrap()).unwrap().pair.unwrap();
-        assert_eq!(pair.map(|c| c.name), ["Flashy Ending", "Passion Dance"]);
+        assert_eq!(pair.map(|c| c.name), ["Passion Dance", "Flashy Ending"]);
     }
 
     #[test]
