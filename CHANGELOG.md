@@ -24,6 +24,7 @@
 
 - **Desktop + In-game** — Sun Wukong's verified inventory now carries through recognized Transfiguration forms without logging the same items as new pickups.
 - **Desktop** — Restored missing talent descriptions for Pied Piper and Kintarō.
+- **In-game** — Match interaction outcomes to a recent target even when the game sends local success to the hero. Discard conflicting or expired requests.
 - **Desktop** — Prevented chapter labels from overlapping or extending past the timeline.
 - **Desktop** — Corrected oversized text and missing build details in Steam Deck Game Mode when X11 applies display scaling.
 
