@@ -15,6 +15,9 @@ R.poi = {
     on_generated=function(cb) callback=cb; return true end,
     placed=function() return tiles, 3 end,
 }
+local handlers, request = {}
+R.on = function(k,cb) handlers[k] = cb end
+R.interact = {on=function(k,cb) assert(k == "request"); request=cb end}
 m.start()
 assert(status() == "armed")
 callback(42)
@@ -52,3 +55,30 @@ R.poi.placed = function() return tiles, 1 end
 callback(44)
 m.attach(row)
 assert(row.map_named_tiles == 2 and row.map_misses == 1 and row.map_reveal_events == 0)
+
+local function read()
+    local sample = {}
+    m.attach(sample)
+    return sample
+end
+local function event(name)
+    local e = {event="gameplay:" .. name}
+    m.observe(e, {dispatcher="0x0010"})
+    return e
+end
+event("CROWS_MAP_REVEAL")
+request{entity=12, dispatcher=16, pos={0.3,0,77}}
+assert(read().map_request_near_tile == 1 and read().map_request_label == 1)
+assert(event("LOCAL_INTERACTION_SUCCESS").prior_reveal_index == 1)
+assert(read().map_prior_reveal_matches == 1)
+handlers["gameplay:REVEAL_TELEPORTER"]{dispatcher="0x10"}
+assert(read().map_teleporter_reveal_label == 1 and not read().map_teleporter_activation)
+handlers["gameplay:BEHAVIOUR_TELEPORTER_ACTIVATION"]{dispatcher="0x20"}
+assert(read().map_teleporter_activation == 1 and read().map_teleporter_activation_label == 2)
+tiles[2] = {entity=888, pos={0.2,0,77}}
+callback(45)
+request{entity=13, dispatcher=16, pos={0.3,0,77}}
+assert(not read().map_request_near_tile and not read().map_teleporter_activation)
+assert(not event("LOCAL_INTERACTION_SUCCESS").prior_reveal_index)
+handlers["menu:enter"]()
+assert(not read().map_named_tiles and not read().map_request_label)
