@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Read party size and shard price modifiers from the scene. Solo locked chests can qualify for double rewards again, and the Chronicle distinguishes a party member going down from a solo down. Record shield amounts alongside the original status.
+
 - **Desktop + In-game** — Sun Wukong's verified inventory now carries through recognized Transfiguration forms without logging the same items as new pickups.
 - **Desktop** — Restored missing talent descriptions for Pied Piper and Kintarō.
 - **Desktop** — Prevented chapter labels from overlapping or extending past the timeline.

@@ -190,7 +190,14 @@ impl Run {
                 changes.push((Kind::Talent, format!("Transfiguration · {form}")));
             }
             for (field, label) in [
-                ("deathdoor_hero_count", "Entered Death’s Door"),
+                (
+                    "deathdoor_hero_count",
+                    if num(r, "hero_count") == Some(1) {
+                        "Entered Death’s Door"
+                    } else {
+                        "Party member entered Death’s Door"
+                    },
+                ),
                 ("hero_deaths", "Hero death"),
                 ("hero_revives", "Hero revived"),
                 ("altar_revives", "Altar revival"),
@@ -300,6 +307,7 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
                 | "hero_revives"
                 | "token_revives"
                 | "altar_revives"
+                | "hero_count"
                 | "deathdoor_hero_count"
                 | "recovered_event"
                 | "recovered_kind"
@@ -652,6 +660,18 @@ mod tests {
             .join("\n");
         std::fs::write(tmp.0.join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
+    }
+
+    #[test]
+    fn party_down_is_not_attributed_to_the_local_hero() {
+        let run = timed(&[
+            (0, json!({"hero_count":2,"deathdoor_hero_count":0})),
+            (1000, json!({"hero_count":2,"deathdoor_hero_count":1})),
+        ]);
+        assert_eq!(
+            run.marks.last().unwrap().label,
+            "Party member entered Death’s Door"
+        );
     }
 
     #[test]

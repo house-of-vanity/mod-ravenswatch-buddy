@@ -1,16 +1,22 @@
 package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
 local function zero() return 0 end
-local stats = {hero_count = 1, status_shield = 1, extra_mo_choice = 1, extra_skill_choice = -1, free_reroll = 0,
+local scene = {hero_count = 1, deathdoor_hero_count = 0, perma_death_hero_count = 0,
+    current_map_id = 12, random_seed = -44, dream_shard_costs_modifier = 0.9}
+local resolved = {}
+local stats = { status_shield = 1, extra_mo_choice = 1, extra_skill_choice = -1, free_reroll = 0,
     reduce_all_dream_shard_prices = 0.1, reduce_sandman_dream_shard_prices = 0.2,
-    dream_shard_costs_modifier = 0.9, crit_chance_secondary = 0.4, attack_power_basic = 0.2,
+    crit_chance_secondary = 0.4, attack_power_basic = 0.2,
     crit_chance_primary = 0, cooldown_reduction_dash = 0.8, life_on_hit_ultimate = 1}
 local playing = true
 local register, handlers = nil, {}
 package.loaded.rsmm = {
     log = function() end,
     debug = {observe = function(_, _, cb) register = cb; return true end},
-    on = function(name, cb) handlers[name] = cb end, game = {get = zero, cached = zero},
-    stat = {get = function(name) return stats[name] end, cached = zero},
+    on = function(name, cb) handlers[name] = cb end, game = {
+        get = function(k) resolved[k] = true; return scene[k] end,
+        cached = function(k) return resolved[k] and scene[k] end,
+    },
+    stat = {get = function(name) assert(scene[name] == nil); return stats[name] end, cached = zero},
     run = {playing = function() return playing end}, entity = {hero = function() return 1 end},
     hp = {get = zero, max = zero}, xp = {level = zero}, damage = {engine_totals = function() end},
     reroll = {get = zero}, shards = {get = zero},
@@ -21,6 +27,15 @@ assert(observers.meta().sdk_registration == "armed")
 collector.refresh_records()
 local row = collector.sample()
 for key, value in pairs(stats) do assert(row[key] == value, key) end
+for k, v in pairs(scene) do assert(row[k] == v, k) end
+for _, n in ipairs({0, -1, 1.5, 5}) do
+    scene.hero_count = n
+    row = collector.sample()
+    assert(not row.hero_count and not row.deathdoor_hero_count)
+end
+scene.hero_count, scene.deathdoor_hero_count, scene.perma_death_hero_count = 2, 1, 3
+row = collector.sample()
+assert(row.hero_count == 2 and row.deathdoor_hero_count == 1 and not row.perma_death_hero_count)
 stats.free_reroll = 1
 assert(collector.sample().free_reroll == 0)
 collector.refresh_records()
@@ -81,3 +96,13 @@ for status, debug_api in pairs({
     assert(sample.level == 0 and sample.crit_chance_secondary == 0.4)
     assert(sample.item_registrations == nil)
 end
+
+sdk.stat.keys.status_shield = {key=0x173fcd75, kind="int"}
+stats.status_shield = 1112014848
+sdk.entity.value = function(key) assert(key == 0x173fcd75); return 50 end
+collector.refresh_records()
+row = collector.sample()
+assert(row.status_shield == 1112014848 and row.shield_amount == 50)
+sdk.stat.keys.status_shield.kind, stats.status_shield = "f32", 0.6
+collector.refresh_records()
+assert(collector.sample().shield_amount == 0.6)
