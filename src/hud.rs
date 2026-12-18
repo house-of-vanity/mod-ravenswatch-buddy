@@ -788,6 +788,41 @@ mod tests {
     }
 
     #[test]
+    fn virtuoso_targets_never_replace_a_level_ten_upgrade() {
+        let mut row = serde_json::json!({"hero_name":"Pied Piper","hero_rank":9,"level":10,
+            "skill_menu":1,"talent_stage":"level_up","talent_count":9,
+            "held_talents":"Skill Controller Attack Move Speed | Skill Controller Ultimate Power 2",
+            "offer_count":2,"offer_source":"tier_inference",
+            "offer_1":"Skill Controller Ultimate 2 Explosion","offer_tier_1":0,
+            "offer_2":"Skill Controller Ultimate 2 Upgrade 2","offer_tier_2":0});
+        let read = |r: &serde_json::Value| Panel::for_row(r.as_object().unwrap()).unwrap();
+        let panel = read(&row);
+        assert_eq!(panel.wording().heading, "AVAILABLE");
+        assert_eq!(
+            panel.pair.unwrap().map(|c| c.name),
+            ["Vermin Massacre", "Rat King"]
+        );
+        for (field, invalid) in [
+            ("offer_2", serde_json::json!("Ultimate2Upgrade1")),
+            ("offer_2", serde_json::json!("Ultimate1Upgrade2")),
+            ("offer_2", serde_json::json!("Unknown")),
+            ("offer_count", 1.into()),
+            ("hero_rank", serde_json::Value::Null),
+            (
+                "held_talents",
+                serde_json::json!("AttackMoveSpeed|UltimatePower2|UltimatePower1"),
+            ),
+        ] {
+            let original = row[field].take();
+            row[field] = invalid;
+            let panel = read(&row);
+            assert!(panel.pair.is_none());
+            assert_eq!(panel.title, "Ultimate upgrade");
+            row[field] = original;
+        }
+    }
+
+    #[test]
     fn ultimate_cards_follow_offer_order_and_rank_without_ranking() {
         let mut row = serde_json::json!({"hero_name":"Juliet","hero_rank":6,"level":5,
             "skill_menu":1,"talent_stage":"ultimate","offer_count":2,
