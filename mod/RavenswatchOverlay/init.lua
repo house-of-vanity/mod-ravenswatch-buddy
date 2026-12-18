@@ -6,6 +6,7 @@ local combat = require "combat"
 local inventory = require "inventory"
 local encounters = require "encounters"
 local offers = require "offers"
+local rolls = require "rolls"
 local screens = require "screens"
 local placements = require "placements"
 local interactions = require "interactions"
@@ -271,7 +272,11 @@ R.schedule.every(publish_interval, function()
         placements.attach(snapshot)
         screens.attach(snapshot)
         melodies.attach(snapshot, publish_interval)
-        if screens.current() then offers.attach(snapshot, screens.current()) end
+        local menu = screens.current()
+        if menu then
+            offers.attach(snapshot, menu)
+            rolls.attach(snapshot, menu)
+        end
         for i, entry in ipairs(recent) do
             for key, value in pairs(entry) do
                 snapshot["choice_" .. i .. "_" .. key] = value

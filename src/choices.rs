@@ -140,6 +140,24 @@ fn describe(row: &coach::Row) -> Option<String> {
     if let Some(n) = number("rerolls") {
         parts.push(format!("stars {n}"));
     }
+    if matches!(kind, "talent" | "item_or_reward") {
+        if let Some(index) = number("roll_index").filter(|&n| n > 1) {
+            let mut change = format!("replacement {}", index - 1);
+            if let (Some(before), Some(after)) =
+                (number("roll_stars_before"), number("roll_stars_after"))
+            {
+                if before == after {
+                    change.push_str(" (Stars unchanged)");
+                } else {
+                    change.push_str(&format!(" (Stars {before} -> {after})"));
+                }
+            }
+            parts.push(change);
+        }
+        if let Some(cost) = number("roll_cost_probe").filter(|&n| n <= 2) {
+            parts.push(format!("reroll cost probe {cost}"));
+        }
+    }
     if let Some(names) = text("completed_melodies") {
         parts.push(format!("completed melodies  {names}"));
     }
@@ -393,6 +411,28 @@ mod tests {
         assert!(text.contains("pool  Mermaid Tears (100 base) + Dreamcatcher (100 base)"));
         assert!(text.contains("purchase 2  Mermaid Tears  84 shards"));
         assert!(text.contains("reduce_sandman_dream_shard_prices=0.2"));
+    }
+
+    #[test]
+    fn report_observed_star_changes_separately_from_cost_probes() {
+        let mut row = json!({"selection_serial":7, "selection_kind":"talent", "roll_index":2,
+            "roll_stars_before":3, "roll_stars_after":3, "roll_cost_probe":1});
+        let read = |r: &Value| describe(r.as_object().unwrap()).unwrap();
+        assert_eq!(
+            read(&row),
+            "#7 talent  replacement 1 (Stars unchanged)  reroll cost probe 1"
+        );
+        row["selection_kind"] = json!("item_or_reward");
+        row["roll_index"] = json!(3);
+        row["roll_stars_after"] = json!(1);
+        row["roll_cost_probe"] = json!(0);
+        assert_eq!(
+            read(&row),
+            "#7 item_or_reward  replacement 2 (Stars 3 -> 1)  reroll cost probe 0"
+        );
+        row["roll_stars_before"] = Value::Null;
+        row["roll_cost_probe"] = Value::Null;
+        assert_eq!(read(&row), "#7 item_or_reward  replacement 2");
     }
 
     #[test]
