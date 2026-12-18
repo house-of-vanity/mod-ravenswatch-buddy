@@ -1,4 +1,4 @@
-local handlers, timers, row = {}, {}, nil
+local handlers, timers, row, meta = {}, {}, nil, nil
 local interact
 local tier = 1
 local observe_tier, observed, grant
@@ -47,7 +47,7 @@ local R = {
     },
     overlay = {
         clear = function() row = nil end,
-        publish = function(spec) row = spec.rows[1] end,
+        publish = function(spec) row, meta = spec.rows[1], spec.meta end,
     },
 }
 package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
@@ -66,6 +66,8 @@ handlers.skill_selected({ seq = 13, skill_name = "Sniper" })
 handlers.object_proposed({ seq = 14, object_name = "Test", object_quality = 2 })
 handlers.object_selected({ seq = 15, object_name = "Test" })
 timers.publish()
+assert(meta.sdk_tier == "armed" and meta.sdk_grant == "armed" and type(meta.heartbeat) == "number")
+assert(not row.sdk_tier and not row.sdk_grant)
 assert(row.held_talents == "Virtuoso")
 assert(row.choice_1_skill_name == "Sniper" and row.choice_2_seq == 12)
 assert(row.choice_3_event == "skill_selected" and row.choice_4_object_quality == 2)

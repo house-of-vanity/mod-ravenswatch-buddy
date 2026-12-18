@@ -1,7 +1,6 @@
 -- Diagnostic only. Return catalog names and match methods, never raw addresses.
 local R = require "rsmm"
 local M = {}
-R.log("[buddy] identity probe", R.debug and R.debug.find_u32 and "SDK catalog" or "names only")
 
 local function matches(obj, value, limit)
     return R.debug.find_u32(obj, value & 0xffffffff,

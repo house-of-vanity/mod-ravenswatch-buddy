@@ -139,6 +139,9 @@ enum Command {
     },
     /// Print the current telemetry status and any fresh hero data.
     Inspect {
+        /// Explain SDK observer availability instead of printing the JSON snapshot.
+        #[arg(long)]
+        diagnostics: bool,
         #[arg(long)]
         state: Option<PathBuf>,
     },
@@ -393,11 +396,19 @@ fn run() -> Result<()> {
             choices.as_ref().map(|v| [v[0].as_str(), v[1].as_str()]),
         )?,
         Command::Advise { frame } => advisor::advise(&frame)?,
-        Command::Inspect { state } => {
-            println!(
-                "{}",
-                serde_json::to_string(&LiveProfile::default().sample(&state_path(state)?)?)?
-            )
+        Command::Inspect { state, diagnostics } => {
+            let path = state_path(state)?;
+            if diagnostics {
+                let now = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)?
+                    .as_secs_f64();
+                println!("{}", telemetry::diagnostics(&path, now)?);
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string(&LiveProfile::default().sample(&path)?)?
+                );
+            }
         }
         Command::Record {
             state,

@@ -1,4 +1,5 @@
 local R = require "rsmm"
+local observers = require "observers"
 local ids = require "item_ids"
 local identity = require "identity"
 local runtime = require "runtime_items"
@@ -96,32 +97,27 @@ end
 
 -- Inspect only while the SDK owns the argument. Keep the two identity
 -- sources separate until a recorded selection corroborates them.
-local grant_armed = false
-if R.debug and R.debug.observe then
-    local ok, armed = pcall(R.debug.observe, "Hero_GrantMagicalObject", "vppuup",
-        function(_, hero, def, count, duplicate)
-            if hero == nil or hero ~= R.entity.hero() then return end
-            local key = definitions[def]
-            local entry = { key = key, label = M.label(def), count = count % 65536, flag = duplicate % 256 }
-            grant_serial = grant_serial + 1
-            entry.serial = grant_serial
-            local screen = screens.current()
-            entry.screen = screen and screen.serial
-            local ok, kind, resource = pcall(runtime.owner_resource, def, M)
-            if ok then entry.kind, entry.resource = kind, resource end
-            local id = entry.resource
-            if id and known[id:lower()] == id and entry.count > 0 then
-                copies[id] = (copies[id] or 0) + entry.count
-            else
-                interrupted = "unresolved"
-            end
-            grants[#grants + 1] = entry
-            if #grants > 8 then table.remove(grants, 1) end
-            R.log("[buddy] grant", names[key] or "unknown", entry.count, entry.flag)
-        end)
-    grant_armed = ok and armed or false
-    R.log("[buddy] grant observer", grant_armed)
-end
+local grant_armed = observers.observe("grant", "Hero_GrantMagicalObject", "vppuup",
+    function(_, hero, def, count, duplicate)
+        if hero == nil or hero ~= R.entity.hero() then return end
+        local key = definitions[def]
+        local entry = { key = key, label = M.label(def), count = count % 65536, flag = duplicate % 256 }
+        grant_serial = grant_serial + 1
+        entry.serial = grant_serial
+        local screen = screens.current()
+        entry.screen = screen and screen.serial
+        local ok, kind, resource = pcall(runtime.owner_resource, def, M)
+        if ok then entry.kind, entry.resource = kind, resource end
+        local id = entry.resource
+        if id and known[id:lower()] == id and entry.count > 0 then
+            copies[id] = (copies[id] or 0) + entry.count
+        else
+            interrupted = "unresolved"
+        end
+        grants[#grants + 1] = entry
+        if #grants > 8 then table.remove(grants, 1) end
+        R.log("[buddy] grant", names[key] or "unknown", entry.count, entry.flag)
+    end)
 
 function M.catalog_id(lo, hi) return names[guid(lo, hi)] end
 function M.resource(entity) return identity.resource(entity, known) end
