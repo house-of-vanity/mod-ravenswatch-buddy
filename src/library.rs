@@ -176,6 +176,16 @@ impl Session {
             last: Row::new(),
         })
     }
+    fn close(&mut self, mut event: Event, watcher: &vault::Watcher) -> Result<()> {
+        if let Snapshot::Fresh(row) = &mut event.snapshot
+            && let Some(hash) = watcher.saved(continuity::id(&self.path).unwrap())
+        {
+            row.insert("recording_save".into(), hash.into());
+        }
+        writeln!(self.file, "{}", serde_json::to_string(&event)?)?;
+        Ok(())
+    }
+
     fn finish(self, root: &Path) -> Result<()> {
         self.file.sync_all()?;
         drop(self.file);
@@ -208,6 +218,7 @@ pub fn capture(state: &Path) -> Result<()> {
     eprintln!("Automatic run recording ready");
     let mut profile = LiveProfile::default();
     let mut active: Option<Session> = None;
+    let mut closing: Option<(Session, Event)> = None;
     let mut previous = None;
     let mut watcher = vault::Watcher::new(state);
     let mut last_seen = None;
@@ -227,6 +238,9 @@ pub fn capture(state: &Path) -> Result<()> {
             Snapshot::Fresh(r) => Some(r),
             _ => None,
         };
+        if let Some(row) = fresh.as_deref_mut() {
+            row.retain(|key, _| !key.starts_with("recording_"));
+        }
         let status = fresh
             .as_ref()
             .is_some_and(|r| r.contains_key("buddy_status"));
@@ -270,14 +284,29 @@ pub fn capture(state: &Path) -> Result<()> {
                 elapsed_ms: a.start.elapsed().as_millis() as u64,
                 snapshot: sample,
             };
-            writeln!(a.file, "{}", serde_json::to_string(&ev)?)?;
-            if let Snapshot::Fresh(row) = &mut ev.snapshot {
-                row.remove("recording_parent");
+            if status {
+                // Save & Quit can finish writing the profile after the menu appears.
+                if let Some((mut prior, event)) = closing.replace((active.take().unwrap(), ev)) {
+                    prior.close(event, &watcher)?;
+                    tx.send(prior)?;
+                }
+            } else {
+                writeln!(a.file, "{}", serde_json::to_string(&ev)?)?;
+                if let Snapshot::Fresh(row) = &mut ev.snapshot {
+                    row.retain(|key, _| !key.starts_with("recording_"));
+                }
+                previous = Some(ev.snapshot);
             }
-            previous = Some(ev.snapshot);
         }
         if let Err(e) = watcher.poll(&root, done) {
             eprintln!("Checkpoint: {e}");
+        }
+        if let Some((session, _)) = &closing
+            && (done || !watcher.waiting(continuity::id(&session.path).unwrap()))
+        {
+            let (mut session, event) = closing.take().unwrap();
+            session.close(event, &watcher)?;
+            tx.send(session)?;
         }
         if (done || status || last_seen.is_some_and(|t| t.elapsed() > Duration::from_secs(90)))
             && let Some(a) = active.take()
@@ -315,6 +344,61 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+
+    #[test]
+    fn late_save_pair_closes_the_correct_recording_without_a_backup() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        fs::create_dir(root.join("recordings")).unwrap();
+        let mut session = Session::new(root).unwrap();
+        let id = continuity::id(&session.path).unwrap();
+        let state = root.join("game/mods/Buddy/.rsmm_state");
+        let path = root.join("game/_Save/Profile_1.ob");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut watcher = vault::Watcher::new(&state);
+        let bytes = crate::inventory::test_profile();
+        let cp = crate::inventory::Checkpoint::parse(&bytes).unwrap();
+        let mut row = cp.summary();
+        row.insert("chapter".into(), 0.into());
+        row.insert("backup_enabled".into(), false.into());
+        watcher.begin(root, id, &mut row).unwrap();
+        watcher.observe(&row);
+        fs::write(&path, &bytes).unwrap();
+        let menu = serde_json::json!({"buddy_status":"ready"})
+            .as_object()
+            .unwrap()
+            .clone();
+        watcher.observe(&menu);
+        watcher.poll(root, false).unwrap();
+        assert!(watcher.waiting(id));
+
+        let mut next = cp.summary();
+        cp.mark_resume(&mut next);
+        watcher.begin(root, "next", &mut next).unwrap();
+        watcher.observe(&next);
+        fs::write(vault::companion(&path).unwrap(), &bytes).unwrap();
+        watcher.poll(root, true).unwrap();
+        assert!(!watcher.waiting(id));
+        assert!(!root.join("checkpoints").exists() && !root.join("continuation").exists());
+        session
+            .close(
+                Event {
+                    version: 1,
+                    elapsed_ms: 123,
+                    snapshot: Snapshot::Fresh(menu),
+                },
+                &watcher,
+            )
+            .unwrap();
+        let archive = session.path.with_extension("jsonl.zst");
+        session.finish(root).unwrap();
+        let event: Event = serde_json::from_reader(reader(&archive).unwrap()).unwrap();
+        let Snapshot::Fresh(status) = event.snapshot else {
+            panic!()
+        };
+        assert_eq!(status["recording_save"], next["recording_resume"]);
+        assert_eq!(event.elapsed_ms, 123);
     }
 
     #[test]

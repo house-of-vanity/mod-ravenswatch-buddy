@@ -307,6 +307,8 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
                 | "hero_unresolved"
                 | "combat_run"
                 | "recording_parent"
+                | "recording_resume"
+                | "recording_fork"
                 | "resume_level"
                 | "resume_chapter"
                 | "resume_shards"
@@ -458,6 +460,12 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
                     run.frames.pop();
                     run.marks.pop_if(|m| m.kind == Kind::Gap);
                 }
+                if status == "ready"
+                    && let Some(hash) = row.get("recording_save")
+                {
+                    run.frames.last_mut().unwrap().party[0]
+                        .insert("recording_save".into(), hash.clone());
+                }
                 let chapter = num(run.last(), "chapter");
                 run.result = match status {
                     "ready" if text(&row, "run_outcome") == "defeat" => "Defeat",
@@ -541,44 +549,76 @@ fn dependencies(path: &Path) -> [Option<FileStamp>; 2] {
     }
 }
 #[derive(Default)]
-pub struct Index(HashMap<PathBuf, Cached>, Option<Vec<Arc<Run>>>);
+pub struct Index {
+    files: HashMap<PathBuf, Cached>,
+    grouped: Option<Vec<Arc<Run>>>,
+    all_devices: bool,
+}
 impl Index {
+    pub fn new(all_devices: bool) -> Self {
+        Self {
+            all_devices,
+            ..Default::default()
+        }
+    }
+
     pub fn scan(&mut self, root: &Path) -> Result<Vec<Arc<Run>>> {
         let mut paths = Vec::new();
-        super::source::collect(root, 4, &mut paths)?;
-        let count = self.0.len();
-        self.0.retain(|p, _| paths.contains(p));
-        if self.0.len() != count {
-            self.1 = None;
+        if self.all_devices {
+            super::source::recordings(root, &mut paths);
+        } else {
+            super::source::collect(root, 4, &mut paths)?;
+        }
+        let count = self.files.len();
+        self.files.retain(|p, _| paths.contains(p));
+        if self.files.len() != count {
+            self.grouped = None;
         }
         for p in paths {
             let Ok(m) = p.metadata() else { continue };
             let time = m.modified()?;
             let stamp = (time, m.len());
             let deps = dependencies(&p);
-            if self.0.get(&p).is_some_and(|v| v.0 == stamp && v.1 == deps) {
+            if self
+                .files
+                .get(&p)
+                .is_some_and(|v| v.0 == stamp && v.1 == deps)
+            {
                 continue;
             }
-            self.1 = None;
+            self.grouped = None;
             match load(&p, time) {
-                Ok(records) => {
-                    self.0.insert(p, (stamp, deps, records));
+                Ok(mut records) => {
+                    if self.all_devices {
+                        // Hosts can use the same filename for unrelated sessions.
+                        let folder = p.strip_prefix(root)?.parent().unwrap().display();
+                        for run in &mut records {
+                            let run = Arc::make_mut(run);
+                            run.id = format!("{folder}/{}", run.id);
+                            run.parts[0].clone_from(&run.id);
+                        }
+                    }
+                    self.files.insert(p, (stamp, deps, records));
                 }
                 Err(_) => {
-                    self.0.remove(&p);
+                    self.files.remove(&p);
                 }
             }
         }
-        if let Some(list) = &self.1 {
+        if let Some(list) = &self.grouped {
             return Ok(list.clone());
         }
         let list = self
-            .0
+            .files
             .values()
             .flat_map(|v| v.2.iter().cloned())
             .collect::<Vec<_>>();
-        let list = chapters::group(list);
-        self.1 = Some(list.clone());
+        let list = if self.all_devices {
+            chapters::devices::group(list)
+        } else {
+            chapters::group(list)
+        };
+        self.grouped = Some(list.clone());
         Ok(list)
     }
 }

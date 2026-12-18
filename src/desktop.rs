@@ -40,7 +40,7 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
                 Err(e) => eprintln!("{e}"),
             }
         }
-        for r in Index::default().scan(&source.root)? {
+        for r in Index::new(source.all_devices).scan(&source.root)? {
             println!(
                 "{} {} {} {} {} frames, {} items, {} talents, {} markers",
                 r.id,
@@ -112,8 +112,10 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
     let (send, requests) = mpsc::channel();
     let (reply, receive) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut index = Index::default();
-        let preferences = if src.local || src.host.is_some() {
+        let mut index = Index::new(src.all_devices);
+        let preferences = if src.all_devices {
+            src.root.join("all-devices")
+        } else if src.local || src.host.is_some() {
             src.root.clone()
         } else {
             // Imported folders are read-only, including removable media.
@@ -131,7 +133,16 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
         let game = std::env::var_os("RW_BUDDY_GAME_DIR")
             .map(PathBuf::from)
             .or_else(|| src.host.as_ref().map(|_| src.root.join(".art")))
-            .or_else(|| state.as_ref()?.ancestors().nth(3).map(PathBuf::from));
+            .or_else(|| state.as_ref()?.ancestors().nth(3).map(PathBuf::from))
+            .or_else(|| {
+                if !src.all_devices {
+                    return None;
+                }
+                source::caches(&src.root)
+                    .into_iter()
+                    .map(|p| p.join(".art"))
+                    .find(|p| p.join("asset_map.json").is_file())
+            });
         if let Some(game) = game
             && let Ok(icons) = crate::hud::icons::Icons::load(&game)
         {
@@ -359,6 +370,7 @@ impl App {
     fn remember(&mut self) {
         let value = match &self.src.host {
             Some(host) => format!("ssh://{host}"),
+            None if self.src.all_devices => source::ALL_DEVICES.into(),
             None if self.src.local => String::new(),
             None => self.src.root.display().to_string(),
         };
@@ -373,6 +385,8 @@ impl App {
         self.address = if let Some(host) = &src.host {
             self.servers.add(host);
             host.clone()
+        } else if src.all_devices {
+            source::ALL_DEVICES.into()
         } else if src.local {
             String::new()
         } else {
@@ -509,6 +523,7 @@ mod tests {
                 root: tmp.0.clone(),
                 host: None,
                 local: true,
+                all_devices: false,
             },
             None,
             input::Controls::default(),

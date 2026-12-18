@@ -4,7 +4,7 @@ use super::{
     App, Request, Tab,
     input::Input,
     review::{self, Kind, Run, clock, hero, num, text},
-    source::Source,
+    source::{ALL_DEVICES, Source},
 };
 use crate::{coach::Row, combat, items};
 use eframe::egui::{Frame, *};
@@ -267,6 +267,8 @@ impl App {
                             let updating = self.pending != 0 && !offline;
                             let label = if updating {
                                 "Updating…".to_owned()
+                            } else if self.src.all_devices {
+                                "Local + cached".into()
                             } else {
                                 self.connection.label()
                             };
@@ -293,7 +295,9 @@ impl App {
             });
     }
     fn server_picker(&mut self, ui: &mut Ui) {
-        let current = self.src.host.as_deref().unwrap_or(if self.src.local {
+        let current = self.src.host.as_deref().unwrap_or(if self.src.all_devices {
+            "All Devices"
+        } else if self.src.local {
             "Remote Hosts"
         } else {
             "Local folder"
@@ -306,6 +310,14 @@ impl App {
             .truncate()
             .show_ui(ui, |ui| {
                 ui.set_min_width(170.);
+                if ui
+                    .selectable_label(self.src.all_devices, "All Devices")
+                    .on_hover_text("Local and cached recordings. Open a server to sync it.")
+                    .clicked()
+                {
+                    selected = Some(ALL_DEVICES.to_owned());
+                }
+                ui.separator();
                 ui.label(RichText::new("Remote Hosts").color(GOLD));
                 for host in &self.servers.0 {
                     if ui
@@ -691,7 +703,11 @@ impl App {
                 .min_size(vec2(34., 32.));
                 if ui
                     .add(favorite)
-                    .on_hover_text("Favorite · protected from cleanup")
+                    .on_hover_text(if self.src.all_devices {
+                        "Viewer favorite for All Devices"
+                    } else {
+                        "Favorite · protected from cleanup"
+                    })
                     .clicked()
                     || input.star
                 {
