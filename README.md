@@ -28,14 +28,16 @@ The overlay appears above the minimap during gameplay. Buddy reads icons from th
 
 1. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) (RSMM) to set up a profile, then close both. The viewer works on its own.
 2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe` from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases). Choose the viewer (default), overlay or both. Setup runs as the current user and includes its own Python runtime for the overlay.
-3. Confirm the game folder and **active RSMM profile**. Setup imports Buddy, applies all enabled mods in that profile and checks the shared loader. If Doctor reports an incompatible game build, update the game and RSMM before retrying. You can still install just the viewer.
+3. Confirm the game folder and **active RSMM profile**. Setup applies all enabled mods in that profile and checks the shared loader. If RSMM's local data is out of date, Setup asks RSMM for an update matching your game. If no match is available, install just the viewer or update the game and RSMM before retrying.
 4. Open **Ravenswatch with Buddy** from Start to play and record. The shortcut launches the game or attaches to a running copy that already has the mod loaded. Use windowed or borderless mode. The panel hides when you switch away and the recorder stops when the game closes.
 
 The Windows launcher uses standard telemetry and leaves Steam launch options alone. The Windows package omits experimental marker tracing, reroll tracking and Sandman slot diagnostics that require SDK-private functions. On restricted loaders, randomized talent and chest suggestions may be unavailable. Check `%LOCALAPPDATA%\ravenswatch-overlay\launch.log` if no panel appears. Buddy uses DejaVu Sans when installed, then Segoe UI. Set `RW_BUDDY_FONT` to override the body font.
 
 Setup looks in Steam libraries and `%APPDATA%\rsmm\mods\profiles`. For custom paths set `RW_BUDDY_GAME_DIR`, `RSMM_MODS_DIR` and `RSMM_CLI` (absolute path to `rsmm.exe`). For unattended installation use `/VERYSILENT /COMPONENTS="viewer,overlay" /GAME="..." /PROFILE="..."` with the game and active profile folders.
 
-Run Setup again to update. To remove the overlay or switch profiles, close the game and RSMM and uninstall Buddy in **Settings → Apps** first. Keep RSMM available for removal. Saves, recordings, mod settings and the shared loader stay in place. Save restoration requires Linux.
+Run Setup again to update or to restore files after a vanilla launch. To remove the overlay or switch profiles, close the game and RSMM and uninstall Buddy in **Settings → Apps** first. Keep RSMM available for removal. Saves, recordings, mod settings and the shared loader stay in place. Save restoration requires Linux.
+
+RSMM can disable public matchmaking while gameplay mods are active. See the [Windows build and troubleshooting notes](packaging/windows/README.md) for version checks, launch logs and instructions for testing on a current game build.
 
 ## Browse runs
 
@@ -71,6 +73,6 @@ Run and backup retention default to **Unlimited**. In the mod settings, choose 5
 
 Use stable Rust, Python 3 and a C compiler. Run `bash package.sh` on x86-64 Linux or `bash package.sh --macos` on macOS with Xcode command line tools. The Mac build installs pinned DMG tools in a Python virtual environment under `target/`.
 
-On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and overlay. The script verifies pinned Inno Setup and embedded Python downloads. On a machine without an existing Buddy installation, run `pwsh -NoProfile -File tests/test-setup.ps1` from Git Bash to exercise all three installation modes, update, rollback and removal against a temporary game and test RSMM CLI.
+On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and overlay. The script verifies pinned Inno Setup and embedded Python downloads. Follow the [Windows test instructions](packaging/windows/README.md#build-and-test) to exercise Setup, capture a sample run and check the mod against RSMM.
 
 All builds write the package and SHA-256 checksum to `target/`. Run `ravenswatch-buddy --help` for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.
