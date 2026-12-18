@@ -69,3 +69,99 @@ pub(super) fn purchase(before: &Row, after: &Row) -> Option<(&'static str, u16)>
     }
     Some((item.name.as_deref()?, spent as u16))
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    fn history(rows: &[Value]) -> String {
+        let input = rows
+            .iter()
+            .enumerate()
+            .map(|(i, data)| {
+                json!({"version":1,"elapsed_ms":i*1000,"snapshot":{"status":"fresh","data":data}})
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut output = Vec::new();
+        crate::history::run(input.as_bytes(), &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    }
+
+    fn mirror() -> Value {
+        json!({"hero_name":"Pied Piper", "chapter":2, "selection_kind":"mirror",
+            "selection_screen":"MagicMirrorMenu","selection_serial":887,
+            "shards":716.5,"item_registrations":11,"grant_8_serial":35,
+            "reduce_all_dream_shard_prices":0.6561,"dream_shard_costs_modifier":0})
+    }
+
+    fn grant(row: &Value, id: &str, balance: f64) -> Value {
+        let mut next = row.clone();
+        next["grant_8_serial"] = json!(row["grant_8_serial"].as_u64().unwrap() + 1);
+        next["item_registrations"] = json!(row["item_registrations"].as_u64().unwrap() + 1);
+        next["grant_8_kind"] = json!("oCDtEntityCpntMagicalObject");
+        next["grant_8_count"] = json!(1);
+        next["grant_8_resource"] = json!(id);
+        next["grant_8_screen_serial"] = row["selection_serial"].clone();
+        next["shards"] = json!(balance);
+        next
+    }
+
+    #[test]
+    fn final_purchase_can_be_published_after_the_mirror_closed() {
+        let start = mirror();
+        let first = grant(&start, "Gain_Armor_From_Talents_Rarity", 618.5);
+        let mut last = grant(&first, "Reduce_Secondary_CD", 454.5);
+        for key in ["selection_screen", "selection_kind", "selection_serial"] {
+            last.as_object_mut().unwrap().remove(key);
+        }
+        assert!(history(&[first.clone(), last.clone()]).is_empty());
+        last["choice_1_event"] = json!("ui:close");
+        last["choice_1_class"] = json!("MagicMirrorMenu");
+        last["choice_1_screen_serial"] = json!(887);
+        assert_eq!(
+            history(&[start, first, last.clone(), last]),
+            concat!(
+                "00:01  Mirror  Dragon Hide  98 shards (balance change)\n",
+                "00:02  Mirror  Raven Beak  164 shards (balance change)\n"
+            )
+        );
+    }
+
+    #[test]
+    fn dreamcatcher_discounts_the_following_purchase() {
+        let mut start = mirror();
+        start["shards"] = json!(229);
+        start["reduce_all_dream_shard_prices"] = json!(0.9);
+        let mut first = grant(&start, "Reduce_All_DS_Price", 139.);
+        first["reduce_all_dream_shard_prices"] = json!(0.81);
+        let last = grant(&first, "Damage_Attack", 17.);
+        let text = history(&[start, first.clone(), first, last]);
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.contains("Dreamcatcher  90 shards"));
+        assert!(text.contains("Ace of Spades Card  122 shards"));
+    }
+
+    #[test]
+    fn reject_combined_or_unrelated_changes() {
+        let start = mirror();
+        for (key, value) in [
+            ("selection_blocked", json!(true)),
+            ("selection_serial", json!(888)),
+            ("selection_kind", json!("shop")),
+            ("chapter", json!(1)),
+            ("hero_name", json!("Melusine")),
+            ("item_registrations", json!(13)),
+            ("grant_8_id", json!("Reduce_Secondary_CD")),
+            ("grant_8_count", json!(2)),
+            ("grant_8_serial", json!(37)),
+            ("grant_8_screen_serial", json!(886)),
+            ("shards", json!(617.5)),
+        ] {
+            let mut end = grant(&start, "Gain_Armor_From_Talents_Rarity", 618.5);
+            end[key] = value;
+            assert!(history(&[start.clone(), end]).is_empty(), "{key}");
+        }
+    }
+}
