@@ -49,6 +49,12 @@ fn number(row: &Row, key: &str) -> Option<u64> {
 }
 
 fn cards(row: &Row) -> Vec<String> {
+    if let Some(offers) = items::shop_offers(row) {
+        return offers
+            .into_iter()
+            .map(|id| items::name(id).to_owned())
+            .collect();
+    }
     if number(row, "skill_menu") == Some(1) {
         let (prefix, count) = if let Some(count) = number(row, "offer_count") {
             ("offer", count)

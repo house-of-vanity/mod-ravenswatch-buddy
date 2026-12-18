@@ -270,7 +270,12 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
         heroes::annotate(&mut row);
     }
     let others = row.remove("party_rows");
-    let offers = if row.contains_key("offer_count") || row.contains_key("candidate_count") {
+    let offers = if let Some(shop) = items::shop_offers(&row) {
+        shop.into_iter()
+            .map(items::name)
+            .collect::<Vec<_>>()
+            .join(" / ")
+    } else if row.contains_key("offer_count") || row.contains_key("candidate_count") {
         crate::choices::talent_cards(&row)
     } else if num(&row, "shop") != Some(1)
         && let Some(ids) = crate::item_coach::verified_ids(&row)
@@ -660,6 +665,20 @@ mod tests {
             .join("\n");
         std::fs::write(tmp.0.join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
+    }
+
+    #[test]
+    fn shop_review_excludes_sold_and_hidden_items() {
+        let row = json!({"shop":1,"selection_screen":"SandmanMenu","selection_kind":"shop",
+            "hero_name":"Pied Piper","hero_count":1,"hp":100,"max_hp":100,"shards":48,
+            "shop_slots_status":"sampled","shop_slots_matched":6,"stock_probe":"Extra_MO_Choice",
+            "shop_slots":concat!("Damage_Attack=1|Power_Up_Sandman_Minor_Reroll=0|Damage_Power=1|",
+                "Reduce_All_DS_Price=1|Damage_Special=1|Dash_Gain_Charge=1"),
+            "inventory_status":"reconciled","item_stacks":{},"dream_shard_costs_modifier":1,
+            "reduce_all_dream_shard_prices":0.9,"reduce_sandman_dream_shard_prices":1});
+        let frame = snapshot(row.as_object().unwrap().clone(), 0);
+        assert_eq!(frame.offers, "Star Fragment");
+        assert!(frame.advice.contains("~45 shards · 3 left"));
     }
 
     #[test]

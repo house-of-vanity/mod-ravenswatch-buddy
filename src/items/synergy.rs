@@ -4,7 +4,7 @@ use crate::coach::item;
 // Use one contextual score per offer. Keep conversions ahead of general
 // benefits so the explanation describes what the player actually receives.
 impl Build<'_> {
-    fn has(&self, id: &str) -> bool {
+    pub(super) fn has(&self, id: &str) -> bool {
         item(self.row, id)
             || self
                 .stacks
@@ -13,7 +13,7 @@ impl Build<'_> {
                 .is_some_and(|n| n > 0)
     }
 
-    fn set(&self, id: &str) -> bool {
+    pub(super) fn set(&self, id: &str) -> bool {
         complete(self.row, id)
     }
 

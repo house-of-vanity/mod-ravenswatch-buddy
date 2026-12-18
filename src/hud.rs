@@ -85,6 +85,9 @@ fn item_rarity(id: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn rarities(row: &Row) -> Vec<(&'static str, &'static str)> {
+    if let Some(offers) = crate::items::shop_offers(row) {
+        return offers.into_iter().filter_map(item_rarity).collect();
+    }
     if row.get("skill_menu").and_then(|v| v.as_u64()) == Some(1) {
         let prefix = if row.contains_key("offer_count") {
             "offer"

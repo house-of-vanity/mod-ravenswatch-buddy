@@ -1,8 +1,10 @@
 mod cards;
+mod economy;
 mod synergy;
 use crate::inventory::{Catalog, Item};
 use crate::melodies::Melody;
 use crate::{Result, coach::Row};
+pub(crate) use economy::{balance, sandman, shop_offers, slots};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -113,19 +115,22 @@ pub fn shop_price(id: &str) -> Option<u16> {
     }
 }
 
+pub(crate) fn global_price_factor(row: &Row) -> Option<f64> {
+    // Older collectors reported zero. The scene reports one at normal prices.
+    let scene = row.get("dream_shard_costs_modifier")?.as_f64()?;
+    let all = row.get("reduce_all_dream_shard_prices")?.as_f64()?;
+    ((scene == 0. || scene == 1.) && all > 0. && all <= 1.).then_some(all)
+}
+
 // Limit estimates to a single observed multiplier until stacking is verified.
 pub fn estimated_price(row: &Row, base: u16) -> Option<u16> {
-    let factor = |key| row.get(key).and_then(|v| v.as_f64());
-    let all = factor("reduce_all_dream_shard_prices")?;
-    let shop = factor("reduce_sandman_dream_shard_prices")?;
-    if factor("dream_shard_costs_modifier")? != 0.0 || (all != 1.0 && shop != 1.0) {
+    let all = global_price_factor(row)?;
+    let shop = row.get("reduce_sandman_dream_shard_prices")?.as_f64()?;
+    if shop <= 0. || shop > 1. || (all != 1.0 && shop != 1.0) {
         return None;
     }
-    let multiplier = all * shop;
-    if !(0.0 < multiplier && multiplier <= 1.0) {
-        return None;
-    }
-    Some((f64::from(base) * multiplier).round() as u16)
+    let cost = (f64::from(base) * all * shop).round() as u16;
+    (cost > 0).then_some(cost)
 }
 
 pub fn purchase_base(id: &str, quality: Option<&str>) -> Option<u16> {
@@ -823,6 +828,11 @@ impl<'a> Build<'a> {
             }
         }
         let mut contextual = false;
+        if let Some((score, why)) = self.shard_value(id) {
+            points = score;
+            explanation = why;
+            contextual = true;
+        }
         if let Some((score, why)) = self.damage_reward(id) {
             points = score;
             explanation = why;
@@ -1105,6 +1115,8 @@ mod tests {
         r["reduce_all_dream_shard_prices"] = json!(1);
         assert_eq!(estimated_price(r.as_object().unwrap(), 150), Some(135));
         r["dream_shard_costs_modifier"] = json!(1);
+        assert_eq!(estimated_price(r.as_object().unwrap(), 250), Some(225));
+        r["dream_shard_costs_modifier"] = json!(1.25);
         assert!(estimated_price(r.as_object().unwrap(), 150).is_none());
         assert!(estimated_price(&Row::new(), 150).is_none());
     }

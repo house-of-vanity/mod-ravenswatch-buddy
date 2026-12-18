@@ -82,21 +82,15 @@ fn legacy_menu(row: &coach::Row) -> Option<(u64, &'static str)> {
 }
 
 fn sandman_slots(raw: &str) -> Option<String> {
-    let names = raw
-        .split('|')
-        .map(|pair| {
-            let (id, sold) = pair.split_once('=')?;
-            if id.is_empty() {
-                return None;
-            }
-            match sold {
-                "0" => Some(items::name(id).to_owned()),
-                "1" => Some(format!("{} (sold)", items::name(id))),
-                _ => None,
-            }
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (names.len() == 6).then(|| names.join(" / "))
+    let names = items::slots(raw)?.map(|(id, sold)| {
+        let name = items::name(id);
+        if sold {
+            format!("{name} (sold)")
+        } else {
+            name.to_owned()
+        }
+    });
+    Some(names.join(" / "))
 }
 
 fn describe(row: &coach::Row) -> Option<String> {
@@ -136,6 +130,11 @@ fn describe(row: &coach::Row) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" / ");
         parts.push(format!("previously bought  {names}"));
+    }
+    if matches!(kind, "shop" | "mirror" | "item_or_reward")
+        && let Some(n) = items::balance(row)
+    {
+        parts.push(format!("balance {n} shards"));
     }
     if let Some(n) = number("rerolls") {
         parts.push(format!("stars {n}"));
