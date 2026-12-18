@@ -59,15 +59,14 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
     let icon = include_bytes!("../data/app-icon-macos.png");
     #[cfg(not(target_os = "macos"))]
     let icon = include_bytes!("../data/app-icon.png");
+    let game_mode = std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some()
+        && std::env::var_os("RW_BUDDY_WINDOWED").is_none();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(eframe::icon_data::from_png_bytes(icon)?)
             .with_inner_size([1260., 800.])
             .with_min_inner_size([760., 520.])
-            .with_fullscreen(
-                std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some()
-                    && std::env::var_os("RW_BUDDY_WINDOWED").is_none(),
-            ),
+            .with_fullscreen(game_mode),
         renderer: eframe::Renderer::Glow,
         run_and_return: false,
         ..Default::default()
@@ -84,6 +83,7 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
         Box::new(move |cc| {
             Ok(Box::new(App::new(
                 &cc.egui_ctx,
+                game_mode,
                 source,
                 value,
                 controls,
@@ -288,6 +288,7 @@ impl Connection {
 }
 
 struct App {
+    game_mode: bool,
     src: Source,
     address: String,
     servers: source::Servers,
@@ -320,6 +321,7 @@ struct App {
 impl App {
     fn new(
         ctx: &egui::Context,
+        game_mode: bool,
         src: Source,
         value: Option<String>,
         controls: input::Controls,
@@ -337,6 +339,7 @@ impl App {
             servers.add(host);
         }
         Self {
+            game_mode,
             address: src.host.clone().or(value).unwrap_or_default(),
             servers,
             focus_address: false,
@@ -478,15 +481,25 @@ fn viewer_zoom(size: egui::Vec2) -> f32 {
     (size.x / 1570.).min(size.y / 885.).clamp(handheld, 3.)
 }
 
+fn apply_viewer_zoom(ctx: &egui::Context, game_mode: bool) {
+    // Gamescope's reported monitor size can make X11 apply a second DPI scale.
+    // Fit the physical framebuffer there, preserving desktop DPI elsewhere.
+    let native = if game_mode {
+        ctx.native_pixels_per_point().unwrap_or(1.)
+    } else {
+        1.
+    };
+    let size = ctx.content_rect().size() * (ctx.zoom_factor() * native);
+    let zoom = viewer_zoom(size) / native;
+    if (ctx.zoom_factor() - zoom).abs() > 0.02 {
+        ctx.set_zoom_factor(zoom);
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        // Game Mode gives an unscaled 4K surface even on a TV across the room.
         if cfg!(target_os = "linux") {
-            let native_size = ctx.content_rect().size() * ctx.zoom_factor();
-            let scale = viewer_zoom(native_size);
-            if (ctx.zoom_factor() - scale).abs() > 0.02 {
-                ctx.set_zoom_factor(scale);
-            }
+            apply_viewer_zoom(ctx, self.game_mode);
         }
         self.refresh();
         if self.restoring {
@@ -531,10 +544,39 @@ mod tests {
     }
 
     #[test]
+    fn gamescope_fits_physical_pixels_even_with_scaled_x11() {
+        let screen = egui::vec2(1280., 800.);
+        for (game_mode, native, expected) in [
+            (true, 26. / 12., egui::vec2(1200., 750.)),
+            (true, 1., egui::vec2(1200., 750.)),
+            (false, 2., egui::vec2(640., 400.)),
+        ] {
+            let ctx = egui::Context::default();
+            for pass in 0..3 {
+                let mut input = egui::RawInput::default();
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(native);
+                let size = screen / (native * ctx.zoom_factor());
+                input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+                let _ = ctx.run(input, |ctx| {
+                    apply_viewer_zoom(ctx, game_mode);
+                    if pass > 0 {
+                        assert!((ctx.content_rect().size() - expected).length() < 0.1);
+                    }
+                });
+            }
+        }
+    }
+
+    #[test]
     fn offline_retries_quietly_and_resumes_normal_sync() {
         let tmp = library::tests::Temp::new();
         let mut app = App::new(
             &egui::Context::default(),
+            false,
             Source {
                 root: tmp.0.clone(),
                 host: None,
