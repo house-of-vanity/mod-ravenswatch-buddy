@@ -29,7 +29,7 @@ impl App {
             .and_then(Value::as_f64)
             .and_then(|raw| combat::game_total(raw, total))
             .unwrap_or(total);
-        paper().show(ui, |ui| {
+        paper(ui.ctx()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let label = if saved.is_none() && text(row, "grant_history") == "resumed" {
                     "Since resume"
@@ -147,11 +147,13 @@ impl App {
         }
         ui.columns(2, |cells| {
             for (group, entries) in groups.iter().enumerate() {
-                paper().show(&mut cells[group], |ui| {
+                paper(cells[group].ctx()).show(&mut cells[group], |ui| {
                     section(
                         ui,
                         if group == 0 {
                             "Talents"
+                        } else if ui.available_width() < 165. {
+                            "Objects"
                         } else {
                             "Magical Objects"
                         },

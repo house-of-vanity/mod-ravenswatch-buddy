@@ -472,14 +472,18 @@ impl App {
         }
     }
 }
+fn viewer_zoom(size: egui::Vec2) -> f32 {
+    // Handheld layouts can trade some whitespace for larger text.
+    let handheld = (size.x / 1200.).min(size.y / 675.).clamp(1., 1.08);
+    (size.x / 1570.).min(size.y / 885.).clamp(handheld, 3.)
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         // Game Mode gives an unscaled 4K surface even on a TV across the room.
         if cfg!(target_os = "linux") {
             let native_size = ctx.content_rect().size() * ctx.zoom_factor();
-            let scale = (native_size.x / 1570.)
-                .min(native_size.y / 885.)
-                .clamp(1., 3.);
+            let scale = viewer_zoom(native_size);
             if (ctx.zoom_factor() - scale).abs() > 0.02 {
                 ctx.set_zoom_factor(scale);
             }
@@ -513,6 +517,18 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handheld_zoom_retains_room_for_the_build_and_chronicle() {
+        for height in [720., 800.] {
+            let size = egui::vec2(1280., height);
+            let scale = viewer_zoom(size);
+            assert!(scale > 1.);
+            assert!(size.x / scale >= 1199. && size.y / scale >= 674.);
+        }
+        assert_eq!(viewer_zoom(egui::vec2(760., 520.)), 1.);
+        assert_eq!(viewer_zoom(egui::vec2(3840., 2160.)), 2160. / 885.);
+    }
 
     #[test]
     fn offline_retries_quietly_and_resumes_normal_sync() {

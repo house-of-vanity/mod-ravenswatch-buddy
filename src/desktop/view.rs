@@ -42,10 +42,14 @@ fn input_box(ui: &mut Ui, value: &mut String, hint: &str, reserve: f32) -> Respo
     )
 }
 
-fn paper() -> Frame {
+fn compact(ctx: &Context) -> bool {
+    ctx.content_rect().height() < 840.
+}
+
+fn paper(ctx: &Context) -> Frame {
     Frame::new()
         .fill(PANEL)
-        .inner_margin(14)
+        .inner_margin(Margin::symmetric(14, if compact(ctx) { 8 } else { 14 }))
         .stroke(Stroke::new(1_f32, EDGE))
         .corner_radius(3)
 }
@@ -222,7 +226,7 @@ impl App {
             .frame(
                 Frame::new()
                     .fill(INK)
-                    .inner_margin(Margin::symmetric(19, 10)),
+                    .inner_margin(Margin::symmetric(19, if compact(ctx) { 4 } else { 10 })),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -359,7 +363,11 @@ impl App {
 
     fn list(&mut self, ctx: &Context, input: &Input) -> Option<Arc<Run>> {
         let mut pick = None;
-        let w = (ctx.content_rect().width() * 0.209).clamp(232., 284.);
+        let w = if compact(ctx) {
+            232.
+        } else {
+            (ctx.content_rect().width() * 0.209).clamp(232., 284.)
+        };
         SidePanel::left("library")
             .resizable(false)
             .exact_width(w)
@@ -584,8 +592,13 @@ impl App {
             };
             self.follow = false;
         }
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 51.), Sense::click_and_drag());
+        let (rect, resp) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                if compact(ui.ctx()) { 40. } else { 51. },
+            ),
+            Sense::click_and_drag(),
+        );
         let bar = rect.shrink2(vec2(7., 0.));
         let x = |ms| bar.left() + bar.width() * (ms as f32 / end as f32);
         let y = bar.center().y + 6.;
@@ -599,26 +612,10 @@ impl App {
                 Stroke::new(5_f32, Color32::from_gray(75)),
             );
         }
-        let mut label_x = f32::NEG_INFINITY;
+        let mut label_end = f32::NEG_INFINITY;
         let mut chapter_hover = None;
         for m in &r.marks {
             let pos = pos2(x(m.ms), y);
-            if m.kind == Kind::Chapter && pos.x > label_x + 88. && pos.x < bar.right() - 78. {
-                let label = p.text(
-                    pos2(pos.x, bar.top()),
-                    Align2::LEFT_TOP,
-                    &m.label,
-                    face(14.),
-                    GOLD,
-                );
-                if resp
-                    .hover_pos()
-                    .is_some_and(|pt| label.expand(2.).contains(pt))
-                {
-                    chapter_hover = Some(m);
-                }
-                label_x = pos.x;
-            }
             if matches!(
                 m.kind,
                 Kind::Level | Kind::Chapter | Kind::Result | Kind::Loss
@@ -626,6 +623,21 @@ impl App {
                 diamond(p, pos, 5., pin(m.kind), BG);
             } else {
                 p.circle_filled(pos, 3., pin(m.kind));
+            }
+            if m.kind == Kind::Chapter && pos.x > label_end + 8. {
+                let galley = p.layout_no_wrap(m.label.clone(), face(14.), GOLD);
+                let label = Rect::from_min_size(pos2(pos.x, bar.top()), galley.size());
+                if label.right() > bar.right() {
+                    continue;
+                }
+                p.galley(label.min, galley, GOLD);
+                if resp
+                    .hover_pos()
+                    .is_some_and(|pt| label.expand(2.).contains(pt))
+                {
+                    chapter_hover = Some(m);
+                }
+                label_end = label.right();
             }
         }
         if let Some(pos) = resp.interact_pointer_pos().or_else(|| resp.hover_pos()) {
@@ -732,7 +744,7 @@ impl App {
         }
         ui.add_space(5.);
         if !saved {
-            paper().show(ui, |ui| self.timeline(ui, r, input));
+            paper(ui.ctx()).show(ui, |ui| self.timeline(ui, r, input));
         }
         let frame = r.at(self.cursor);
         if frame.party.len() > 1 {
@@ -767,13 +779,16 @@ impl App {
         if let Some(right) = sidebar {
             left.max.x = right.left() - 10.;
             ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
-                self.events(ui, r, input.scroll)
+                self.events(ui, r, input, true)
             });
         }
         ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
             let details = |ui: &mut Ui| {
-                    if saved && input.scroll != 0. {
+                    if !side && input.scroll != 0. {
                         ui.scroll_with_delta(vec2(0., input.scroll));
+                    }
+                    if input.back || input.accept || (side && input.step != 0) {
+                        ui.scroll_to_cursor(Some(Align::TOP));
                     }
                     if r.result == "Recovered" {
                         ui.label(small(match r.timing {
@@ -793,7 +808,7 @@ impl App {
                     if self.player == 0 {
                         stats(ui, row);
                         if !frame.offers.is_empty() {
-                            paper().show(ui, |ui| {
+                            paper(ui.ctx()).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(title("Offered", 17.).color(GOLD));
@@ -815,7 +830,7 @@ impl App {
                     }
                     self.damage(ui, row);
                     self.build(ui, row, input);
-                    if !side && !saved { self.events(ui, r, input.scroll); }
+                    if !side && !saved { self.events(ui, r, input, false); }
             };
             ScrollArea::vertical()
                 .id_salt(scroll_id)
@@ -824,8 +839,8 @@ impl App {
         });
     }
 
-    fn events(&mut self, ui: &mut Ui, r: &Run, scroll: f32) {
-        paper().show(ui, |ui| {
+    fn events(&mut self, ui: &mut Ui, r: &Run, input: &Input, sidebar: bool) {
+        paper(ui.ctx()).show(ui, |ui| {
             section(ui, "Chronicle", Some(r.marks.len()));
             let index = r.marks.partition_point(|m| m.ms <= self.cursor);
             let id = ui.id().with(("chronicle", &r.id, r.offset));
@@ -834,56 +849,60 @@ impl App {
                 d.insert_temp(id, index);
                 old != Some(index)
             });
-            let height = ui.available_height().clamp(100., 4096.);
-            ScrollArea::vertical()
-                .id_salt(id)
-                .max_height(height)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if scroll != 0. {
-                        ui.scroll_with_delta(vec2(0., scroll));
+            let follow = if sidebar { changed } else { input.step != 0 };
+            let mut rows = |ui: &mut Ui| {
+                if sidebar && input.scroll != 0. {
+                    ui.scroll_with_delta(vec2(0., input.scroll));
+                }
+                ui.spacing_mut().item_spacing.y = 0.;
+                for (i, m) in r.marks.iter().enumerate() {
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::click());
+                    let p = ui.painter();
+                    if input.scroll == 0. && follow && i + 1 == index.max(1) {
+                        response.scroll_to_me(Some(Align::Center));
                     }
-                    ui.spacing_mut().item_spacing.y = 0.;
-                    for (i, m) in r.marks.iter().enumerate() {
-                        let (rect, response) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::click());
-                        let p = ui.painter();
-                        if scroll == 0. && changed && i + 1 == index.max(1) {
-                            response.scroll_to_me(Some(Align::Center));
-                        }
-                        if response.hovered() || i + 1 == index {
-                            p.rect_filled(rect, 2., EDGE);
-                        }
-                        let c = rect.left_center() + vec2(6., 0.);
-                        p.vline(c.x, rect.y_range(), Stroke::new(1_f32, EDGE));
-                        diamond(p, c, 4., pin(m.kind), pin(m.kind));
-                        p.text(
-                            c + vec2(10., 0.),
-                            Align2::LEFT_CENTER,
-                            clock(m.ms),
-                            FontId::monospace(11.),
-                            DUST,
-                        );
-                        let mut job = text::LayoutJob::simple_singleline(
-                            m.label.clone(),
-                            FontId::proportional(12.),
-                            if i >= index { DUST } else { PAPER },
-                        );
-                        job.wrap.max_rows = 1;
-                        job.wrap.break_anywhere = true;
-                        job.wrap.max_width = (rect.width() - 66.).max(20.);
-                        let galley = p.layout_job(job);
-                        p.galley(
-                            rect.left_center() + vec2(63., -galley.size().y / 2.),
-                            galley,
-                            PAPER,
-                        );
-                        if response.clicked() {
-                            self.cursor = m.ms;
-                            self.follow = false;
-                        }
+                    if response.hovered() || i + 1 == index {
+                        p.rect_filled(rect, 2., EDGE);
                     }
-                });
+                    let c = rect.left_center() + vec2(6., 0.);
+                    p.vline(c.x, rect.y_range(), Stroke::new(1_f32, EDGE));
+                    diamond(p, c, 4., pin(m.kind), pin(m.kind));
+                    p.text(
+                        c + vec2(10., 0.),
+                        Align2::LEFT_CENTER,
+                        clock(m.ms),
+                        FontId::monospace(11.),
+                        DUST,
+                    );
+                    let mut job = text::LayoutJob::simple_singleline(
+                        m.label.clone(),
+                        FontId::proportional(12.),
+                        if i >= index { DUST } else { PAPER },
+                    );
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    job.wrap.max_width = (rect.width() - 66.).max(20.);
+                    let galley = p.layout_job(job);
+                    p.galley(
+                        rect.left_center() + vec2(63., -galley.size().y / 2.),
+                        galley,
+                        PAPER,
+                    );
+                    if response.clicked() {
+                        self.cursor = m.ms;
+                        self.follow = false;
+                    }
+                }
+            };
+            if sidebar {
+                ScrollArea::vertical()
+                    .id_salt(id)
+                    .auto_shrink([false, false])
+                    .show(ui, rows);
+            } else {
+                rows(ui);
+            }
         });
     }
 }
@@ -891,7 +910,8 @@ fn chronicle_rect(area: Rect, saved: bool) -> Option<Rect> {
     if saved || area.width() < 675. {
         return None;
     }
-    let width = (area.width() * 0.45 - 10.).min(448.);
+    // Keep four damage sources per row when both panels fit.
+    let width = (area.width() - 634.).clamp(293., 448.);
     Some(Rect::from_min_max(
         area.right_top() - vec2(width, 0.),
         area.right_bottom(),
@@ -903,6 +923,9 @@ fn chronicle_stops_growing_on_wide_windows() {
     let area = |w| Rect::from_min_size(pos2(24., 100.), vec2(w, 500.));
     assert!(chronicle_rect(area(674.), false).is_none());
     assert!(chronicle_rect(area(1600.), true).is_none());
+    let deck = area(947.);
+    let side = chronicle_rect(deck, false).unwrap();
+    assert!(side.left() - deck.left() - 10. >= 4. * 144. + 30.);
     for w in [675., 900., 1100., 2400.] {
         let rect = chronicle_rect(area(w), false).unwrap();
         assert_eq!(rect.right_bottom(), area(w).right_bottom());
@@ -965,11 +988,17 @@ fn stats(ui: &mut Ui, row: &Row) {
     }
     ui.add_space(4.);
 }
-fn server_row(ui: &mut Ui, host: &str, active: bool, selected: bool) -> (Response, bool) {
+fn server_row(
+    ui: &mut Ui,
+    host: &str,
+    active: bool,
+    selected: bool,
+    removable: bool,
+) -> (Response, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
     let action = Rect::from_center_size(rect.right_center() - vec2(48., 0.), vec2(80., 26.));
     let mut name = rect;
-    if !active {
+    if removable && !active {
         name.max.x = action.left() - 4.;
     }
     let row = ui
@@ -977,12 +1006,12 @@ fn server_row(ui: &mut Ui, host: &str, active: bool, selected: bool) -> (Respons
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(host);
     let highlighted = selected || row.hovered();
-    let border = if highlighted || active { GOLD } else { EDGE };
+    let border = if highlighted { GOLD } else { EDGE };
     let p = ui.painter();
     p.rect(
         rect,
         3.,
-        if active {
+        if highlighted {
             Color32::from_rgb(59, 46, 37)
         } else {
             INK
@@ -1024,86 +1053,151 @@ fn server_row(ui: &mut Ui, host: &str, active: bool, selected: bool) -> (Respons
             GOLD,
         );
         false
-    } else {
+    } else if removable {
         ui.place(
             action,
             Button::new("Forget").stroke(Stroke::new(1_f32, EDGE)),
         )
         .on_hover_text("Remove from list and keep cached files")
         .clicked()
+    } else {
+        false
     };
     (row, remove)
 }
 
+fn setting_index(current: usize, last: usize, input: &Input) -> usize {
+    if input.step != 0 {
+        (current as i32 + input.step).rem_euclid(last as i32 + 1) as usize
+    } else {
+        current.saturating_add_signed(input.row as isize).min(last)
+    }
+}
+
+#[test]
+fn settings_move_between_the_address_and_all_libraries() {
+    let down = Input {
+        row: 1,
+        ..Default::default()
+    };
+    let left = Input {
+        step: -1,
+        ..Default::default()
+    };
+    assert_eq!(setting_index(0, 1, &down), 1);
+    assert_eq!(setting_index(0, 3, &left), 3);
+    assert_eq!(setting_index(3, 3, &down), 3);
+    assert_eq!(setting_index(3, 3, &left), 2);
+}
+
 impl App {
     fn options(&mut self, ui: &mut Ui, input: &Input) {
-        let hosts = self.servers.0.len();
-        if self.setting <= hosts && input.step != 0 {
-            self.setting = (self.setting as i32 + input.step).rem_euclid(hosts as i32 + 1) as usize;
-        }
-        self.setting = self
-            .setting
-            .saturating_add_signed(input.row as isize)
-            .min(hosts);
+        let local = if cfg!(target_os = "macos") {
+            "This Mac"
+        } else {
+            "This device"
+        };
+        let libraries = [
+            (local, "", self.src.local),
+            ("All Devices", ALL_DEVICES, self.src.all_devices),
+        ];
+        let last = libraries.len() + self.servers.0.len();
+        let moving = input.step != 0 || input.row != 0;
+        self.setting = setting_index(self.setting, last, input);
         ui.label(title("Library settings", 32.));
         ui.add_space(10.);
-        let mut connect = input.accept && self.setting == 0;
-        paper().show(ui, |ui| {
+        let mut connect = false;
+        paper(ui.ctx()).show(ui, |ui| {
             section(ui, "Data source", None);
-            ui.label(
-                "Enter an SSH alias, user@host or a local folder. Leave blank for the local library.",
-            );
+            let device = self.controls.device;
+            if device.pad() {
+                let accept = device.labels()[0];
+                if self.setting == 0 && ui.ctx().wants_keyboard_input() {
+                    ui.label(format!("Enter an address with a keyboard and press {accept} to connect."));
+                } else {
+                    ui.label(format!(
+                        "Use the D-pad or left stick to choose a source. Press {accept} to select it or edit the address."
+                    ));
+                }
+            } else {
+                ui.label(
+                    "Enter an SSH alias, user@host or a local folder. Leave blank for the local library.",
+                );
+            }
             ui.horizontal(|ui| {
                 ui.set_min_height(32.);
                 let r = input_box(ui, &mut self.address, "SSH alias or user@host", 114.);
-                if std::mem::take(&mut self.focus_address){r.request_focus();}
                 if r.clicked() {
                     self.setting = 0;
                 }
-                connect |= ui
-                    .button(title("Connect", 17.).color(if self.setting == 0 {
-                        GOLD
-                    } else {
-                        PAPER
-                    }))
-                    .clicked()
+                let selected = self.setting == 0;
+                let edit = selected && input.accept && device.pad() && !r.has_focus();
+                if std::mem::take(&mut self.focus_address) || edit {
+                    r.request_focus();
+                } else if !selected {
+                    r.surrender_focus();
+                }
+                if selected && moving {
+                    r.scroll_to_me(Some(Align::Center));
+                }
+                if selected && device.pad() {
+                    ui.painter().rect_stroke(
+                        r.rect.expand(2.),
+                        3.,
+                        Stroke::new(1.5_f32, GOLD),
+                        StrokeKind::Outside,
+                    );
+                }
+                let label = title("Connect", 17.).color(if selected { GOLD } else { PAPER });
+                connect = ui.button(label).clicked()
+                    || (selected && input.accept && !edit)
                     || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
             });
-            if let Some(error)=self.connection.error() {ui.colored_label(RED,error);}
-            if !self.servers.0.is_empty() {
-                ui.add_space(8.);
-                let mut forget = None;
-                ui.vertical(|ui| {
-                    ui.set_max_width(ui.available_width().min(480.));
-                    section(ui, "Saved servers", None);
-                    for (idx, host) in self.servers.0.iter().enumerate() {
-                        let active = self.src.host.as_ref() == Some(host);
-                        let selected = self.setting == idx + 1;
-                        let (row, remove) = server_row(ui, host, active, selected);
-                        if selected && (input.row != 0 || input.step != 0) {
-                            row.scroll_to_me(None);
-                        }
-                        if row.clicked() || (selected && input.accept) {
-                            self.address = format!("ssh://{host}");
-                            connect = true;
-                        }
-                        if remove {
-                            forget = Some(idx);
-                        }
-                    }
-                });
-                if let Some(idx) = forget {
-                    self.servers.0.remove(idx);
-                    self.setting = 0;
-                    self.remember();
-                }
-                ui.add_space(5.);
+            if let Some(error) = self.connection.error() {
+                ui.colored_label(RED, error);
             }
+            ui.add_space(8.);
+            let mut forget = None;
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width().min(480.));
+                section(ui, "Libraries", None);
+                let servers = self.servers.0.iter().map(|host| {
+                    (host.as_str(), host.as_str(), self.src.host.as_ref() == Some(host))
+                });
+                let choices = libraries.into_iter().chain(servers);
+                for (idx, (label, value, active)) in choices.enumerate() {
+                    let server = idx.checked_sub(libraries.len());
+                    let selected = self.setting == idx + 1;
+                    let (row, remove) = server_row(ui, label, active, selected, server.is_some());
+                    if selected && moving {
+                        row.scroll_to_me(None);
+                    }
+                    if row.clicked() || (selected && input.accept) {
+                        self.address = if server.is_some() {
+                            format!("ssh://{value}")
+                        } else {
+                            value.to_string()
+                        };
+                        connect = true;
+                    }
+                    if remove {
+                        forget = server;
+                    }
+                }
+            });
+            if let Some(idx) = forget {
+                self.servers.0.remove(idx);
+                self.setting = 0;
+                self.remember();
+            }
+            ui.add_space(5.);
             ui.label(small(self.src.root.display().to_string()));
-            if self.src.host.is_some() {
-                ui.label(small(if self.connection.error().is_some(){
+            if self.src.all_devices {
+                ui.label(small("Local and cached runs. Open each server to refresh its recordings. Favorites here apply only to this view."));
+            } else if self.src.host.is_some() {
+                ui.label(small(if self.connection.error().is_some() {
                     "Offline · retrying every minute · use Refresh to try now"
-                }else{
+                } else {
                     "Read-only SSH cache · local favorites · refreshes every 30 seconds"
                 }));
             }
@@ -1114,7 +1208,7 @@ impl App {
                 Err(e) => self.tell(e.to_string()),
             }
         }
-        paper().show(ui, |ui| {
+        paper(ui.ctx()).show(ui, |ui| {
             section(ui, "Recording and backups", None);
             ui.label("In Ravenswatch, open Settings > Mods > Ravenswatch Buddy to enable Save & Quit backups and set how many recordings and backups to keep.");
             ui.label(small("Buddy keeps everything by default. Local favorites and profile recovery copies are protected."));
@@ -1128,7 +1222,7 @@ impl App {
         let sheet = device.sheet();
         let texture = self.textures.get(&format!("/{sheet}")).map(|t| t.id());
         let Some(r) = &self.confirm else { return };
-        Modal::new(Id::new("confirm")).frame(paper().inner_margin(26)).show(ctx, |ui| {
+        Modal::new(Id::new("confirm")).frame(paper(ctx).inner_margin(26)).show(ctx, |ui| {
             ui.set_width(430.);
             ui.spacing_mut().item_spacing.y=10.;
             ui.label(title("Restore this profile?", 26.));
@@ -1180,8 +1274,11 @@ impl App {
             self.list(ctx, input)
         };
         CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(18))
+            .frame(Frame::new().fill(BG).inner_margin(if compact(ctx) { 10 } else { 18 }))
             .show(ctx, |ui| {
+                if compact(ctx) {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                }
                 if self.tab == Tab::Options {
                     ScrollArea::vertical().show(ui, |ui| {
                         if input.scroll != 0. {
@@ -1230,7 +1327,7 @@ impl App {
                 .order(Order::Foreground)
                 .anchor(Align2::CENTER_BOTTOM, [0., -50.])
                 .show(ctx, |ui| {
-                    paper().show(ui, |ui| {
+                    paper(ui.ctx()).show(ui, |ui| {
                         ui.set_max_width(500.);
                         ui.label(note);
                     });
