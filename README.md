@@ -26,8 +26,10 @@ The overlay appears above the minimap during gameplay. Buddy reads icons from th
 
 ## Install on Windows x64
 
+To test a pull request, [download Windows Setup from the CI run](packaging/windows/README.md#download-a-test-build) and extract the ZIP before following the steps below.
+
 1. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) (RSMM) to set up a profile, then close both. The viewer works on its own.
-2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe` from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases). Choose the viewer (default), overlay or both. Setup runs as the current user and includes its own Python runtime for the overlay.
+2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe` from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) or the extracted test build. Choose the viewer (default), overlay or both. Setup runs as the current user and includes its own Python runtime for the overlay.
 3. Confirm the game folder and **active RSMM profile**. Setup applies all enabled mods in that profile and checks the shared loader. If RSMM's local data is out of date, Setup asks RSMM for an update matching your game. If no match is available, install just the viewer or update the game and RSMM before retrying.
 4. Open **Ravenswatch with Buddy** from Start to play and record. The shortcut launches the game or attaches to a running copy that already has the mod loaded. Use windowed or borderless mode. The panel hides when you switch away and the recorder stops when the game closes.
 

@@ -2,6 +2,13 @@
 
 [Installation and component selection](../../README.md#install-on-windows-x64) · [RSMM desktop guide](https://docs.rsmm.me/getting-started/desktop-app/) · [RSMM troubleshooting](https://docs.rsmm.me/getting-started/troubleshooting/)
 
+## Download a test build
+
+1. Sign in to GitHub. From the pull request's **Checks** tab, open the **Test and package** run for the commit you want. If a fork PR is waiting for approval, open the fork's **Actions** tab and select the push run for that commit.
+2. After `windows-x86_64` succeeds, open the run's **Summary** and choose **Download Windows x64 Setup (ZIP)** or the `ravenswatch-buddy-windows-x86_64` artifact. CI requests 30 days of storage for test builds. After expiry, use a fresh run.
+3. Extract the ZIP. It contains an unsigned installer and its `.sha256` file. In PowerShell, run `Get-FileHash .\ravenswatch-buddy-setup-*-windows-x86_64.exe` in the extracted folder and compare the hash with the run summary.
+4. Follow the [installation steps](../../README.md#install-on-windows-x64). Choose both components to [test the overlay and recording in game](#verify-a-live-game). The default selection installs only the viewer.
+
 ## Build and test
 
 Use Windows x64, stable Rust for `x86_64-pc-windows-msvc`, Visual Studio C++ Build Tools with the Windows SDK, Git Bash, PowerShell 7 and Python 3.12. Run the following in Git Bash from the repository root. Keep the checkout's LF endings for shell scripts.
@@ -33,7 +40,7 @@ $cli = Join-Path $env:LOCALAPPDATA 'dev.rsmm.desktop\cli\current\rsmm.exe'
 python -X utf8 tests/windows-rsmm.py --cli $cli
 ```
 
-CI builds and tests Windows Setup on pushes and pull requests. It also checks the ZIP using the [source revision for CLI 60](https://github.com/Ravenswatch-Modding/RavenswatchModManager/tree/e36dbe8b3e8c385e09bd023185a213f3fa69d0bc), including the SDK event definitions and symbol map. To reproduce that check with a local checkout, run `python -X utf8 tests/windows-rsmm.py --source <rsmm-checkout>`. The pin is a test dependency. Setup uses the player's installed CLI. Release uploads still require a matching version tag.
+CI builds and tests Windows Setup on pushes and pull requests. Before uploading the installer, it checks the mod ZIP using the [source revision for CLI 60](https://github.com/Ravenswatch-Modding/RavenswatchModManager/tree/e36dbe8b3e8c385e09bd023185a213f3fa69d0bc), including the SDK event definitions and symbol map. To reproduce that check with a local checkout, run `python -X utf8 tests/windows-rsmm.py --source <rsmm-checkout>`. The pin is a test dependency. Setup uses the player's installed CLI. Publishing a GitHub Release still requires a matching version tag.
 
 ## RSMM compatibility
 
