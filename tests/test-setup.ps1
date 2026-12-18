@@ -53,6 +53,7 @@ $runtime = Join-Path $game 'mods/RavenswatchOverlay'
 $env:RSMM_CLI = Join-Path $sandbox 'rsmm.exe'
 $env:RW_BUDDY_GAME_DIR = $game
 $env:RSMM_MODS_DIR = $profileDir
+$env:XDG_STATE_HOME = Join-Path $sandbox 'state'
 $log = Join-Path $sandbox 'setup.log'
 function Invoke-BuddySetup([string]$Components, [bool]$ExpectFailure = $false) {
     $params = $options + (' /DIR="{0}" /COMPONENTS="{1}" /LOG="{2}"' -f $destination,$Components,$log)
@@ -70,12 +71,13 @@ try {
     & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /reference:System.IO.Compression.FileSystem.dll "/out:$env:RSMM_CLI" $source
     if ($LASTEXITCODE) { throw 'Cannot build test RSMM' }
     Invoke-BuddySetup overlay $true
-    if ((Get-Content -LiteralPath "$game/commands" -Raw) -ne "doctor`n" -or
+    if (((Get-Content -LiteralPath "$game/commands") -join ',') -ne 'doctor,update-data' -or
         (Test-Path -LiteralPath "$mod/init.lua")) { throw 'Stale game modified' }
-    Remove-Item -LiteralPath "$game/stale"
+    New-Item -ItemType File -Path "$game/matching-update" | Out-Null
     New-Item -ItemType File -Path "$game/fail" | Out-Null
     Invoke-BuddySetup overlay $true
-    if ((Test-Path -LiteralPath "$mod/init.lua") -or (Test-Path -LiteralPath $uninstaller)) {
+    if ((Test-Path -LiteralPath "$game/stale") -or (Test-Path -LiteralPath "$mod/init.lua") -or
+        (Test-Path -LiteralPath $uninstaller)) {
         throw 'Apply failure did not roll back'
     }
     Remove-Item -LiteralPath "$game/fail"
@@ -83,6 +85,20 @@ try {
     if ((Test-Path -LiteralPath $shortcut) -or !(Test-Path -LiteralPath $play)) {
         throw 'Incorrect overlay-only shortcuts'
     }
+    # Run the installed launcher against a temporary window and real Buddy binary.
+    # The window never takes focus. The Rust window test covers drawing separately.
+    $gameSource = (Resolve-Path -LiteralPath "$PSScriptRoot/SetupGame.cs").Path
+    $exe = Join-Path $game 'Ravenswatch.exe'
+    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll "/out:$exe" $gameSource
+    if ($LASTEXITCODE) { throw 'Cannot build test game window' }
+    $library = Join-Path $env:XDG_STATE_HOME 'ravenswatch-overlay'
+    & "$destination/overlay/python.exe" -B "$destination/overlay/overlay.py" launch
+    if ($LASTEXITCODE -or !(Select-String -Quiet -SimpleMatch 'HUD active' -LiteralPath "$library/launch.log")) {
+        Get-Content -LiteralPath "$library/launch.log"
+        throw 'Launcher did not see fresh telemetry'
+    }
+    $recorded = @(& "$destination/ravenswatch-buddy.exe" desktop --source $library --check)
+    if ($LASTEXITCODE -or !($recorded -match 'Merlin')) { throw 'Run was not archived on exit' }
     Set-Content -LiteralPath "$runtime/.rsmm_state" -Value 'preserve'
     Invoke-BuddySetup 'viewer,overlay'
     foreach ($path in @($shortcut,$play,"$runtime/collector.lua","$mod/init.lua",
@@ -91,6 +107,12 @@ try {
     }
     if (@(Get-Content "$game/commands" | Where-Object { $_ -eq 'install-loader' }).Count -ne 1) {
         throw 'Shared loader was not installed exactly once'
+    }
+    New-Item -ItemType File -Path "$game/old-loader" | Out-Null
+    Invoke-BuddySetup 'viewer,overlay'
+    if ((Test-Path -LiteralPath "$game/old-loader") -or
+        @(Get-Content "$game/commands" | Where-Object { $_ -eq 'install-loader' }).Count -ne 2) {
+        throw 'Setup did not refresh the outdated loader'
     }
     New-Item -ItemType File -Path "$game/fail" | Out-Null
     $failure = Start-Process $uninstaller -ArgumentList $options -Wait -PassThru -WindowStyle Hidden

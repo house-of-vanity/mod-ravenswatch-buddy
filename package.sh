@@ -68,7 +68,7 @@ elif [[ ${1:-} == --windows ]]; then
     python -X utf8 packaging/notices.py "$target" target/ThirdPartyNotices.txt
     python -X utf8 packaging/mod.py --standard
     archive="ravenswatch-buddy-setup-$version-windows-x86_64.exe"
-    pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "target/$target/release" "${archive%.exe}"
+    pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "${CARGO_TARGET_DIR:-target}/$target/release" "${archive%.exe}"
 elif [[ $# == 0 ]]; then
     target=x86_64-unknown-linux-gnu
     cargo build --locked --release --features desktop --target "$target"

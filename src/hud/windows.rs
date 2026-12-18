@@ -24,12 +24,24 @@ use windows_sys::{
 
 // A window title alone isn't enough to identify a specific installation.
 fn find_game(exe: &Path) -> Option<HWND> {
+    let mut window = null_mut();
+    loop {
+        window = unsafe { FindWindowExW(null_mut(), window, null(), w!("Ravenswatch")) };
+        if window.is_null() {
+            return None;
+        }
+        if window_exe(window).as_deref() == Some(exe) {
+            return Some(window);
+        }
+    }
+}
+
+fn window_exe(window: HWND) -> Option<std::path::PathBuf> {
     let mut pid = 0;
     let mut path = vec![0u16; 32768];
     let mut size = path.len() as u32;
     unsafe {
-        let window = FindWindowW(null(), w!("Ravenswatch"));
-        if window.is_null() || GetWindowThreadProcessId(window, &mut pid) == 0 {
+        if GetWindowThreadProcessId(window, &mut pid) == 0 {
             return None;
         }
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -42,7 +54,7 @@ fn find_game(exe: &Path) -> Option<HWND> {
             return None;
         }
         let actual = OsString::from_wide(&path[..size as usize]);
-        (Path::new(&actual).canonicalize().ok()? == exe).then_some(window)
+        Path::new(&actual).canonicalize().ok()
     }
 }
 
@@ -138,7 +150,20 @@ impl Window {
             if let Some(err) = error {
                 return Err(err);
             }
-            ShowWindow(self.0, SW_SHOWNOACTIVATE);
+            // A game regaining focus may itself be topmost. Raise the panel again
+            // after every hide/show without activating it or moving the game.
+            if SetWindowPos(
+                self.0,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
         }
         Ok(())
     }
@@ -149,6 +174,7 @@ fn display(game: HWND, state: &Path, mut renderer: Renderer, stop: &AtomicBool) 
     let mut profile = LiveProfile::default();
     let mut results = EndScreen::default();
     let mut previous = None;
+    let mut last_status = None;
     while !stop.load(Ordering::Relaxed) && unsafe { IsWindow(game) } != 0 {
         let mut msg = MSG::default();
         let mut rect = RECT::default();
@@ -166,6 +192,18 @@ fn display(game: HWND, state: &Path, mut renderer: Renderer, stop: &AtomicBool) 
                 && rect.bottom >= 300
         };
         let snapshot = profile.sample(state).unwrap_or(Snapshot::Invalid);
+        let status = match &snapshot {
+            Snapshot::Fresh(_) => "active",
+            Snapshot::Missing => "waiting for the RSMM collector",
+            Snapshot::Inactive => "no active run",
+            Snapshot::Stale => "stale RSMM state",
+            Snapshot::Future => "future timestamp",
+            Snapshot::Invalid => "invalid or unreadable RSMM state",
+        };
+        if last_status != Some(status) {
+            eprintln!("HUD {status}");
+            last_status = Some(status);
+        }
         let panel = results.panel(snapshot).filter(|p| {
             active
                 && (p.chapter.is_some()
@@ -248,6 +286,10 @@ mod tests {
         unsafe {
             assert_ne!(GetForegroundWindow(), hud.0);
             assert_ne!(GetWindowRect(hud.0, &mut bounds), 0);
+            assert_ne!(IsWindowVisible(hud.0), 0);
+            let styles = GetWindowLongW(hud.0, GWL_EXSTYLE) as u32;
+            let required = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+            assert_eq!(styles & required, required);
         }
         assert_eq!(bounds.right - bounds.left, image.width() as i32);
         assert_eq!(bounds.bottom - bounds.top, image.height() as i32);

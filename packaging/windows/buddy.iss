@@ -71,7 +71,7 @@ procedure InitializeWizard;
 begin
   Paths := CreateInputDirPage(wpSelectComponents, 'Set up the in-game overlay',
     'Close the game and Ravenswatch Mod Manager (RSMM) before installing.',
-    'Choose the active RSMM profile. Setup applies all enabled mods in it and installs the shared loader if needed.',
+    'Select the active RSMM profile. Setup applies all enabled mods and may install the shared loader and matching game data.',
     False, '');
   Paths.Add('Game folder containing Ravenswatch.exe');
   Paths.Add('Active RSMM profile folder');
@@ -117,7 +117,7 @@ function UpdateReadyMemo(Space, NewLine, UserInfo, Dir, InstallType, Components,
 begin
   Result := Dir + NewLine + NewLine + Components;
   if WizardIsComponentSelected('overlay') then
-    Result := Result + NewLine + NewLine + 'Apply enabled RSMM mods and check the loader' +
+    Result := Result + NewLine + NewLine + 'Apply enabled mods and check the RSMM loader and game data' +
       NewLine + Space + 'Game: ' + Paths.Values[0] +
       NewLine + Space + 'Profile: ' + Paths.Values[1];
 end;

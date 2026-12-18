@@ -73,11 +73,22 @@ def game_open(game):
     return result.returncode != 0
 
 
-def check_game(cli, game, profile):
+def check_game(cli, game, profile, *, refresh=False):
     report = json.loads(rsmm.command(cli, game, profile, "doctor", "--game-dir", game,
                                     "--json", "--only", "exe-hash"))
     checks = [r for s in report.get("sections", []) for r in s.get("results", [])]
-    if not checks or not report.get("ok") or any(r.get("code") == "patterns.stale" for r in checks):
+    if not checks or not report.get("ok"):
+        raise ValueError("RSMM Doctor could not check the game executable.")
+    stale = {"patterns.stale", "patterns.missing", "patterns.stale-mtime"}
+    if any(r.get("code") in stale for r in checks):
+        # A current game can be newer than the DB bundled with the desktop app.
+        # Only let RSMM update it when its rolling channel matches this executable.
+        if refresh:
+            args = ("update-data", "--game-dir", game, "--json")
+            available = json.loads(rsmm.command(cli, game, profile, *args, "--check"))
+            if available.get("exe_match") is True:
+                rsmm.command(cli, game, profile, *args)
+                return check_game(cli, game, profile)
         raise ValueError("RSMM cannot verify this game build. Update Ravenswatch and RSMM, "
                          "then run Doctor. You can install the viewer on its own.")
 
@@ -109,15 +120,19 @@ def setup(game, profile, state, output=None):
         raise ValueError("The game's mods folder must not be a link or junction.")
     cli = manager()
     if output:
-        check_game(cli, game, profile)
+        if game_open(game):
+            raise ValueError("Close Ravenswatch before changing the overlay.")
+        check_game(cli, game, profile, refresh=True)
     files = rsmm.apply(ROOT, cli, game, profile, state.get("mod_files", []),
                        remove=not output, is_running=lambda: game_open(game),
                        backup=backup if output else None)
     if output:
         new = dict(game=str(game), profile=str(profile), mod_files=files)
         try:
+            # install-loader can replace the pattern database. Verify the installed copy.
+            check_game(cli, game, profile)
             (output / "install.json").write_text(json.dumps(new))
-        except OSError:
+        except Exception:
             rollback()
             raise
 
@@ -126,8 +141,18 @@ def launch(game):
     binary = ROOT.parent / "ravenswatch-buddy.exe"
     library = Path(os.getenv("XDG_STATE_HOME") or LOCAL) / "ravenswatch-overlay"
     library.mkdir(parents=True, exist_ok=True)
-    with (library / "launch.log").open("w") as log:
-        if not game_open(game):
+    with (library / "launch.log").open("w", encoding="utf-8") as log:
+        running = game_open(game)
+        if not running:
+            # RSMM can restore the vanilla files when a managed session ends.
+            required = ("Ravenswatch.exe", "winhttp.dll", "rsmm/lib/rsmm.lua",
+                        "mods/RavenswatchOverlay/init.lua", "mods/RavenswatchOverlay/collector.lua")
+            missing = [name for name in required if not (game / name).is_file()]
+            if missing:
+                message = ("Missing " + ", ".join(missing) + ". Check the active RSMM profile "
+                           "and rerun Buddy Setup with the overlay selected.")
+                print(message, file=log)
+                raise ValueError(message)
             if (game.parent.parent / "appmanifest_2071280.acf").is_file():
                 os.startfile("steam://rungameid/2071280")
             else:
@@ -163,9 +188,11 @@ if __name__ == "__main__":
         detail = str(error)
         if isinstance(error, subprocess.CalledProcessError) and error.stderr:
             detail = error.stderr.strip()[-1200:]
-        if sys.argv[1] == "launch":
+        if sys.argv[1] == "launch" and Path(sys.executable).name.lower() == "pythonw.exe":
             ctypes.windll.user32.MessageBoxW(None, detail + "\nCheck Buddy's launch.log.",
                                              "Ravenswatch Buddy", 0x10)
+        elif sys.argv[1] == "launch":
+            print(detail, file=sys.stderr)
         else:
             Path(sys.argv[-1]).write_text(detail, encoding="utf-8")
         sys.exit(1)

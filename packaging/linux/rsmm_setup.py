@@ -64,7 +64,8 @@ def verify_loader(run, game):
                                 "--only", "loader", "--only", "loader-flags",
                                 "--only", "asset-map", "--only", "mods"))
         # Doctor can report success with a missing loader because it is optional for asset mods.
-        problems = {"loader.not-installed", "loader.runtime-missing", "loader.stale-dll"}
+        problems = {"loader.not-installed", "loader.runtime-missing", "loader.stale-dll",
+                    "loader.stale-plant", "loader.patterns-missing"}
         codes = {r.get("code") for section in report.get("sections", [])
                  for r in section.get("results", [])}
         return report.get("ok"), present() and not codes.intersection(problems)

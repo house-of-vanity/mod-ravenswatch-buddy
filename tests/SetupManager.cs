@@ -13,8 +13,17 @@ class SetupManager {
         File.AppendAllText(Path.Combine(game, "commands"), args[0] + "\n");
         switch (args[0]) {
         case "doctor":
-            string code = File.Exists(Path.Combine(game, "stale")) ? "patterns.stale" : "";
+            string code = File.Exists(Path.Combine(game, "stale")) ? "patterns.stale" :
+                          File.Exists(Path.Combine(game, "old-loader")) ? "loader.stale-plant" : "";
             Console.WriteLine("{\"ok\":true,\"sections\":[{\"results\":[{\"code\":\"" + code + "\"}]}]}");
+            break;
+        case "update-data":
+            bool match = File.Exists(Path.Combine(game, "matching-update"));
+            if (Array.IndexOf(args, "--check") < 0) {
+                if (!match) return 14;
+                File.Delete(Path.Combine(game, "stale"));
+            }
+            Console.WriteLine(match ? "{\"exe_match\":true}" : "{\"exe_match\":false}");
             break;
         case "json":
             if (args[1] != "install-local-mod" || Directory.Exists(mod)) return 11;
@@ -31,12 +40,13 @@ class SetupManager {
             }
             break;
         case "install-loader":
+            File.Delete(Path.Combine(game, "old-loader"));
             Directory.CreateDirectory(Path.Combine(game, "rsmm", "lib"));
             File.WriteAllText(Path.Combine(game, "winhttp.dll"), "test");
             File.WriteAllText(Path.Combine(game, "rsmm", "lib", "rsmm.lua"), "test");
             File.WriteAllText(Path.Combine(game, "asset_map.json"), "{}");
             File.WriteAllText(Path.Combine(game, "rsmm_loader_flags.json"),
-                              "{\"RSMM_ENABLE_HERO_CAPTURE\":true}");
+                              "[\"RSMM_ENABLE_HERO_CAPTURE\"]");
             break;
         default:
             return 13;
