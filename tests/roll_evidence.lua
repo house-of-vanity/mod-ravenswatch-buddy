@@ -1,4 +1,8 @@
 package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
+local enabled = false
+local sdk = {}
+package.loaded.rsmm = sdk
+package.loaded.probe_guard = {ready=function() return enabled end}
 local screens = require "screens"
 local rolls = require "rolls"
 local function open(flow, serial)
@@ -70,3 +74,49 @@ local paid = talent(0)
 assert(paid.roll_index == 3 and paid.roll_stars_before == 1 and paid.roll_stars_after == 0)
 screens.event("skill_selected", {}, 6)
 assert(not talent(0).roll_index)
+
+-- SDK diagnostics are independent of release advice and Star observations.
+local menu = {class="SelectionMenu", kind="menu", ptr=0x20000, flow="chest"}
+local active = {menu}
+local value, reads = 1, 0
+local name = "oe::dt::oCDtEntityCpntSelectionMenuUiController"
+sdk.ui = {open=function() return active end}
+sdk.rtti = {name=function() return name end}
+sdk.ptr = {plausible=function(p) return p == menu.ptr end}
+sdk.debug = {find_u32=function(base, target, opts)
+    assert(base == menu.ptr + 0xf0 and opts.max_off == 8 and opts.log == false)
+    reads = reads + 1
+    -- +0xf0 is a decoy. Only +0xf4 is the candidate cost.
+    local hits = {{off=0}}
+    if value == target then hits[#hits + 1] = {off=4} end
+    return hits
+end}
+open("chest", 7)
+local function cost()
+    return item(3, "A|B|C", "1|2|3").roll_cost_probe
+end
+assert(cost() == nil and cost() == nil and reads == 0)
+enabled = true
+assert(not cost() and cost() == 1)
+value = 0
+menu.ptr = 0x30000
+assert(not cost() and cost() == 0)
+value = 2
+assert(not cost() and cost() == 2)
+value = 10
+assert(not cost() and not cost())
+reads = 0
+active = {menu, menu}
+assert(not cost())
+active = {menu, {kind="modal"}}
+assert(not cost())
+active = {menu}
+menu.flow = "talent"
+assert(not cost())
+menu.flow = "chest"
+name = "Not_oCDtEntityCpntSelectionMenuUiController"
+assert(not cost() and reads == 0)
+name = "oCDtEntityCpntSelectionMenuUiController"
+sdk.debug.find_u32 = function() error("raw native access disabled") end
+assert(not cost())
+assert(item(3, "A|B|C", "1|2|3").roll_index == 1)
