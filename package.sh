@@ -58,6 +58,16 @@ PY
         "Ravenswatch Buddy" "$stage/$archive"
     mv "$stage/$archive" "target/$archive"
     rsync -a --delete "$app/" "target/Ravenswatch Buddy.app/"
+elif [[ ${1:-} == --windows ]]; then
+    target=x86_64-pc-windows-msvc
+    [[ $(rustc -vV | sed -n 's/^host: //p') == "$target" ]] || {
+        echo 'Build Windows Setup with x64 MSVC Rust on Windows' >&2
+        exit 1
+    }
+    cargo build --locked --release --features desktop --target "$target"
+    python -X utf8 packaging/notices.py "$target" target/ThirdPartyNotices.txt
+    archive="ravenswatch-buddy-setup-$version-windows-x86_64.exe"
+    pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "target/$target/release" "${archive%.exe}"
 elif [[ $# == 0 ]]; then
     target=x86_64-unknown-linux-gnu
     cargo build --locked --release --features desktop --target "$target"
@@ -98,12 +108,13 @@ with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
     archive.addfile(info, payload)
 PY
 else
-    echo "Usage: $0 [--macos]" >&2
+    echo "Usage: $0 [--macos|--windows]" >&2
     exit 2
 fi
 (cd target && if [[ $archive == *.dmg ]]; then
     shasum -a 256 "$archive" > "$archive.sha256"
 else
-    sha256sum "$archive" > "$archive.sha256"
+    # Git Bash marks binary files with '*'. Match the Linux release verifier.
+    sha256sum "$archive" | sed 's/ [*]/  /' > "$archive.sha256"
 fi)
 echo "Built target/$archive"

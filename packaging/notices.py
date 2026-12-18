@@ -21,7 +21,7 @@ def licenses(package):
     # Some workspace crates omit the repository's license from their crates.io archive.
     repo = package.get("repository") or ""
     if not files or package["name"] == "epaint_default_fonts":
-        for name in ("egui", "image_dds", "profiling", "objc2"):
+        for name in ("egui", "image_dds", "profiling", "objc2", "clipboard-win"):
             if "/" + name in repo:
                 files.extend(Path("packaging/licenses").glob(name + "*.txt"))
         if package["name"] == "dispatch":

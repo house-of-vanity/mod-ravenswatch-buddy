@@ -28,6 +28,7 @@ The overlay appears above the minimap during gameplay. Buddy reads icons from th
 
 - **Linux** — Open **Ravenswatch Buddy** from the applications menu or run `ravenswatch-buddy` directly.
 - **Mac with Apple silicon** — Open the DMG from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), drag **Ravenswatch Buddy** into **Applications**, then eject the disk image. The app is ad-hoc signed and has not been notarized.
+- **Windows x64** — Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe` from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), then open **Ravenswatch Buddy** from Start. Setup installs the viewer for your account. Uninstalling from **Settings → Apps** keeps your library in `%LOCALAPPDATA%\ravenswatch-overlay`. The in-game overlay and save restoration require Linux.
 
 The viewer can open existing libraries without the game or mod. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
 
@@ -55,6 +56,8 @@ Run and backup retention default to **Unlimited**. In the mod settings, choose 5
 
 ## Build from source
 
-Use stable Rust, Python 3 and a C compiler. Run `bash package.sh` on x86-64 Linux or `bash package.sh --macos` on macOS with Xcode command line tools. The Mac build installs pinned DMG tools in a Python virtual environment under `target/`. Both builds write the package and SHA-256 checksum to `target/`. Run `ravenswatch-buddy --help` for recording and analysis commands.
+Use stable Rust, Python 3 and a C compiler. Run `bash package.sh` on x86-64 Linux or `bash package.sh --macos` on macOS with Xcode command line tools. The Mac build installs pinned DMG tools in a Python virtual environment under `target/`.
 
-Buddy includes Germania One and third-party dependency notices in the Linux archive’s `licenses/` folder and the Mac app’s `Contents/Resources/` folder.
+On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and package it with a checksum-verified portable copy of Inno Setup. On a machine without an existing Buddy installation, run `pwsh -NoProfile -File tests/test-setup.ps1` from Git Bash to install, test and uninstall a temporary copy.
+
+All builds write the package and SHA-256 checksum to `target/`. Run `ravenswatch-buddy --help` for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.
