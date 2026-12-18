@@ -18,13 +18,30 @@ local function recent(kind, amount)
     next_hit = next_hit % limit + 1
 end
 
+local function positive(n)
+    return type(n) == "number" and n > 0 and n < math.huge
+end
+
 local function observe(hit)
-    if not counters or hit.kind ~= "dealt" then return end
+    if not counters or type(hit) ~= "table" or not positive(hit.amount) then return end
     local amount = hit.amount
-    if type(amount) ~= "number" or not (amount > 0 and amount < math.huge) then return end
+    if hit.kind ~= "dealt" then
+        -- Only the bookkeeping hook reports processed damage. Resolver
+        -- and replicated events can describe the same hit, even on a block.
+        if hit.is_local ~= true or hit.source ~= "hero-stats" then return end
+        if hit.kind == "taken" then
+            add("hits_taken", 1)
+            add("damage_taken", amount)
+        elseif hit.kind == "discarded" then
+            add("discarded_hits", 1)
+            add("discarded_damage", amount)
+        end
+        return
+    end
     local kind = kinds[hit.damage_kind] and hit.damage_kind or "other"
     if hit.is_local ~= true then
-        if hit.is_local ~= false or type(hit.slot) ~= "number" or hit.slot < 0 then return end
+        if hit.is_local ~= false or type(hit.slot) ~= "number"
+            or hit.slot < 0 or hit.slot % 1 ~= 0 then return end
         local index
         for i, slot in ipairs(peers) do
             if slot == hit.slot then index = i; break end
@@ -46,6 +63,9 @@ local function observe(hit)
     if hit.is_enemy == true then
         add("enemy_damage_" .. kind, amount)
         add("enemy_hits_" .. kind, 1)
+        if type(hit.killed) == "boolean" then
+            add("enemy_kills_" .. kind, hit.killed and 1 or 0)
+        end
         recent(kind, amount)
     elseif hit.is_enemy == false then
         add("scenery_damage", amount)
@@ -58,7 +78,8 @@ end
 local function connect()
     if not R.damage or not R.damage.on or not R.damage.enable then return false end
     if not R.damage.enable() then return false end
-    R.damage.on(observe)
+    -- SDK 69 ignores this option. Newer loaders can publish rejected hits.
+    R.damage.on(observe, {discarded=true})
     return true
 end
 local ok, enabled = pcall(connect)
@@ -89,13 +110,20 @@ function M.result(row)
     local totals = counters or final
     if not totals then return end
     row.final_run = totals.combat_run
+    -- Include the last hit between the last regular sample and run:end.
     for kind in pairs(kinds) do
         row["final_damage_" .. kind] = totals["enemy_damage_" .. kind] or 0
     end
+    for key, value in pairs(totals) do
+        if key ~= "combat_run" and not key:match("^party_") and not key:match("^enemy_damage_") then
+            row["final_" .. key] = value
+        end
+    end
 end
 
-function M.attach(row)
+function M.attach(row, engine)
     if not counters then return end
+    if type(engine) == "table" and positive(engine.best) then row.engine_best_hit = engine.best end
     for key, value in pairs(counters) do row[key] = value end
     -- Group simultaneous hits so one area attack cannot dominate a sample.
     local totals, active = {}, {}
