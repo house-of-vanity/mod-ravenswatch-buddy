@@ -15,6 +15,31 @@ struct Inventory {
     form_calls: Option<u64>,
 }
 
+// The hero template can be ready before the new controller roster. Only
+// use exact hero resources here, since skills and summons share the prefix.
+fn template_form(row: &Row) -> Option<&'static str> {
+    if row.contains_key("hero_unresolved") || row.contains_key("transformed_hero") {
+        return None;
+    }
+    let id = row.get("hero_template")?.as_str()?.strip_prefix("Hero_")?;
+    let base = ["_Default_LowRes", "_Default", "_Raven"]
+        .into_iter()
+        .find_map(|suffix| id.strip_suffix(suffix))
+        .unwrap_or(id);
+    let name = match base {
+        "Snow_Queen" => "The Snow Queen",
+        "Piper" => "Pied Piper",
+        "Red" => "Scarlet",
+        "Aladdin_Guardian" if id == base => "Aladdin",
+        "SunWukong" | "Sun Wukong" => return None,
+        other => other,
+    };
+    super::HEROES
+        .iter()
+        .find(|h| h.name == name)
+        .map(|h| h.name.as_str())
+}
+
 impl Transfiguration {
     pub fn observe(&mut self, row: &mut Row) {
         if row.contains_key("buddy_status") {
@@ -62,6 +87,8 @@ impl Transfiguration {
         }
         if let Some(name) = row.remove("hero_name") {
             row.insert("transformed_hero".into(), name);
+        } else if let Some(name) = template_form(row) {
+            row.insert("transformed_hero".into(), name.into());
         }
         row.remove("hero_unresolved");
         for key in [
@@ -175,6 +202,48 @@ mod tests {
             "held_talents":"Skill Controller Ultimate Power 2","grant_observer":true,
             "grant_history":"first_chapter","item_registrations_unknown":0,
             "grant_totals":"Damage_Attack=3|Damage_Power=2|Power_Up_Critical_Chance=1"})
+    }
+
+    #[test]
+    fn template_bridges_the_roster_gap_only_with_a_known_owner() {
+        let mut tracker = Transfiguration::default();
+        let mut form = wukong();
+        form.as_object_mut().unwrap().remove("hero_name");
+        form["hero_template"] = "Hero_Merlin_Default".into();
+        assert!(
+            sample(&mut tracker, form.clone(), 3)
+                .get("transformed_hero")
+                .is_none()
+        );
+        let owner = sample(&mut tracker, wukong(), 6);
+        for (resource, name) in [
+            ("Hero_Merlin_Default", "Merlin"),
+            ("Hero_Aladdin_Guardian", "Aladdin"),
+            ("Hero_Red", "Scarlet"),
+            ("Hero_Snow_Queen_Default", "The Snow Queen"),
+            ("Hero_Piper_Raven", "Pied Piper"),
+            ("Hero_Kintaro_Default_LowRes", "Kintaro"),
+        ] {
+            form["hero_template"] = resource.into();
+            let result = sample(&mut tracker, form.clone(), 3);
+            assert_eq!(result["transformed_hero"], name);
+            assert_eq!(result["hero_name"], "Sun Wukong");
+            assert_eq!(result["item_stacks"], owner["item_stacks"]);
+        }
+        for resource in [
+            "Hero_Merlin_Fireball",
+            "Hero_Kintaro_Bear",
+            "Hero_SunWukong",
+            "Hero_Mod",
+        ] {
+            form["hero_template"] = resource.into();
+            let result = sample(&mut tracker, form.clone(), 3);
+            assert!(result.get("transformed_hero").is_none());
+            assert!(result.get("item_stacks").is_none());
+        }
+        form["hero_template"] = "Hero_Merlin_Default".into();
+        form["hero_name"] = "Juliet".into();
+        assert_eq!(sample(&mut tracker, form, 3)["transformed_hero"], "Juliet");
     }
 
     #[test]
