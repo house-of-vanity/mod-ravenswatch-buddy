@@ -296,6 +296,22 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
         }
     }
     writeln!(out)?;
+    if let Some(best) =
+        number(row, "engine_best_hit").filter(|&n| n > 0. && n <= raw + prior + 0.01)
+    {
+        writeln!(out, "Best hit · {best:.2} (last game sample)")?;
+    }
+    for (hits, damage, label) in [
+        ("hits_taken", "damage_taken", "Taken"),
+        ("discarded_hits", "discarded_damage", "Discarded"),
+    ] {
+        if let Some(count) = row.get(hits).and_then(|v| v.as_u64()).filter(|&v| v > 0)
+            && let Some(amount) = number(row, damage).filter(|&v| v > 0.)
+        {
+            let unit = if count == 1 { "hit" } else { "hits" };
+            writeln!(out, "{label} · {amount:.2} damage · {count} {unit}")?;
+        }
+    }
     if let Some(f) = focus(row) {
         writeln!(out, "Recent focus · {}", f.reason())?;
     }
@@ -308,7 +324,14 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
             "Attack landed in {a} of {t} recent seconds with enemy hits"
         )?;
     }
-    writeln!(out, "Ability       All    Enemy    Share    Enemy hits")?;
+    let kills = KINDS
+        .iter()
+        .any(|k| row.contains_key(&format!("enemy_kills_{k}")));
+    let header = if kills { "    Kills" } else { "" };
+    writeln!(
+        out,
+        "Ability       All    Enemy    Share    Enemy hits{header}"
+    )?;
     for kind in KINDS {
         let all = n(&format!("dealt_{kind}"));
         if all <= 0. {
@@ -321,10 +344,19 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
             "—".into()
         };
         let hits = n(&format!("enemy_hits_{kind}"));
-        writeln!(
+        write!(
             out,
             "{kind:<9} {all:>7.0} {amount:>8.0} {share:>8} {hits:>13.0}"
         )?;
+        if kills {
+            let count = row
+                .get(&format!("enemy_kills_{kind}"))
+                .and_then(|v| v.as_u64())
+                .filter(|&v| v as f64 <= hits)
+                .map_or_else(|| "—".into(), |v| v.to_string());
+            write!(out, "{count:>9}")?;
+        }
+        writeln!(out)?;
     }
     writeln!(
         out,
@@ -340,6 +372,11 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
         if key.starts_with("dealt_")
             || key.starts_with("enemy_damage_")
             || key.starts_with("enemy_hits_")
+            || key.starts_with("enemy_kills_")
+            || matches!(
+                key.as_str(),
+                "hits_taken" | "damage_taken" | "discarded_hits" | "discarded_damage"
+            )
         {
             let prev = value.as_f64().unwrap_or_default();
             let next = number(after, key).unwrap_or_default();
@@ -371,6 +408,44 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
     Ok(())
 }
 
+// End markers are cumulative. Older markers lack the matching dealt totals,
+// so leave their last complete gameplay sample intact.
+fn apply_final(last: &mut Row, marker: &Row) {
+    for key in [
+        "hits_taken",
+        "damage_taken",
+        "discarded_hits",
+        "discarded_damage",
+        "scenery_damage",
+        "unknown_target_damage",
+    ] {
+        if let Some(value) = marker.get(&format!("final_{key}")) {
+            last.insert(key.to_owned(), value.clone());
+        }
+    }
+    for kind in KINDS {
+        let Some(all) = marker.get(&format!("final_dealt_{kind}")) else {
+            continue;
+        };
+        let key = format!("dealt_{kind}");
+        if number(last, &key) != all.as_f64() {
+            // The engine sample and rolling window predate the final hit.
+            last.remove("damage");
+            last.retain(|key, _| !key.starts_with("recent_"));
+        }
+        last.insert(key, all.clone());
+        for (src, dst) in [
+            ("damage", "enemy_damage"),
+            ("enemy_hits", "enemy_hits"),
+            ("enemy_kills", "enemy_kills"),
+        ] {
+            if let Some(value) = marker.get(&format!("final_{src}_{kind}")) {
+                last.insert(format!("{dst}_{kind}"), value.clone());
+            }
+        }
+    }
+}
+
 pub fn run(
     input: impl BufRead,
     mut out: impl Write,
@@ -384,6 +459,11 @@ pub fn run(
             continue;
         };
         let Some(run) = row.get("combat_run").and_then(|v| v.as_u64()) else {
+            if let Some((id, previous)) = &mut last
+                && row.get("final_run").and_then(|v| v.as_u64()) == Some(*id)
+            {
+                apply_final(previous, &row);
+            }
             continue;
         };
         if let Some(save) = checkpoint {
@@ -593,6 +673,60 @@ mod tests {
             assert_eq!(text.contains("Full run · 1000"), ok);
             assert_eq!(text.contains("90.0%"), ok);
             assert!(text.contains("100.0%"));
+        }
+    }
+
+    #[test]
+    fn final_hit_is_counted_once_and_peer_or_discarded_hits_stay_out() {
+        let start = json!({"combat_run":1, "dealt_attack":40, "enemy_damage_attack":40,
+            "enemy_hits_attack":1, "enemy_kills_attack":0, "engine_best_hit":40, "damage":40,
+            "party_1_dealt_attack":700, "hits_taken":1, "damage_taken":1.5});
+        let end = json!({"final_run":1, "final_dealt_attack":60, "final_damage_attack":60,
+            "final_enemy_hits_attack":2, "final_enemy_kills_attack":1,
+            "final_hits_taken":2, "final_damage_taken":3,
+            "final_discarded_hits":2, "final_discarded_damage":10});
+        let mut input = String::new();
+        for (elapsed, row) in [
+            start,
+            end.clone(),
+            end,
+            json!({"final_run":2,"final_damage_taken":99}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let event =
+                json!({"version":1,"elapsed_ms":elapsed, "snapshot":{"status":"fresh","data":row}});
+            input.push_str(&format!("{event}\n"));
+        }
+        let mut out = Vec::new();
+        run(input.as_bytes(), &mut out, None).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("60 confirmed enemy damage").count(), 1);
+        assert!(!text.contains("Game total"));
+        assert!(text.contains("Best hit · 40.00"));
+        assert!(text.contains("Taken · 3.00 damage · 2 hits"));
+        assert!(text.contains("Discarded · 10.00 damage · 2 hits"));
+        assert!(
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("attack 60 60 100.0% 2 1")
+        );
+    }
+
+    #[test]
+    fn historical_frames_do_not_imply_zero_or_trust_impossible_best_hits() {
+        let mut row = sample(&[("power", 40, 1000)]);
+        row.insert("engine_best_hit".into(), json!(9999999));
+        let old_marker = json!({"final_run":1, "final_damage_power":9999});
+        apply_final(&mut row, old_marker.as_object().unwrap());
+        assert_eq!(row["enemy_damage_power"], 1000);
+        let mut out = Vec::new();
+        report(1, &row, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        for label in ["Taken", "Discarded", "Kills", "Best hit"] {
+            assert!(!text.contains(label));
         }
     }
 
