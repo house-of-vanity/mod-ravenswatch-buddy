@@ -134,7 +134,7 @@ enum Command {
         /// Also fail on ambiguous evidence such as a late reroll or a counter drop.
         #[arg(long)]
         strict: bool,
-        /// Combine reports, counting identical decoded recordings once.
+        /// Combine reports and count recordings with each signal, skipping duplicate copies.
         #[arg(long)]
         summary: bool,
         /// Files or directories. Defaults to local recordings and downloaded caches.

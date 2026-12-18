@@ -51,6 +51,7 @@ struct Summary {
     files: usize,
     duplicates: usize,
     recordings: usize,
+    recordings_with_signal: BTreeMap<&'static str, usize>,
     frames: usize,
     advice_frames: usize,
     selections: usize,
@@ -66,6 +67,9 @@ struct Summary {
 impl Summary {
     fn include(&mut self, path: &Path, report: Report) {
         self.recordings += 1;
+        for signal in report.signals {
+            *self.recordings_with_signal.entry(signal).or_default() += 1;
+        }
         self.frames += report.frames;
         self.advice_frames += report.advice_frames;
         self.selections += report.selections;
@@ -179,7 +183,7 @@ mod tests {
     fn summary_finds_local_and_cached_aliases_and_keeps_failures() {
         let tmp = library::tests::Temp::new();
         let data =
-            br#"{"version":1,"elapsed_ms":1,"snapshot":{"status":"fresh","data":{"level":1}}}"#;
+            br#"{"version":1,"elapsed_ms":1,"snapshot":{"status":"fresh","data":{"level":1,"hero_count":1}}}"#;
         for dir in [
             "recordings",
             "remote/test/recordings",
@@ -211,6 +215,7 @@ mod tests {
         let total: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(total["duplicates"], 1);
         assert_eq!(total["frames"], 1);
+        assert_eq!(total["recordings_with_signal"]["solo"], 1);
         assert_eq!(total["failures"].as_object().unwrap().len(), 1);
     }
 }
