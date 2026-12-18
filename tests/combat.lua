@@ -81,3 +81,49 @@ handlers["run:start"]()
 local fresh = {}
 combat.result(fresh)
 assert(fresh.final_run~=result.final_run and fresh.final_damage_attack==0)
+
+-- SDK 69 ignores the options table. Newer versions honor it.
+local options
+R.damage.enable = function() return true end
+R.damage.on = function(cb, opts) hit, options = cb, opts end
+package.loaded.combat = nil
+combat = require "combat"
+assert(options.discarded)
+handlers["run:start"]()
+for _, source in ipairs({"local", "net", "hero-stats", "hero-stats"}) do
+    hit{kind="taken", source=source, is_local=true, amount=12.5}
+end
+for _, kind in ipairs({"taken", "discarded"}) do
+    hit{kind=kind, source="hero-stats", is_local=false, slot=2, amount=91}
+    hit{kind=kind, source="hero-stats", amount=91}
+    hit{kind=kind, source="hero-stats", is_local=true, amount=math.huge}
+end
+hit{kind="discarded", source="hero-stats", is_local=true, amount=8, damage_kind="power", killed=true, is_enemy=true}
+hit{kind="dealt", is_local=false, slot=2, damage_kind="power", amount=6, killed=true, is_enemy=true}
+row = sample()
+assert(row.damage_taken == 25 and row.hits_taken == 2)
+assert(row.discarded_hits == 1 and row.discarded_damage == 8)
+assert(not row.dealt_power and not row.recent_damage_power and not row.enemy_kills_power)
+assert(row.party_1_enemy_damage_power == 6)
+for _, target in ipairs({{}, {enemy=false}, {enemy=true}}) do
+    hit{kind="dealt", is_local=true, damage_kind="attack", amount=2, killed=true, is_enemy=target.enemy}
+end
+hit{kind="dealt", is_local=true, damage_kind="power", amount=4, killed=false, is_enemy=true}
+hit{kind="dealt", is_local=true, damage_kind="dash", amount=2, is_enemy=true}
+row = {}
+combat.attach(row, {best=4})
+assert(row.enemy_kills_attack == 1 and row.enemy_kills_power == 0 and not row.enemy_kills_dash)
+assert(row.engine_best_hit == 4)
+for _, best in ipairs({0/0, -1, 0, math.huge, "20"}) do
+    row = {}
+    combat.attach(row, {best=best})
+    assert(not row.engine_best_hit)
+end
+hit{kind="dealt", is_local=true, damage_kind="power", amount=5, killed=true, is_enemy=true}
+handlers["run:end"]()
+result = {}
+combat.result(result)
+assert(result.final_enemy_kills_power == 1 and result.final_dealt_power == 9)
+assert(result.final_damage_taken == 25 and not result.final_party_1_enemy_damage_power)
+handlers["run:start"]()
+assert(not sample().damage_taken and not sample().discarded_hits and not sample().enemy_kills_power)
