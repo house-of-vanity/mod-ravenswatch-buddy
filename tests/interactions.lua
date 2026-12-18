@@ -1,0 +1,52 @@
+package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
+local hooks, now, player, path = {}, 10, 0x1100, "assets/Fountain's Spring.entity.ot"
+os.time = function() return now end
+package.loaded.rsmm = {
+    log=function() end, give={hero=function() return player end},
+    interact={name=function(p) assert(p == 0x2000); return path end},
+    on=function(event, cb) hooks[event] = cb end,
+}
+local s = require "screens"
+local i = require "interactions"
+local function ask(actor)
+    s.reset()
+    i.observe{phase="validate", dispatcher=0x1100}
+    i.observe{phase="request", dispatcher=0x2100, entity=0x2000, interactor=actor, pos={1,2,3}}
+end
+local function open(dispatcher)
+    i.observe{phase="local_success", dispatcher=dispatcher}
+    s.event("ui:open", {class="SelectionMenu"}, 2)
+    local row = {}
+    s.attach(row)
+    for _, v in pairs(row) do assert(type(v) ~= "table" and v ~= 0x2000 and v ~= 0x1100) end
+    return row
+end
+ask(0x1000)
+local row = open(player)
+assert(row.interaction_source == "Fountain_s_Spring" and row.interaction_match == "actor")
+assert(row.interaction_target_resolved and row.interaction_actor_validated and row.interaction_position_resolved)
+ask(nil)
+assert(open(0x2100).interaction_match == "target")
+ask(0x3000)
+assert(not open(player).interaction_source)
+ask(0x1000)
+assert(not open(0x5000).interaction_source)
+ask(0x1000)
+now = 13
+assert(not open(player).interaction_source)
+for _, phase in ipairs({"reject","canceled","failed"}) do
+    ask(0x1000)
+    i.observe{phase=phase}
+    assert(not open(player).interaction_source)
+end
+ask(0x1000)
+hooks["gameplay:MAP_GENERATION_DONE"]()
+assert(not open(player).interaction_source)
+ask(0x1000)
+i.observe{phase="request",dispatcher=player,entity=0x1000,interactor=0x1000}
+assert(not open(player).interaction_source)
+for _, invalid in ipairs({"Hero_Merlin","secret\nvalue",""}) do
+    path = invalid
+    ask(0x1000)
+    assert(not open(player).interaction_source)
+end

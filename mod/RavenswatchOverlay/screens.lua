@@ -16,9 +16,16 @@ function M.reset()
     stack, pending, interaction = {}, nil, nil
 end
 
-function M.trace_interaction(phase, source)
+function M.trace_interaction(phase, source, match, pending)
     if phase == "request" or not trace or os.time() - trace.time > 2 then
         trace = {time=os.time()}
+    end
+    if phase == "request" then
+        trace.target = pending ~= nil
+        trace.position = pending and pending.position
+        trace.actor = pending and pending.player ~= nil
+    elseif phase == "local_success" then
+        trace.match = match
     end
     trace[phase] = source or "unresolved"
 end
@@ -159,6 +166,10 @@ function M.attach(row)
     row.interaction_source = s.source
     row.menu_references = s.references
     if s.trace then
+        row.interaction_target_resolved = s.trace.target
+        row.interaction_position_resolved = s.trace.position
+        row.interaction_actor_validated = s.trace.actor
+        row.interaction_match = s.trace.match
         row.interaction_request = s.trace.request
         row.interaction_success = s.trace.success
         row.interaction_local = s.trace.local_success

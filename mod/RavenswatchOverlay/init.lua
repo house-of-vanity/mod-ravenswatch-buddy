@@ -8,6 +8,7 @@ local encounters = require "encounters"
 local offers = require "offers"
 local screens = require "screens"
 local placements = require "placements"
+local interactions = require "interactions"
 local evidence = require "menu_evidence"
 local config = {}
 if R.config and R.config.get then
@@ -62,6 +63,7 @@ local function reset(started)
     recent, held, last_count, tiers = {}, nil, nil, nil
     captured, candidates, roster = nil, {}, nil
     screens.reset()
+    interactions.reset()
     melodies.reset()
     pickup_requests = 0
     life = {}
@@ -192,23 +194,6 @@ for _, event in ipairs(R.events.known("gameplay")) do
         or event:match("^DUPLICATE_RANDOM_.*_OBJECT$") then
         observe("gameplay:" .. event, {})
     end
-end
-if R.interact and R.interact.on and R.interact.name then
-    R.interact.on("*", function(ev)
-        if ev.phase == "failed" or ev.phase == "canceled" or ev.phase == "reject" then
-            screens.interaction(nil, true)
-            return
-        end
-        if ev.phase ~= "request" and ev.phase ~= "local_success" and ev.phase ~= "success" then return end
-        -- The request payload can fall back to the hero when the target is missing.
-        local ok, name = false, nil
-        if ev.entity then ok, name = pcall(R.interact.name, ev.entity) end
-        local source = ok and type(name) == "string" and #name <= 160
-            and name:gsub("\\", "/"):match("^[%w_./%-]+$") or nil
-        R.log("[buddy] interaction", ev.phase, ev.seq or 0, source or "unresolved")
-        if ev.phase == "local_success" then screens.interaction(source) end
-        screens.trace_interaction(ev.phase, source)
-    end)
 end
 R.log("[buddy] choice listeners ready")
 

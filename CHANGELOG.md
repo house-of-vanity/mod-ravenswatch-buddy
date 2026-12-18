@@ -28,6 +28,7 @@
 - **In-game** — Keep inventory tracking active through incomplete opening samples and clear stale item identities when the pool reloads. New recordings separate grant calls, distinct objects, copies and registrations.
 - **CLI** — `inventory` reports saved object types and quantities separately. It only lists registered power-ups when the object IDs agree with the save.
 - **Desktop** — Restored missing talent descriptions for Pied Piper and Kintarō.
+- **In-game** — Match interaction outcomes to a recent target even when the game sends local success to the hero. Discard conflicting or expired requests.
 - **Desktop** — Prevented chapter labels from overlapping or extending past the timeline.
 - **Desktop** — Corrected oversized text and missing build details in Steam Deck Game Mode when X11 applies display scaling.
 
