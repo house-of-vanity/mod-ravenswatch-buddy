@@ -1,0 +1,134 @@
+name: Test and package
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.platform }}
+    # Same-repo updates already run on push. Keep merge checks on open/reopen and for forks.
+    if: github.event_name != 'pull_request' || github.event.action != 'synchronize' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+            extension: tar.gz
+          - platform: macos-arm64
+            runner: macos-15
+            extension: dmg
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      RELEASE_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup override set stable
+          cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+      - name: Test the collector and legacy overlay
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4 python3-tk
+          for suite in tests/*.lua; do lua5.4 "$suite"; done
+          /usr/bin/python3 -m unittest -q test_overlay
+      - name: Verify Rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-features --all-targets -- -D warnings
+          cargo test --locked --all-features
+      - name: Set up Python for the RSMM importer
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Linux'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check out the RSMM importer
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Ravenswatch-Modding/RavenswatchModManager
+          ref: e9d8e7d04e4a8a5e7e82b7b21b73a9646a5392e5 # v6.2.2
+          path: target/rsmm
+          sparse-checkout: |
+            src/rsmm
+            data/asset_map.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Package and test Linux
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y x11-utils xvfb xauth
+          bash package.sh
+          export RSMM_SRC="$PWD/target/rsmm/src"
+          xvfb-run -a -s '-screen 0 1920x1080x24' bash tests/package.sh
+          bash packaging/release-notes.sh "$(cargo pkgid --locked | sed 's/.*[#@]//')" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and test the macOS disk image
+        if: env.RELEASE_TAG == 'true' && runner.os == 'macOS'
+        run: |
+          bash package.sh --macos
+          bash tests/package.sh
+      - name: Upload tested package and checksum
+        if: env.RELEASE_TAG == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ravenswatch-buddy-${{ matrix.platform }}
+          path: |
+            target/ravenswatch-buddy-*-${{ matrix.platform }}.${{ matrix.extension }}
+            target/ravenswatch-buddy-*-${{ matrix.platform }}.${{ matrix.extension }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish GitHub Release
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tagged commit is on main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::Release tags must point to a commit on main."
+            exit 1
+          }
+          bash packaging/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ravenswatch-buddy-*
+          path: packages
+          merge-multiple: true
+      - name: Verify and publish tested packages
+        working-directory: packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prefix="ravenswatch-buddy-${GITHUB_REF_NAME#v}"
+          assets=()
+          for file in "$prefix-linux-x86_64.tar.gz" "$prefix-macos-arm64.dmg"; do
+            sha256sum "$file" | diff -u "$file.sha256" -
+            assets+=("$file" "$file.sha256")
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$(git rev-parse HEAD)"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Ravenswatch Buddy ${GITHUB_REF_NAME#v}" --notes-file ../notes.md "${assets[@]}"

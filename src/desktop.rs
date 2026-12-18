@@ -123,9 +123,11 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                 Err(_) => return,
             }
         };
-        let state = std::env::var_os("RW_BUDDY_STATE")
-            .map(PathBuf::from)
-            .or_else(|| crate::state_path(None).ok());
+        let state = if src.host.is_none() {
+            crate::state_path(None).ok()
+        } else {
+            None
+        };
         let game = std::env::var_os("RW_BUDDY_GAME_DIR")
             .map(PathBuf::from)
             .or_else(|| src.host.as_ref().map(|_| src.root.join(".art")))

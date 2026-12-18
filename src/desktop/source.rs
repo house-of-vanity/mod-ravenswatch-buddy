@@ -149,7 +149,7 @@ impl Source {
         if self.art_ready() {
             return Ok(root);
         }
-        let base = r#"cd "$HOME/.local/share/Steam/steamapps/common/Ravenswatch" && "#;
+        let base = format!("game=$(\n{}) && cd \"$game\" && ", crate::steam::DISCOVER);
         let raw = Self::ssh(host, &format!("{base}cat asset_map.json"))?;
         let catalog: HashSet<_> = crate::hud::icons::catalog()
             .into_values()
