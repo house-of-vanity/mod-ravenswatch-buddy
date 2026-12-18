@@ -57,15 +57,10 @@ pub(super) fn observe(row: &Row, seen: &mut BTreeSet<&'static str>) {
     }
     if text(row, "selection_screen") == Some("SandmanMenu")
         && text(row, "shop_slots_status") == Some("sampled")
-        && let Some(slots) = text(row, "shop_slots")
-        && slots.split('|').count() == 6
-        && slots.split('|').all(|s| {
-            s.split_once('=')
-                .is_some_and(|(id, flag)| !id.is_empty() && matches!(flag, "0" | "1"))
-        })
+        && let Some(slots) = text(row, "shop_slots").and_then(crate::items::slots)
     {
         seen.insert("six_shop_slots");
-        if slots.split('|').any(|s| s.ends_with("=1")) {
+        if slots.iter().any(|(_, sold)| *sold) {
             seen.insert("sold_shop_slot");
         }
     }

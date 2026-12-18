@@ -69,6 +69,9 @@ pub fn classify(row: &Row) -> Screen {
         );
     }
     if class == Some("SandmanMenu") || flag("shop") {
+        if let Some(advice) = crate::items::sandman(row) {
+            return Screen::Hint(advice);
+        }
         if Melody::Sheherazad.completed(row) {
             return hint("Sandman · Sheherazad", Melody::Sheherazad.info().effect);
         }

@@ -1,4 +1,4 @@
--- Build-specific diagnostics only. Never feed these rows to the offer pool.
+-- Keep visible shop slots separate from the pool of possible replacements.
 local R = require "rsmm"
 local inventory = require "inventory"
 local guard = require "probe_guard"
