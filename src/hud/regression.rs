@@ -1,4 +1,5 @@
 mod files;
+mod signals;
 use super::Panel;
 use crate::{
     Result, Snapshot,
@@ -17,6 +18,7 @@ use std::{
 struct Report {
     frames: usize,
     fresh: usize,
+    signals: BTreeSet<&'static str>,
     advice_frames: usize,
     star_spends: usize,
     selections: usize,
@@ -452,6 +454,7 @@ fn audit(input: impl BufRead) -> Result<Report> {
             continue;
         };
         replay.report.fresh += 1;
+        signals::observe(&row, &mut replay.report.signals);
         if row.contains_key("hero_controllers") {
             heroes::annotate(&mut row);
         }
@@ -516,6 +519,29 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         audit(input.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn coverage_requires_observations_and_ignores_duplicate_samples() {
+        let shop = json!({"selection_screen":"SandmanMenu", "shop_slots_status":"sampled","shop_slots":"a=0|b=1|c=0|d=0|e=0|f=0"});
+        let roll = json!({"selection_screen":"SelectionMenu","roll_index":2,"roll_stars_before":2,"roll_stars_after":2,"roll_cost_probe":1});
+        let empty = json!({"hero_count":0,"shield_amount":0,"roll_index":2,"roll_cost_probe":1,"selection_screen":"SelectionMenu"});
+        let report = check(&[
+            empty,
+            shop.clone(),
+            shop,
+            roll,
+            json!({"buddy_status":"defeat","chapter_reports":1}),
+        ]);
+        assert_eq!(
+            report.signals,
+            BTreeSet::from([
+                "six_shop_slots",
+                "sold_shop_slot",
+                "replacement_same_stars",
+                "chapter_reports"
+            ])
+        );
     }
 
     fn chest(stars: u64, item: &str) -> Value {
