@@ -1,0 +1,385 @@
+// Rarity scenarios derived from the same Build Maker descriptions as tooltips.json.
+// A hit coefficient or a flat proc needs a trigger count. Neither scales a whole source.
+use crate::{
+    coach::Row,
+    combat::{self, Focus},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::LazyLock};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Bonus,
+    Crit,
+    Speed,
+    Hit,
+    Flat,
+    Context,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    kind: Kind,
+    #[serde(default)]
+    sources: Vec<String>,
+    values: Option<[f64; 4]>,
+    condition: Option<String>,
+}
+
+static RULES: LazyLock<BTreeMap<String, BTreeMap<String, Rule>>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../data/projections.json")).expect("talent projections")
+});
+
+fn crit_gain(row: &Row, source: &str, points: f64) -> Option<f64> {
+    let slot = match source {
+        "Attack" => "basic",
+        "Power" => "primary",
+        "Special" => "secondary",
+        "Defense" => "defensive",
+        "Ultimate" => "ultimate",
+        "Dash" => "dash",
+        "Trait" => "trait",
+        _ => return None,
+    };
+    let stat = |key: &str| row.get(key)?.as_f64().filter(|n| *n >= 0.);
+    let key = format!("crit_chance_{slot}");
+    let local = if row.contains_key(&key) {
+        stat(&key)?
+    } else {
+        0.
+    };
+    let chance = (0.05 + stat("crit_chance")? + local).min(1.);
+    let extra = 0.50 + stat("crit_damage")?;
+    (extra <= 10.).then(|| points.min(100. * (1. - chance)) * extra / (1. + chance * extra))
+}
+
+impl Rule {
+    // At full coverage of the described scenario, with the observed source mix.
+    fn potential(&self, row: &Row, focus: Focus, value: f64) -> Option<f64> {
+        if !self.sources.iter().any(|s| s == focus.ability) {
+            return None;
+        }
+        let damage = |s: &str| {
+            row.get(&format!("recent_damage_{}", s.to_ascii_lowercase()))
+                .and_then(|v| v.as_f64())
+                .unwrap_or_default()
+        };
+        let total: f64 = combat::KINDS.into_iter().map(damage).sum();
+        let mut gain = 0.;
+        for source in &self.sources {
+            let percent = match self.kind {
+                Kind::Bonus => value,
+                Kind::Crit => crit_gain(row, source, value)?,
+                Kind::Speed if focus.sustained_attacks => value,
+                _ => return None,
+            };
+            gain += damage(source) / total * percent;
+        }
+        gain.is_finite().then_some(gain)
+    }
+}
+
+#[derive(Serialize)]
+struct Card {
+    name: &'static str,
+    tier: usize,
+    kind: Kind,
+    sources: &'static [String],
+    condition: Option<&'static str>,
+    value: Option<f64>,
+    potential_total_percent: Option<f64>,
+    comparison_points: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    break_even_coverage_percent: Option<f64>,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct Comparison {
+    cards: Vec<Card>,
+}
+
+impl Comparison {
+    pub fn new(row: &Row, hero: &str, focus: Option<Focus>) -> Self {
+        focus
+            .and_then(|f| Self::read(row, hero, Some(f)))
+            .unwrap_or_default()
+    }
+
+    fn read(row: &Row, hero: &str, focus: Option<Focus>) -> Option<Self> {
+        let n = row.get("offer_count")?.as_u64()?;
+        if !(2..=6).contains(&n) {
+            return None;
+        }
+        let h = super::HEROES.iter().find(|h| h.name == hero)?;
+        let rules = RULES.get(hero)?;
+        let mut cards = Vec::new();
+        let mut estimates = Vec::new();
+        for i in 1..=n {
+            let t = h.lookup(row.get(&format!("offer_{i}"))?.as_str()?)?;
+            let tier = usize::try_from(row.get(&format!("offer_tier_{i}"))?.as_u64()?).ok()?;
+            if tier > 3 || cards.iter().any(|c: &Card| c.name == t.name) {
+                return None;
+            }
+            let rule = rules.get(&t.name)?;
+            let value = rule.values.map(|v| v[tier]);
+            let potential = focus.and_then(|f| rule.potential(row, f, value?));
+            // Broad marks and global crit windows lack reliable uptime. Never give
+            // them a full-coverage advantage over a single ability.
+            if let Some(gain) = potential
+                && rule.sources.len() <= 2
+                && focus.is_some_and(|f| t.scales(f.ability))
+            {
+                estimates.push((cards.len(), gain));
+            }
+            cards.push(Card {
+                name: &t.name,
+                tier,
+                kind: rule.kind,
+                sources: &rule.sources,
+                condition: rule.condition.as_deref(),
+                value,
+                potential_total_percent: potential,
+                comparison_points: 0,
+                break_even_coverage_percent: None,
+            });
+        }
+        estimates.sort_by(|a, b| b.1.total_cmp(&a.1));
+        if let [(best, gain), (_, next), ..] = estimates.as_slice() {
+            if *gain > *next && *next > 0. && cards[*best].condition.is_some() {
+                cards[*best].break_even_coverage_percent = Some(100. * next / gain);
+            }
+            // A conditional scenario can break a tie, never buy a rarity tier (7).
+            let cap = if cards[*best].condition.is_some() {
+                5.
+            } else {
+                10.
+            };
+            let margin = gain.max(0.) - next.max(0.);
+            cards[*best].comparison_points = (margin / 2.).round().min(cap) as u8;
+        }
+        Some(Self { cards })
+    }
+
+    pub fn bonus(&self, name: &str, f: Focus) -> (u8, String) {
+        let Some(card) = self
+            .cards
+            .iter()
+            .find(|c| c.name == name && c.comparison_points > 0)
+        else {
+            return (f.points(), f.reason());
+        };
+        let potential = card.potential_total_percent.unwrap_or_default();
+        let condition = card
+            .condition
+            .map(|s| format!(" · {s}"))
+            .unwrap_or_default();
+        (
+            f.points() + card.comparison_points,
+            format!(
+                "{} {}% · potential +{potential:.0}% total{condition}",
+                f.ability, f.percent
+            ),
+        )
+    }
+}
+
+pub(crate) fn report(row: &Row) -> crate::Result<String> {
+    let hero = super::identify(row).ok_or("Unknown hero")?;
+    let focus = combat::focus(row);
+    let mut comparison = Comparison::read(row, &hero.name, focus)
+        .ok_or("Expected regular talent offers with known tiers")?;
+    for card in &mut comparison.cards {
+        for value in [
+            &mut card.potential_total_percent,
+            &mut card.break_even_coverage_percent,
+            &mut card.value,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *value = (*value * 10.).round() / 10.;
+        }
+    }
+    Ok(serde_json::to_string_pretty(&serde_json::json!({
+        "hero":hero.name, "focus":focus.map(|f|f.ability), "recent_share_percent":focus.map(|f|f.percent),
+        "suggestion":crate::coach::recommend(row).map(|advice|advice.title),
+        "scenario":"Full coverage of stated conditions at the recent damage mix. Hit and flat values are per trigger. Break-even compares the best damage scenario against the runner-up at full coverage.",
+        "cards":comparison.cards
+    }))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{coach, heroes::HEROES};
+    use serde_json::json;
+
+    #[test]
+    fn catalog_covers_all_regular_talents_and_tiers() {
+        let tooltips: BTreeMap<String, Vec<String>> =
+            serde_json::from_str(include_str!("../../data/tooltips.json")).unwrap();
+        assert_eq!(RULES.len(), HEROES.len());
+        for h in HEROES.iter() {
+            let rules = &RULES[&h.name];
+            let regular = h.talents.iter().filter(|t| t.stage == 1);
+            assert_eq!(regular.clone().count(), rules.len());
+            for t in regular {
+                let r = &rules[&t.name];
+                let key = match h.name.as_str() {
+                    "Kintaro" => "Kintarō",
+                    "Pied Piper" => "The Pied Piper",
+                    other => other,
+                };
+                assert_eq!(tooltips[&format!("{key}/{}", t.name)].len(), 4);
+                assert_eq!(r.values.is_none(), r.kind == Kind::Context);
+                assert_eq!(r.sources.is_empty(), r.kind == Kind::Context);
+                for (i, s) in r.sources.iter().enumerate() {
+                    assert!(combat::KINDS.iter().any(|k| k.eq_ignore_ascii_case(s)));
+                    assert!(!r.sources[..i].contains(s));
+                }
+                if let Some(v) = r.values {
+                    assert!(v.iter().all(|n| n.is_finite() && *n >= -100.));
+                    assert!(v.windows(2).all(|p| p[0] <= p[1]), "{}", t.name);
+                }
+                if r.kind != Kind::Bonus {
+                    assert!(r.condition.as_ref().is_some_and(|s| !s.is_empty()));
+                }
+            }
+        }
+    }
+
+    fn row(hero: &str, a: &str, b: &str) -> Row {
+        json!({"hero_name":hero,"hero_rank":9,"skill_menu":1,"talent_stage":"level_up",
+            "offer_count":2,"offer_1":a,"offer_2":b,"offer_tier_1":0,"offer_tier_2":0,
+            "combat_run":1,"recent_hits_power":60,"enemy_hits_power":60,
+            "recent_damage_power":6000,"enemy_damage_power":6000,"dealt_power":6000,"recent_burst_power":100,
+            "recent_hits_attack":40,"enemy_hits_attack":40,
+            "recent_damage_attack":4000,"enemy_damage_attack":4000,"dealt_attack":4000,"recent_burst_attack":100
+        }).as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn different_power_effects_break_a_tie_without_overriding_unlocks() {
+        for (a, b) in [
+            ("PowerDoubleShot", "PowerConeDamage"),
+            ("PowerConeDamage", "PowerDoubleShot"),
+        ] {
+            let mut r = row("Juliet", a, b);
+            let advice = coach::recommend(&r).unwrap();
+            assert!(advice.title.contains("Double Tap"));
+            assert!(advice.detail.contains("+36%") && advice.detail.contains("both shots"));
+            r.insert("hero_rank".into(), json!(1));
+            assert!(coach::recommend(&r).is_none());
+            r.insert("hero_rank".into(), json!(9));
+            r.remove("recent_hits_power");
+            assert!(coach::recommend(&r).is_none());
+        }
+    }
+
+    #[test]
+    fn piper_wave_ratios_follow_the_offered_rarity_in_both_paths() {
+        let mut r = row(
+            "Pied Piper",
+            "PrimaryWideSpread",
+            "PrimaryMoreWavesAfterDefense",
+        );
+        for tier in 0..4 {
+            r.insert("offer_tier_1".into(), json!(tier));
+            r.insert("offer_tier_2".into(), json!(tier));
+            let estimates = Comparison::new(&r, "Pied Piper", combat::focus(&r));
+            let actual = |i: usize| estimates.cards[i].potential_total_percent.unwrap();
+            assert!((actual(0) - (20. + 5. * tier as f64)).abs() < 0.001);
+            assert!((actual(1) - (40. + 20. * tier as f64)).abs() < 0.001);
+            assert_eq!(estimates.cards[1].comparison_points, 5);
+            r.remove("held_talents");
+            let pick = coach::recommend(&r).unwrap();
+            assert!(
+                pick.title.contains("Extra Measure") && pick.detail.contains("Defense hit"),
+                "{pick:?}"
+            );
+            // Virtuoso already gives Quintuplets a 10 point lead. A full
+            // trigger scenario alone should not outweigh that preference.
+            r.insert(
+                "held_talents".into(),
+                json!("Skill Controller Attack Move Speed"),
+            );
+            assert!(coach::recommend(&r).unwrap().title.contains("Quintuplets"));
+            if tier < 3 {
+                r.insert("offer_tier_2".into(), json!(tier + 1));
+                assert!(
+                    coach::recommend(&r)
+                        .unwrap()
+                        .title
+                        .contains("Extra Measure")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wukong_adds_strikes_to_a_three_hit_chain() {
+        // https://ravenswatch.wiki.gg/wiki/Sun_Wukong
+        let mut r = row("Sun Wukong", "PowerExtraTargets", "PowerLightning");
+        for tier in 0..4 {
+            r.insert("offer_tier_1".into(), json!(tier));
+            let estimates = Comparison::new(&r, "Sun Wukong", combat::focus(&r));
+            let card = &estimates.cards[0];
+            assert!(
+                (card.potential_total_percent.unwrap() - 20. * (tier + 1) as f64).abs() < 0.001
+            );
+            assert!(
+                (card.break_even_coverage_percent.unwrap() - 60. / (tier + 1) as f64).abs() < 0.001
+            );
+        }
+    }
+
+    #[test]
+    fn scenarios_cover_every_hero_without_treating_global_conditions_as_measured() {
+        for h in HEROES.iter() {
+            let cards: Vec<_> = h.talents.iter().filter(|t| t.stage == 1).collect();
+            for (i, t) in cards.iter().enumerate() {
+                let other = cards[(i + 1) % cards.len()];
+                let mut r = row(&h.name, &t.key, &other.key);
+                for tier in 0..4 {
+                    r.insert("offer_tier_1".into(), json!(tier));
+                    let c = Comparison::read(&r, &h.name, combat::focus(&r))
+                        .unwrap_or_else(|| panic!("{} / {}", h.name, t.name));
+                    assert_eq!(c.cards[0].name, t.name);
+                    assert_eq!(c.cards[0].tier, tier);
+                    if c.cards[0].sources.len() > 2 {
+                        assert_eq!(c.cards[0].comparison_points, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn crit_accounts_for_local_bonuses_and_saturation() {
+        let mut r = Row::new();
+        assert_eq!(crit_gain(&r, "Power", 40.), None);
+        r.insert("crit_chance".into(), json!(0.45));
+        r.insert("crit_damage".into(), json!(0.5));
+        r.insert("crit_chance_primary".into(), json!(0.4));
+        assert!((crit_gain(&r, "Power", 40.).unwrap() - 10. / 1.9).abs() < 0.001);
+        assert_eq!(crit_gain(&r, "Attack", 40.), Some(40. / 1.5));
+        r.insert("crit_chance_primary".into(), json!(0.6));
+        assert_eq!(crit_gain(&r, "Power", 40.), Some(0.));
+    }
+
+    #[test]
+    fn trigger_damage_does_not_scale_the_whole_ability() {
+        let r = row("Sun Wukong", "PowerHold", "PowerChain");
+        let f = combat::focus(&r).unwrap();
+        for rules in RULES.values() {
+            for rule in rules
+                .values()
+                .filter(|r| matches!(r.kind, Kind::Hit | Kind::Flat | Kind::Context))
+            {
+                assert_eq!(rule.potential(&r, f, 400.), None);
+            }
+        }
+    }
+}

@@ -107,6 +107,8 @@ enum Command {
     },
     /// Report offline scoring coverage by rarity.
     ItemCoverage,
+    /// Explain rarity-specific talent scenarios in a fresh snapshot.
+    Project { snapshot: PathBuf },
     /// Compare known items against a fresh snapshot, offline.
     RankItems {
         snapshot: PathBuf,
@@ -344,6 +346,12 @@ fn run() -> Result<()> {
         )?,
         Command::Audit { input } => audit::run(library::reader(&input)?, io::stdout().lock())?,
         Command::ItemCoverage => items::coverage(),
+        Command::Project { snapshot } => {
+            let Snapshot::Fresh(row) = serde_json::from_reader(File::open(snapshot)?)? else {
+                return Err("Expected a fresh snapshot".into());
+            };
+            println!("{}", heroes::projection::report(&row)?);
+        }
         Command::RankItems { snapshot, choices } => {
             let Snapshot::Fresh(mut row) = serde_json::from_reader(File::open(snapshot)?)? else {
                 return Err("Expected a fresh snapshot".into());

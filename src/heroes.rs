@@ -1,4 +1,5 @@
 mod pairs;
+pub(crate) mod projection;
 mod transfiguration;
 pub(crate) use transfiguration::Transfiguration;
 // Talent names and ability tags from buildmaker.ravenswatch.com.
@@ -632,6 +633,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
         .filter(|t| held_names.insert(&t.name))
         .collect();
     let focus = crate::combat::focus(row);
+    let comparison = projection::Comparison::new(row, &hero.name, focus);
     let lifesteal = attack_lifesteal(row);
     let healing_burst = lifesteal && hero.volcanic_shots(row).is_some();
     let rank = hero.rank(row);
@@ -716,8 +718,9 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
             }
         }
         if let Some(f) = focus.filter(|f| t.stage == 1 && t.scales(f.ability)) {
-            points += u64::from(f.points());
-            reason = f.reason();
+            let (bonus, why) = comparison.bonus(&t.name, f);
+            points += u64::from(bonus);
+            reason = why;
         }
         let mut combos = held
             .iter()
