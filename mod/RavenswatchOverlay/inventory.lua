@@ -40,9 +40,10 @@ function M.prototype(def)
 end
 
 local copies, origin, interrupted, resume
-local previous, chapter_registrations
+local previous, chapter_registrations, grant_calls, unresolved
 function M.reset(started)
     previous, chapter_registrations = nil, 0
+    grant_calls, unresolved = 0, 0
     resume = nil
     copies, origin, interrupted = {}, started and "starting" or "partial", nil
     names, next_id, pool_size = {}, 1, nil
@@ -71,7 +72,11 @@ end
 function M.refresh()
     if not R.run.playing() or not R.entity.hero() then return end
     local n = R.give.count()
-    if n < 1 or n > 1024 then return end
+    if type(n) ~= "number" or n % 1 ~= 0 or n < 1 or n > 1024 then
+        -- A rebuilt pool can have the same size and entirely new definitions.
+        if pool_size then names, next_id, definitions, pool_size = {}, 1, {}, nil end
+        return
+    end
     if n ~= pool_size then
         names, next_id, definitions = {}, 1, {}
         pool_size = n
@@ -95,28 +100,42 @@ function M.refresh()
     end
 end
 
+local function low_bits(value, modulus)
+    if type(value) == "number" and value >= 0 and value % 1 == 0 then
+        return math.tointeger(value % modulus)
+    end
+end
+
 -- Inspect only while the SDK owns the argument. Keep the two identity
 -- sources separate until a recorded selection corroborates them.
 local grant_armed = observers.observe("grant", "Hero_GrantMagicalObject", "vppuup",
     function(_, hero, def, count, duplicate)
-        if hero == nil or hero ~= R.entity.hero() then return end
+        if not hero or hero == 0 or hero ~= R.entity.hero() then return end
+        grant_calls = grant_calls + 1
         local key = definitions[def]
-        local entry = { key = key, label = M.label(def), count = count % 65536, flag = duplicate % 256 }
+        local entry = { key = key, label = M.label(def),
+            count = low_bits(count, 65536), flag = low_bits(duplicate, 256) }
         grant_serial = grant_serial + 1
         entry.serial = grant_serial
         local screen = screens.current()
         entry.screen = screen and screen.serial
         local ok, kind, resource = pcall(runtime.owner_resource, def, M)
-        if ok then entry.kind, entry.resource = kind, resource end
+        if ok then
+            entry.kind = kind
+            if type(resource) == "string" and known[resource:lower()] == resource then
+                entry.resource = resource
+            end
+        end
         local id = entry.resource
-        if id and known[id:lower()] == id and entry.count > 0 then
+        if id and entry.count and entry.count > 0 then
             copies[id] = (copies[id] or 0) + entry.count
         else
-            interrupted = "unresolved"
+            unresolved = unresolved + 1
+            interrupted = interrupted or "unresolved"
         end
         grants[#grants + 1] = entry
         if #grants > 8 then table.remove(grants, 1) end
-        R.log("[buddy] grant", names[key] or "unknown", entry.count, entry.flag)
+        R.log("[buddy] grant", names[key] or "unknown", entry.count or "?", entry.flag or "?")
     end)
 
 function M.catalog_id(lo, hi) return names[guid(lo, hi)] end
@@ -151,9 +170,12 @@ end
 function M.attach(snapshot, events)
     snapshot.grant_observer = grant_armed
     if origin == "starting" then
-        origin = snapshot.chapter == 0 and "first_chapter" or "partial"
-        if snapshot.chapter and snapshot.chapter > 0 and snapshot.level and snapshot.shards
-            and not next(copies) and (snapshot.item_registrations or 0) == 0 then
+        if snapshot.chapter == 0 then
+            origin = "first_chapter"
+        elseif grant_calls > 0 or (snapshot.item_registrations or 0) > 0 then
+            origin = "partial"
+        elseif snapshot.chapter and snapshot.chapter > 0 and snapshot.level and snapshot.level > 0
+            and snapshot.shards and snapshot.shards >= 0 then
             resume = {chapter=snapshot.chapter, level=snapshot.level, shards=snapshot.shards}
             origin = "resumed"
         end
@@ -163,14 +185,30 @@ function M.attach(snapshot, events)
         snapshot.resume_chapter = resume.chapter
     end
     local totals, granted = {}, 0
+    local object_types, object_copies = 0, 0
     for id, count in pairs(copies) do
         granted = granted + count
+        if not id:match("^Power_Up_") then
+            object_types = object_types + 1
+            object_copies = object_copies + count
+        end
         totals[#totals + 1] = id .. "=" .. tostring(count)
     end
     table.sort(totals)
     snapshot.grant_totals = table.concat(totals, "|")
-    snapshot.grant_history = interrupted or origin
+    snapshot.grant_history = interrupted or (origin == "starting" and "partial" or origin)
     track_chapter(snapshot, #totals, granted)
+    -- Cumulative local grants only. Neither count establishes current ownership.
+    if grant_armed then
+        snapshot.grant_calls, snapshot.grant_unresolved = grant_calls, unresolved
+        snapshot.grant_types, snapshot.grant_copies = #totals, granted
+        snapshot.grant_object_types, snapshot.grant_object_copies = object_types, object_copies
+        if snapshot.item_registrations then
+            local calls = snapshot.item_registrations - (snapshot.chapter_registrations or 0)
+            snapshot.registration_copy_delta = calls - granted
+            snapshot.registration_type_delta = calls - #totals
+        end
+    end
     for i, entry in ipairs(grants) do
         local prefix = "grant_" .. i .. "_"
         snapshot[prefix .. "id"] = names[entry.key] or "unknown"
