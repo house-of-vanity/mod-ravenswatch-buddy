@@ -202,6 +202,18 @@ impl Comparison {
 }
 
 pub(crate) fn report(row: &Row) -> crate::Result<String> {
+    if row.get("skill_menu").and_then(|v| v.as_u64()) != Some(1)
+        || !matches!(
+            crate::screens::classify(row),
+            crate::screens::Screen::Normal
+        )
+        || row
+            .get("talent_stage")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s != "level_up")
+    {
+        return Err("Expected an open regular talent selection".into());
+    }
     let hero = super::identify(row).ok_or("Unknown hero")?;
     let evidence = combat::evidence(row);
     let focus = evidence.as_ref().and_then(|e| e.focus(row));
@@ -401,6 +413,77 @@ mod tests {
             rule.potential(&r, &combat::evidence(&r).unwrap(), 10.),
             None
         );
+    }
+
+    #[test]
+    fn report_uses_open_selections_and_preserves_a_missing_estimate() {
+        let mut r = row("Pied Piper", "PrimaryWideSpread", "DefensiveHealOnHit");
+        let v: serde_json::Value = serde_json::from_str(&report(&r).unwrap()).unwrap();
+        assert_eq!(v["cards"][0]["potential_total_percent"], 20.);
+        assert!(
+            v["cards"][1]["description"]
+                .as_str()
+                .unwrap()
+                .contains("Health")
+        );
+        assert!(v["cards"][1]["potential_total_percent"].is_null());
+        for (k, v) in [
+            ("selection_blocked", json!(true)),
+            ("skill_menu", json!(0)),
+            ("talent_stage", json!("unverified")),
+            ("offer_tier_2", json!(4)),
+        ] {
+            let mut hidden = r.clone();
+            hidden.insert(k.into(), v);
+            assert!(report(&hidden).is_err());
+        }
+        r.insert("hero_rank".into(), json!(1));
+        r.insert("offer_1".into(), r["offer_2"].clone());
+        assert!(report(&r).is_err());
+    }
+
+    #[test]
+    fn every_pair_is_order_independent_and_improving_a_tier_cannot_lower_its_margin() {
+        for h in HEROES.iter() {
+            let pool: Vec<_> = h
+                .talents
+                .iter()
+                .filter(|t| t.stage == 1 && t.partner.is_none())
+                .collect();
+            for (i, a) in pool.iter().enumerate() {
+                for b in &pool[i + 1..] {
+                    let mut r = row(&h.name, &a.key, &b.key);
+                    r.insert("crit_chance".into(), json!(0.25));
+                    r.insert("crit_damage".into(), json!(0.15));
+                    let margin = |r: &Row| {
+                        let result = super::super::ranked_offers(h, r).unwrap();
+                        let get = |which: &str| {
+                            result.iter().find(|c| c.1.name == which).unwrap().0 as i64
+                        };
+                        get(&a.name) - get(&b.name)
+                    };
+                    let mut last = [i64::MIN; 4];
+                    for first in 0..4 {
+                        let mut prior = i64::MAX;
+                        for (second, lower) in last.iter_mut().enumerate() {
+                            r.insert("offer_tier_1".into(), json!(first));
+                            r.insert("offer_tier_2".into(), json!(second));
+                            let score = margin(&r);
+                            assert!(score >= *lower, "{} / {} / {}", h.name, a.name, b.name);
+                            assert!(score <= prior, "{} / {} / {}", h.name, a.name, b.name);
+                            prior = score;
+                            *lower = score;
+                            let mut reversed = r.clone();
+                            for k in ["offer_", "offer_tier_"] {
+                                reversed.insert(format!("{k}1"), r[&format!("{k}2")].clone());
+                                reversed.insert(format!("{k}2"), r[&format!("{k}1")].clone());
+                            }
+                            assert_eq!(score, margin(&reversed), "{}/{}", a.name, b.name);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
