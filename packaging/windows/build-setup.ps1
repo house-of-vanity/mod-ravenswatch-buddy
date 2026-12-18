@@ -6,6 +6,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $stage = (Resolve-Path -LiteralPath $BinaryDirectory).Path
 $target = (Resolve-Path -LiteralPath "$PSScriptRoot/../../target").Path
+# Use the existing Linux RSMM installer code without requiring Python on the player's PC.
+$archive = 'python-3.14.4-embed-amd64.zip'
+$python = Join-Path $target $archive
+if (!(Test-Path -LiteralPath $python)) {
+    Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.14.4/$archive" -OutFile $python
+}
+if ((Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash -ne 'cda80a9b1e75c0f1b4f9872ca1b417f0d19bce32facc811aea9180e70fad5fb9') {
+    throw 'Embedded Python checksum mismatch'
+}
+Expand-Archive -LiteralPath $python -DestinationPath "$target/python-3.14.4" -Force
+
 $installer = Join-Path $target 'innosetup-7.1.1-x64.exe'
 $compiler = Join-Path $target 'inno-portable'
 if (!(Test-Path -LiteralPath $installer)) {

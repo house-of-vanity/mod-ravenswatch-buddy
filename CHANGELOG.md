@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Installer** — Windows x64 Setup installs the desktop run viewer for the current user and adds a Start menu shortcut.
+- **Installer** — Windows x64 Setup offers the desktop viewer, in-game overlay with automatic recording, or both. Choose the active RSMM profile and start **Ravenswatch with Buddy** from the Start menu.
 - **Desktop** — **All Devices** (`all://`) combines local runs and cached SSH recordings, skipping duplicate copies. Search by device, hero or date. Open each server to refresh its recordings. Favorites in this view stay separate.
 - **In-game** — Record damage taken, incoming hit counts, confirmed enemy kills by ability and the game's best hit. Discarded hits stay separate when the SDK reports them.
 - **CLI** — `damage` shows these combat counters when available and includes the final hit from new recordings.

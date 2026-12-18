@@ -16,14 +16,141 @@ UninstallDisplayIcon={app}\ravenswatch-buddy.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+DisableReadyPage=no
+
+[Types]
+Name: "viewer"; Description: "Desktop viewer only"
+Name: "both"; Description: "Desktop viewer and in-game overlay"
+Name: "overlay"; Description: "In-game overlay and recording only"
+Name: "custom"; Description: "Custom installation"; Flags: iscustom
+
+[Components]
+Name: "viewer"; Description: "Desktop run viewer"; Types: viewer both
+Name: "overlay"; Description: "In-game overlay and automatic recording (requires RSMM)"; Types: overlay both
 
 [Files]
+Source: "..\..\target\python-3.14.4\*"; DestDir: "{app}\overlay"; Components: overlay; Flags: ignoreversion; Excludes: "*.cat"
+Source: "..\linux\rsmm_setup.py"; DestDir: "{app}\overlay"; Components: overlay; Flags: ignoreversion
+Source: "overlay.py"; DestDir: "{app}\overlay"; Components: overlay; Flags: ignoreversion
 Source: "{#SourceDir}\ravenswatch-buddy.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\target\ThirdPartyNotices.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\..\data\germania-one\OFL.txt"; DestDir: "{app}\licenses"; DestName: "GermaniaOne-OFL.txt"; Flags: ignoreversion
+Source: "..\..\target\RavenswatchOverlay.zip"; DestDir: "{app}\overlay"; Components: overlay; Flags: dontcopy
+Source: "{tmp}\install.json"; DestDir: "{app}\overlay"; Components: overlay; Flags: external ignoreversion
 
 [Icons]
-Name: "{group}\Ravenswatch Buddy"; Filename: "{app}\ravenswatch-buddy.exe"
+Name: "{group}\Ravenswatch Buddy"; Filename: "{app}\ravenswatch-buddy.exe"; Components: viewer
+Name: "{group}\Ravenswatch with Buddy"; Filename: "{app}\overlay\pythonw.exe"; Parameters: "-B overlay.py launch"; WorkingDir: "{app}\overlay"; IconFilename: "{app}\ravenswatch-buddy.exe"; Components: overlay
 
 [Run]
-Filename: "{app}\ravenswatch-buddy.exe"; Description: "Open Ravenswatch Buddy"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ravenswatch-buddy.exe"; Description: "Open Ravenswatch Buddy"; Components: viewer; Flags: nowait postinstall skipifsilent
+
+[Code]
+var
+  Paths: TInputDirWizardPage;
+  Tools: String;
+  Pending: Boolean;
+
+function RunHelper(Dir, Args: String): String;
+var
+  Code: Integer;
+  Detail: AnsiString;
+  ErrorFile: String;
+begin
+  Result := '';
+  ErrorFile := ExpandConstant('{tmp}\buddy-error.txt');
+  DeleteFile(ErrorFile);
+  if Exec(Dir + '\python.exe', '-B overlay.py ' + Args + ' "' + ErrorFile + '"',
+          Dir, SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then exit;
+  Result := 'Buddy could not run the overlay helper. Check RSMM and the selected folders.';
+  if LoadStringFromFile(ErrorFile, Detail) then Result := UTF8Decode(Detail);
+  Log(Result);
+end;
+
+procedure InitializeWizard;
+begin
+  Paths := CreateInputDirPage(wpSelectComponents, 'Set up the in-game overlay',
+    'Close the game and Ravenswatch Mod Manager (RSMM) before installing.',
+    'Choose the active RSMM profile. Setup applies all enabled mods in it and installs the shared loader if needed.',
+    False, '');
+  Paths.Add('Game folder containing Ravenswatch.exe');
+  Paths.Add('Active RSMM profile folder');
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = Paths.ID) and not WizardIsComponentSelected('overlay');
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Ini, Error: String;
+begin
+  Result := True;
+  if CurPageID <> wpSelectComponents then exit;
+  if not WizardIsComponentSelected('overlay') then begin
+    Result := WizardIsComponentSelected('viewer') and
+              not FileExists(ExpandConstant('{app}\overlay\install.json'));
+    if not Result then SuppressibleMsgBox('Select at least one component. To remove an existing overlay, uninstall Buddy first.', mbError, MB_OK, IDOK);
+    exit;
+  end;
+  if Tools <> '' then exit;
+  ExtractTemporaryFiles('{app}\overlay\*');
+  Tools := ExpandConstant('{tmp}\') + '{app}\overlay';
+  Ini := ExpandConstant('{tmp}\paths.ini');
+  Error := RunHelper(Tools, 'defaults "' + ExpandConstant('{app}') + '" "' + Ini + '"');
+  if Error <> '' then RaiseException(Error);
+  Paths.Values[0] := ExpandConstant('{param:GAME}');
+  Paths.Values[1] := ExpandConstant('{param:PROFILE}');
+  if Paths.Values[0] = '' then Paths.Values[0] := GetIniString('paths', 'game', '', Ini);
+  if Paths.Values[1] = '' then Paths.Values[1] := GetIniString('paths', 'profile', '', Ini);
+end;
+
+function Directories: String;
+begin
+  Result := ' "' + RemoveBackslashUnlessRoot(Paths.Values[0]) + '" "' +
+            RemoveBackslashUnlessRoot(Paths.Values[1]) + '"';
+end;
+
+function UpdateReadyMemo(Space, NewLine, UserInfo, Dir, InstallType, Components,
+  Group, Tasks: String): String;
+begin
+  Result := Dir + NewLine + NewLine + Components;
+  if WizardIsComponentSelected('overlay') then
+    Result := Result + NewLine + NewLine + 'Apply enabled RSMM mods and check the loader' +
+      NewLine + Space + 'Game: ' + Paths.Values[0] +
+      NewLine + Space + 'Profile: ' + Paths.Values[1];
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if WizardIsComponentSelected('overlay') then begin
+    Result := RunHelper(Tools, 'install' + Directories + ' "' + ExpandConstant('{app}') +
+      '" "' + ExpandConstant('{tmp}') + '"');
+    Pending := Result = '';
+  end;
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+begin
+  if Step = ssPostInstall then Pending := False;
+end;
+
+procedure DeinitializeSetup;
+begin
+  if Pending then RunHelper(Tools, 'rollback');
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Error: String;
+begin
+  if (Step = usUninstall) and FileExists(ExpandConstant('{app}\overlay\install.json')) then begin
+    Error := RunHelper(ExpandConstant('{app}\overlay'), 'remove');
+    if Error <> '' then begin
+      SuppressibleMsgBox(Error, mbError, MB_OK, IDOK);
+      Abort;
+    end;
+  end;
+end;

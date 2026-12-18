@@ -1,6 +1,6 @@
 # Ravenswatch Buddy
 
-An unofficial SteamOS overlay and desktop run viewer for Ravenswatch. Get suggestions during choices, track damage, and revisit your build at any point in a recorded run.
+An unofficial in-game overlay and desktop run viewer for Ravenswatch. Get suggestions during choices, track damage, and revisit your build at any point in a recorded run.
 
 ## Install on SteamOS
 
@@ -24,11 +24,24 @@ Run the new installer again to update. To uninstall, remove Buddy's wrapper and 
 
 The overlay appears above the minimap during gameplay. Buddy reads icons from the installed game. Recommendations are experimental, especially in co-op. The panel shows up to three damage sources during play and all eight on the results screen.
 
+## Install on Windows x64
+
+1. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) (RSMM) to set up a profile, then close both. The viewer works on its own.
+2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe` from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases). Choose the viewer (default), overlay or both. Setup runs as the current user and includes its own Python runtime for the overlay.
+3. Confirm the game folder and **active RSMM profile**. Setup imports Buddy, applies all enabled mods in that profile and checks the shared loader. If Doctor reports an incompatible game build, update the game and RSMM before retrying. You can still install just the viewer.
+4. Open **Ravenswatch with Buddy** from Start to play and record. The shortcut launches the game or attaches to a running copy that already has the mod loaded. Use windowed or borderless mode. The panel hides when you switch away and the recorder stops when the game closes.
+
+The Windows launcher uses standard telemetry and leaves Steam launch options alone. The Windows package omits experimental marker tracing, reroll tracking and Sandman slot diagnostics that require SDK-private functions. On restricted loaders, randomized talent and chest suggestions may be unavailable. Check `%LOCALAPPDATA%\ravenswatch-overlay\launch.log` if no panel appears. Buddy uses DejaVu Sans when installed, then Segoe UI. Set `RW_BUDDY_FONT` to override the body font.
+
+Setup looks in Steam libraries and `%APPDATA%\rsmm\mods\profiles`. For custom paths set `RW_BUDDY_GAME_DIR`, `RSMM_MODS_DIR` and `RSMM_CLI` (absolute path to `rsmm.exe`). For unattended installation use `/VERYSILENT /COMPONENTS="viewer,overlay" /GAME="..." /PROFILE="..."` with the game and active profile folders.
+
+Run Setup again to update. To remove the overlay or switch profiles, close the game and RSMM and uninstall Buddy in **Settings → Apps** first. Keep RSMM available for removal. Saves, recordings, mod settings and the shared loader stay in place. Save restoration requires Linux.
+
 ## Browse runs
 
 - **Linux** — Open **Ravenswatch Buddy** from the applications menu or run `ravenswatch-buddy` directly.
 - **Mac with Apple silicon** — Open the DMG from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), drag **Ravenswatch Buddy** into **Applications**, then eject the disk image. The app is ad-hoc signed and has not been notarized.
-- **Windows x64** — Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe` from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), then open **Ravenswatch Buddy** from Start. Setup installs the viewer for your account. Uninstalling from **Settings → Apps** keeps your library in `%LOCALAPPDATA%\ravenswatch-overlay`. The in-game overlay and save restoration require Linux.
+- **Windows x64** — Open **Ravenswatch Buddy** from Start after [installing the viewer](#install-on-windows-x64). The default library is `%LOCALAPPDATA%\ravenswatch-overlay`.
 
 The viewer can open existing libraries without the game or mod. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
 
@@ -58,6 +71,6 @@ Run and backup retention default to **Unlimited**. In the mod settings, choose 5
 
 Use stable Rust, Python 3 and a C compiler. Run `bash package.sh` on x86-64 Linux or `bash package.sh --macos` on macOS with Xcode command line tools. The Mac build installs pinned DMG tools in a Python virtual environment under `target/`.
 
-On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and package it with a checksum-verified portable copy of Inno Setup. On a machine without an existing Buddy installation, run `pwsh -NoProfile -File tests/test-setup.ps1` from Git Bash to install, test and uninstall a temporary copy.
+On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and overlay. The script verifies pinned Inno Setup and embedded Python downloads. On a machine without an existing Buddy installation, run `pwsh -NoProfile -File tests/test-setup.ps1` from Git Bash to exercise all three installation modes, update, rollback and removal against a temporary game and test RSMM CLI.
 
 All builds write the package and SHA-256 checksum to `target/`. Run `ravenswatch-buddy --help` for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.
