@@ -70,11 +70,12 @@ function M.event(event, ev, serial)
         or event == "gameplay:ADD_RANDOM_ULTI_SKILL" then
         saved = nil
         for _, menu in ipairs(stack) do
-            menu.cards, menu.batch = nil, nil
+            menu.cards, menu.batch, menu.roll = nil, nil, nil
         end
     elseif event == "ui:open" or event == "ui:close" then
         local class = ev.class
         if not (choices[class] or blockers[class] or ev.kind == "modal") then return end
+        if current and event == "ui:open" then current.roll = nil end
         for i = #stack, 1, -1 do
             if stack[i].class == class then table.remove(stack, i); break end
         end
