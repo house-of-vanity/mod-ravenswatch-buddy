@@ -27,12 +27,21 @@ impl Fonts {
             include_bytes!("../../data/germania-one/GermaniaOne-Regular.ttf") as &[u8],
             Default::default(),
         )?;
+        #[cfg(windows)]
+        let system = std::env::var_os("WINDIR").and_then(|root| {
+            let fonts = Path::new(&root).join("Fonts");
+            ["DejaVuSans.ttf", "segoeui.ttf"]
+                .map(|name| fonts.join(name))
+                .into_iter()
+                .find(|p| p.is_file())
+        });
+        #[cfg(not(windows))]
         let system = [
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ]
         .into_iter()
-        .map(Path::new)
+        .map(std::path::PathBuf::from)
         .find(|p| p.is_file());
         let optional = std::env::var_os("RW_BUDDY_FONT");
         let mut body = if let Some(path) = explicit {
@@ -44,7 +53,7 @@ impl Fonts {
                     .ok()
             })
         };
-        let fallback = match system {
+        let fallback = match system.as_deref() {
             Some(p) => read(p)?,
             None => body.take().ok_or("Install DejaVu Sans or specify --font")?,
         };

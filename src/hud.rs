@@ -15,6 +15,8 @@ mod placement;
 pub(crate) mod regression;
 pub mod shots;
 mod typography;
+#[cfg(windows)]
+pub mod windows;
 #[cfg(target_os = "linux")]
 mod x11;
 pub(crate) use icons::check as check_icons;
@@ -523,6 +525,19 @@ impl Renderer {
 
 #[cfg(target_os = "linux")]
 pub use x11::run;
+
+#[cfg(any(target_os = "linux", windows))]
+fn surface_pixels(image: &RgbaImage, transparent: bool) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(image.len());
+    for p in image.pixels() {
+        let [r, g, b, a] = p.0;
+        // X11 ARGB surfaces and Windows layered windows use premultiplied BGRA.
+        let alpha = if transparent { a } else { 255 };
+        let scale = |v: u8| ((u16::from(v) * u16::from(alpha) + 127) / 255) as u8;
+        bytes.extend_from_slice(&[scale(b), scale(g), scale(r), alpha]);
+    }
+    bytes
+}
 
 #[cfg(test)]
 mod tests {

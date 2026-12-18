@@ -118,11 +118,11 @@ impl Breakdown {
 }
 
 // Only the HUD retains the enriched gameplay row. Recordings keep the terminal marker separate.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 #[derive(Default)]
 pub(super) struct EndScreen(Option<Row>);
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 impl EndScreen {
     pub(super) fn panel(&mut self, snapshot: crate::Snapshot) -> Option<Panel> {
         let mut panel = Panel::from(&snapshot)?;

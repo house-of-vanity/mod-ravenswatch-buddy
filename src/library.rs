@@ -214,14 +214,18 @@ pub(crate) fn restarted(old: &Row, row: &Row) -> bool {
 }
 
 pub fn capture(state: &Path) -> Result<()> {
-    let root = root()?;
-    fs::create_dir_all(root.join("recordings"))?;
-    let lock = File::create(root.join("capture.lock"))?;
-    lock.try_lock().map_err(|_| "Another recorder is active")?;
     let stop = Arc::new(AtomicBool::new(false));
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
+    capture_until(state, &stop)
+}
+
+pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
+    let root = root()?;
+    fs::create_dir_all(root.join("recordings"))?;
+    let lock = File::create(root.join("capture.lock"))?;
+    lock.try_lock().map_err(|_| "Another recorder is active")?;
     eprintln!("Automatic run recording ready");
     let mut profile = LiveProfile::default();
     let mut active: Option<Session> = None;

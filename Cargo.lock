@@ -2011,6 +2011,7 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "windows-sys 0.61.2",
  "winresource",
  "x11rb",
  "zstd",
