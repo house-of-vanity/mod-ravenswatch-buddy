@@ -4,6 +4,7 @@ mod choices;
 mod coach;
 mod combat;
 mod coverage;
+mod descriptions;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod grants;

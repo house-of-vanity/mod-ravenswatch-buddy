@@ -78,6 +78,8 @@ impl Rule {
 #[derive(Serialize)]
 struct Card {
     name: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'static str>,
     tier: usize,
     kind: Kind,
     sources: &'static [String],
@@ -133,6 +135,7 @@ impl Comparison {
             }
             cards.push(Card {
                 name: &t.name,
+                description: None,
                 tier,
                 kind: rule.kind,
                 sources: &rule.sources,
@@ -205,6 +208,9 @@ pub(crate) fn report(row: &Row) -> crate::Result<String> {
     let mut comparison = Comparison::read(row, &hero.name, evidence.as_ref())
         .ok_or("Expected regular talent offers with known tiers")?;
     for card in &mut comparison.cards {
+        card.description = crate::descriptions::talent(&hero.name, card.name)
+            .and_then(|tiers| tiers.get(card.tier))
+            .map(String::as_str);
         for value in [
             &mut card.potential_total_percent,
             &mut card.source_share_percent,
@@ -233,8 +239,6 @@ mod tests {
 
     #[test]
     fn catalog_covers_all_regular_talents_and_tiers() {
-        let tooltips: BTreeMap<String, Vec<String>> =
-            serde_json::from_str(include_str!("../../data/tooltips.json")).unwrap();
         assert_eq!(RULES.len(), HEROES.len());
         for h in HEROES.iter() {
             let rules = &RULES[&h.name];
@@ -242,12 +246,6 @@ mod tests {
             assert_eq!(regular.clone().count(), rules.len());
             for t in regular {
                 let r = &rules[&t.name];
-                let key = match h.name.as_str() {
-                    "Kintaro" => "Kintarō",
-                    "Pied Piper" => "The Pied Piper",
-                    other => other,
-                };
-                assert_eq!(tooltips[&format!("{key}/{}", t.name)].len(), 4);
                 assert_eq!(r.values.is_none(), r.kind == Kind::Context);
                 assert_eq!(r.sources.is_empty(), r.kind == Kind::Context);
                 for (i, s) in r.sources.iter().enumerate() {
