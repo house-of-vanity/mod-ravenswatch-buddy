@@ -39,13 +39,32 @@ local game_values = {
     "remaining_time_before_boss_awakens",
 }
 
+local scene_values = {
+    "hero_count", "deathdoor_hero_count", "perma_death_hero_count",
+    "dream_shard_costs_modifier", "game_session_size", "is_session_host",
+    "hero_death_door", "hero_permadeath", "current_map_id", "random_seed",
+    "is_in_boss_fighting", "is_in_overtime", "is_in_safe_zone", "current_hourglass_time",
+}
+
+local function scene(row)
+    for _, name in ipairs(scene_values) do
+        if not R.game.keys or R.game.keys[name] then row[name] = R.game.cached(name) end
+    end
+    local n = math.tointeger(row.hero_count)
+    if not n or n < 1 or n > 4 then n = nil end
+    row.hero_count = n
+    for _, key in ipairs({"deathdoor_hero_count", "perma_death_hero_count"}) do
+        local count = math.tointeger(row[key])
+        row[key] = n and count and count >= 0 and count <= n and count or nil
+    end
+end
+
 -- Resolve the value records on the game thread. The loader's periodic
 -- callback can then read their live values between gameplay events.
 local tracked_stats = {
-    "deathdoor_hero_count", "perma_death_hero_count",
-    "hero_count", "status_shield", "extra_mo_choice", "extra_skill_choice", "free_reroll",
+    "status_shield", "extra_mo_choice", "extra_skill_choice", "free_reroll",
     "reduce_all_dream_shard_prices", "reduce_sandman_dream_shard_prices",
-    "dream_shard_costs_modifier", "shield_increase", "increase_damage_taken",
+    "shield_increase", "increase_damage_taken",
     "life_on_hit", "crit_chance", "crit_damage", "max_health", "cooldown_reduction",
 }
 for _, slot in ipairs({"basic", "primary", "secondary", "defensive", "trait", "ultimate", "dash"}) do
@@ -56,6 +75,9 @@ end
 local stats = {}
 function M.refresh_records()
     for _, name in ipairs(game_values) do R.game.get(name) end
+    for _, name in ipairs(scene_values) do
+        if not R.game.keys or R.game.keys[name] then R.game.get(name) end
+    end
     if R.game.get("is_in_victory_sequence") == 1 then results.signal("victory") end
     if R.game.get("is_in_defeat_sequence") == 1 then results.signal("defeat") end
     stats = {}
@@ -63,6 +85,16 @@ function M.refresh_records()
         for _, name in ipairs(tracked_stats) do
             if not R.stat.keys or R.stat.keys[name] then
                 stats[name] = R.stat.get(name)
+            end
+        end
+        -- SDK 69 labels this float as an integer. Retain the original for comparison.
+        local shield = R.stat.keys and R.stat.keys.status_shield
+        if type(shield) == "table" and shield.key == 0x173fcd75 then
+            local amount
+            if shield.kind == "f32" then amount = stats.status_shield
+            elseif shield.kind == "int" and R.entity.value then amount = R.entity.value(shield.key) end
+            if type(amount) == "number" and amount >= 0 and amount < math.huge then
+                stats.shield_amount = amount
             end
         end
     end
@@ -116,7 +148,8 @@ function M.sample()
     }
     for key, value in pairs(stats) do row[key] = value end
     row.max_health, row.cooldown_reduction_primary, row.cooldown_reduction_secondary = nil, nil, nil
-    combat.attach(row)
+    scene(row)
+    combat.attach(row, damage)
     return row
 end
 
