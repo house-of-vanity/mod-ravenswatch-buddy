@@ -1,33 +1,86 @@
 -- Tile placement does not imply marker visibility. Keep locations off the HUD.
 local R = require "rsmm"
+local markers = require "marker_trace"
 local M = {}
 local generation, pending, status = 0, nil, "unavailable"
 
 local labels, label_count, reveals, summary = {}, 0, 0, nil
 
--- A dispatcher can receive multiple events. It does not identify a visible POI.
+local positions, revealed, visits, teleports = {}, {}, 0, {}
+local active = false
+
+local function label(handle)
+    local key
+    if type(handle) == "string" and handle:match("^0[xX]%x+$") then
+        key = handle:sub(3):lower():gsub("^0+", "")
+    elseif type(handle) == "number" and handle > 0 and math.tointeger(handle) then
+        key = string.format("%x", handle)
+    end
+    if not key or key == "" or #key > 16 then return end
+    if not labels[key] and label_count < 512 then
+        label_count = label_count + 1
+        labels[key] = label_count
+    end
+    return labels[key]
+end
+
+-- Accept only an isolated position match within one world unit. A tile is
+-- not the interaction target and can contain several different actors.
+local function nearby(pos)
+    if type(pos) ~= "table" then return end
+    for i=1,3 do if type(pos[i]) ~= "number" then return end end
+    local match
+    for i, t in ipairs(positions) do
+        if t.x and t.y and t.z and t.spawned then
+            local d = (pos[1]-t.x)^2 + (pos[2]-t.y)^2 + (pos[3]-t.z)^2
+            if d <= 1 then
+                if match then return end
+                match = i
+            end
+        end
+    end
+    return match
+end
+
+local function request(ev)
+    if not active or not ev.entity or ev.entity == 0 or ev.entity == ev.interactor then return end
+    local id = label(ev.dispatcher)
+    if not id then return end
+    summary.request_label, summary.nearby_tile = id, nearby(ev.pos)
+    markers.target(ev.entity, id, generation)
+end
+
+-- Repeated labels are evidence of continuity only, never visibility.
 function M.observe(entry, ev)
-    if entry.event == "gameplay:CROWS_MAP_REVEAL" then
+    local reveal = entry.event == "gameplay:CROWS_MAP_REVEAL"
+    if reveal then
         reveals = reveals + 1
         entry.reveal_index = reveals
     elseif entry.event ~= "gameplay:MINIMAP_PING"
         and entry.event ~= "gameplay:LOCAL_INTERACTION_SUCCESS" then return end
     entry.generation = generation
-    local handle = ev.dispatcher
-    if type(handle) ~= "string" or not handle:match("^0[xX]%x+$") then return end
-    local key = handle:sub(3):lower():gsub("^0+", "")
-    if key == "" or #key > 16 then return end
-    if not labels[key] and label_count < 512 then
-        label_count = label_count + 1
-        labels[key] = label_count
+    local id = label(ev.dispatcher)
+    entry.dispatcher_label = id
+    if not active or not id then return end
+    if reveal then
+        revealed[id] = reveals
+    elseif entry.event == "gameplay:LOCAL_INTERACTION_SUCCESS" and revealed[id] then
+        entry.prior_reveal_index = revealed[id]
+        visits = visits + 1
     end
-    entry.dispatcher_label = labels[key]
+end
+
+local function reset()
+    markers.reset()
+    labels, label_count, reveals, summary, pending = {}, 0, 0, nil, nil
+    positions, revealed, visits, teleports, active = {}, {}, 0, {}, false
+    if status == "sampled" or status == "read_failed" then status = "armed" end
 end
 
 local function generated(spawner)
-    labels, label_count, reveals, summary = {}, 0, 0, nil
+    reset()
     generation = generation + 1
-    pending, status = nil, "read_failed"
+    status = "read_failed"
     local ok, entries, misses = pcall(R.poi.placed, spawner)
     if not ok or type(entries) ~= "table" then return end
     -- Copy values while the SDK owns the placement records. Never retain addresses.
@@ -40,13 +93,29 @@ local function generated(spawner)
     end
     pending = {tiles = tiles, total = #entries, misses = misses or 0, id = generation}
     summary = {named = #entries, misses = misses or 0}
-    status = "sampled"
+    positions, active, status = tiles, true, "sampled"
+    markers.generated(entries, generation)
 end
 
 function M.start()
     if R.poi and R.poi.on_generated and R.poi.placed then
         local ok, armed = pcall(R.poi.on_generated, generated)
-        if ok and armed then status = "armed" end
+        if ok and armed then
+            status = "armed"
+            if R.interact and R.interact.on then R.interact.on("request", request) end
+            if R.on then
+                R.on("run:end", reset)
+                R.on("menu:enter", reset)
+                R.on("gameplay:GAME_END_NEXT_CHAPTER", reset)
+                for name, key in pairs({REVEAL_TELEPORTER="reveal", BEHAVIOUR_TELEPORTER_ACTIVATION="activation"}) do
+                    R.on("gameplay:" .. name, function(ev)
+                        if not active then return end
+                        teleports[key] = (teleports[key] or 0) + 1
+                        teleports[key .. "_label"] = label(ev.dispatcher)
+                    end)
+                end
+            end
+        end
     end
     R.log("[buddy] map observer", status)
 end
@@ -68,6 +137,12 @@ end
 function M.attach(row)
     row.map_observer, row.map_generation = status, generation
     row.map_reveal_events = reveals
-    if summary then row.map_named_tiles, row.map_misses = summary.named, summary.misses end
+    if summary then
+        row.map_named_tiles, row.map_misses = summary.named, summary.misses
+        row.map_request_label, row.map_request_near_tile = summary.request_label, summary.nearby_tile
+        row.map_prior_reveal_matches = visits
+        for key, value in pairs(teleports) do row["map_teleporter_" .. key] = value end
+        markers.attach(row)
+    end
 end
 return M
