@@ -4,6 +4,7 @@ local collector = require "collector"
 local results = require "results"
 local combat = require "combat"
 local inventory = require "inventory"
+local encounters = require "encounters"
 local offers = require "offers"
 local screens = require "screens"
 local placements = require "placements"
@@ -248,6 +249,7 @@ end
 
 R.schedule.every_main(0.5, collector.refresh_records)
 R.schedule.every_main(0.5, function()
+    encounters.refresh()
     results.refresh(R.ui, os.time())
     sample_screen(screens.current())
 end)
@@ -260,7 +262,10 @@ R.schedule.every(publish_interval, function()
     if R.game then status, outcome = results.status(R.game, os.time()) end
     if status then
         local row = {buddy_status=status, run_outcome=outcome}
-        if status == "victory" or status == "defeat" then combat.result(row) end
+        if status == "victory" or status == "defeat" then
+            combat.result(row)
+            encounters.attach(row, true)
+        end
         attach_config(row)
         R.overlay.publish{ rows = {row}, meta = observers.meta() }
         return
@@ -268,6 +273,7 @@ R.schedule.every(publish_interval, function()
     local snapshot = collector.sample()
     if snapshot then
         attach_config(snapshot)
+        encounters.attach(snapshot)
         for _, name in pairs(life_events) do snapshot[name] = life[name] or 0 end
         snapshot.pickup_requests = pickup_requests
         inventory.attach(snapshot, recent)
