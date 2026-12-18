@@ -3,6 +3,7 @@ local M = {}
 local stack, pending, interaction = {}, nil, nil
 local saved, trace, unlock
 local purchases = {}
+local shop_spent = 0
 local choices = { SelectionMenu = true, SandmanMenu = true, MagicMirrorMenu = true }
 local blockers = { InventoryMenu = true, EscapeGameMenu = true, SocialOptionsMenu = true }
 local hints = {
@@ -13,6 +14,7 @@ local hints = {
 
 function M.reset()
     saved, trace, purchases, unlock = nil, nil, {}, nil
+    shop_spent = 0
     stack, pending, interaction = {}, nil, nil
 end
 
@@ -103,6 +105,11 @@ function M.event(event, ev, serial)
         end
         current.purchases = (current.purchases or 0) + 1
         current.last_purchase, current.last_price = ev.article_name, ev.article_price
+        -- Count reported prices only. Shard losses can also be theft or death.
+        local price = math.tointeger(ev.article_price)
+        if type(article) == "string" and article ~= "" and price and price > 0 and price <= 10000 then
+            shop_spent = shop_spent + price
+        end
     elseif event == "event_start" or event == "event_end" then
         if current then
             if ev.type == "refugee" or ev.type == "melody" then
@@ -147,6 +154,7 @@ local function classify(batch, count)
 end
 
 function M.attach(row)
+    if row.hero_count == 1 and shop_spent > 0 then row.observed_shop_spent = shop_spent end
     if saved and ((row.talent_count and saved.count ~= row.talent_count)
         or (row.held_talents and saved.held ~= row.held_talents)
         or (row.hero_name and saved.hero ~= row.hero_name)) then
