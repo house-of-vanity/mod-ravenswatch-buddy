@@ -22,6 +22,7 @@ struct Report {
     compared: usize,
     picked_suggestion: usize,
     absent_at_confirmation: usize,
+    unchanged_after_spend: usize,
     inventory_frames: BTreeMap<String, usize>,
     runs: Vec<Run>,
     failures: BTreeSet<String>,
@@ -32,6 +33,7 @@ struct Report {
 struct Run {
     outcome: &'static str,
     damage: Option<f64>,
+    since_resume: bool,
     verified_total: Option<f64>,
 }
 
@@ -113,6 +115,7 @@ fn suggestions(panel: &Panel, offered: &[String]) -> Vec<String> {
 struct Menu {
     stars: Option<u64>,
     waiting: bool,
+    repeated_advice: bool,
     offers: Vec<String>,
     advice: Vec<String>,
     proposals: Vec<String>,
@@ -144,30 +147,37 @@ impl Menu {
             self.waiting = false;
             self.offers = offered;
         }
-        if self.waiting && !advice.is_empty() {
-            report.warnings.insert(format!(
-                "menu {} unchanged advice cards after Star spend: {}",
-                number(row, "selection_serial").unwrap_or_default(),
-                advice.join(" / ")
-            ));
+        if self.waiting && !advice.is_empty() && !self.repeated_advice {
+            self.repeated_advice = true;
+            report.unchanged_after_spend += 1;
         }
         self.advice = advice;
     }
 
     fn compare(self, serial: u64, report: &mut Report) {
-        let Some(pick) = self.selected else { return };
-        if self.gap
-            || self.advice.is_empty()
-            || self.waiting
-            || self
+        let complete = !self.gap
+            && !self.advice.is_empty()
+            && self
                 .expected
-                .is_some_and(|n| n != self.proposals.len() as u64)
-            || !self.proposals.contains(&pick)
-        {
+                .is_none_or(|n| n == self.proposals.len() as u64)
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|pick| self.proposals.contains(pick));
+        // A repeated roll can be legitimate. Prefer the actual confirmation when available.
+        if self.repeated_advice && !(complete && self.waiting) {
+            report.warnings.insert(format!(
+                "menu {serial} advice shown on unchanged cards after Star spend"
+            ));
+        }
+        if !complete {
             return;
         }
         report.compared += 1;
-        if self.advice.contains(&pick) {
+        if self
+            .selected
+            .is_some_and(|pick| self.advice.contains(&pick))
+        {
             report.picked_suggestion += 1;
         }
         if self
@@ -179,8 +189,13 @@ impl Menu {
         }
         for name in &self.advice {
             if !self.proposals.contains(name) {
+                let reason = if self.waiting {
+                    "unchanged cards after Star spend, "
+                } else {
+                    ""
+                };
                 report.warnings.insert(format!(
-                    "menu {serial} last suggestion {name} absent at confirmation ({})",
+                    "menu {serial} {reason}last suggestion {name} absent at confirmation ({})",
                     self.proposals.join(" / ")
                 ));
             }
@@ -194,6 +209,7 @@ struct Replay {
     menus: BTreeMap<u64, Menu>,
     last_event: u64,
     previous: Option<Row>,
+    legacy_reload: u64,
 }
 
 impl Replay {
@@ -205,6 +221,7 @@ impl Replay {
 
     fn finish(&mut self, status: &str) {
         self.flush();
+        self.legacy_reload = 0;
         let Some(row) = self.previous.take() else {
             return;
         };
@@ -216,11 +233,16 @@ impl Replay {
         };
         let total = combat::damage_totals(&row);
         let damage = row.contains_key("combat_run").then_some(total.combined);
-        let verified_total = damage.and(total.verified);
+        // An inventory removal changes grant_history but leaves resume_chapter intact.
+        let since_resume = damage.is_some()
+            && total.saved.is_none()
+            && (text(&row, "grant_history") == Some("resumed")
+                || number(&row, "resume_chapter").is_some());
+        let verified_total = damage.and(total.verified).filter(|_| !since_resume);
         if damage.is_some()
             && row.contains_key("damage")
             && verified_total.is_none()
-            && !(text(&row, "grant_history") == Some("resumed") && total.saved.is_none())
+            && !since_resume
         {
             self.report.warnings.insert(format!(
                 "run {} game damage disagrees with tracked total",
@@ -230,6 +252,7 @@ impl Replay {
         self.report.runs.push(Run {
             outcome,
             damage,
+            since_resume,
             verified_total,
         });
     }
@@ -305,15 +328,70 @@ impl Replay {
         }
     }
 
+    // Recognize older chapter reloads for diagnostics only. Never restore inventory here.
+    fn legacy_chapter_reload(&mut self, row: &Row) -> bool {
+        if row.contains_key("chapter_registrations")
+            || text(row, "grant_history") != Some("first_chapter")
+            || number(row, "item_registrations_unknown") != Some(0)
+        {
+            return false;
+        }
+        let Some(grants) = text(row, "grant_totals").filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let count = grants.split('|').try_fold(0_u64, |sum, pair| {
+            sum.checked_add(pair.split_once('=')?.1.parse().ok()?)
+        });
+        let (Some(count), Some(calls), Some(flagged)) = (
+            count,
+            number(row, "item_registrations"),
+            number(row, "item_registrations_flagged"),
+        ) else {
+            return false;
+        };
+        let types = grants.split('|').count() as u64;
+        if let Some(prev) = &self.previous {
+            let change = |key| number(row, key)?.checked_sub(number(prev, key)?);
+            if change("chapter") == Some(1)
+                && text(prev, "grant_totals") == Some(grants)
+                && number(prev, "item_registrations_unknown") == Some(0)
+                && number(prev, "item_registrations") == count.checked_add(self.legacy_reload)
+                && change("item_registrations") == Some(types)
+                && change("item_registrations_flagged") == Some(types)
+            {
+                self.legacy_reload += types;
+            }
+        }
+        self.legacy_reload > 0
+            && calls.checked_sub(self.legacy_reload) == Some(count)
+            && flagged >= self.legacy_reload
+            && flagged <= calls
+    }
+
     fn check(&mut self, row: &Row, elapsed: u64) {
-        let report = &mut self.report;
         if let Some(status) = text(row, "inventory_status") {
+            let status = if status == "registration_mismatch" && self.legacy_chapter_reload(row) {
+                "legacy_chapter_reload"
+            } else {
+                status
+            };
+            let report = &mut self.report;
             *report
                 .inventory_frames
                 .entry(status.to_owned())
                 .or_default() += 1;
             if matches!(status, "invalid" | "registration_mismatch") {
-                report.warnings.insert(format!("inventory {status}"));
+                let context = if status == "registration_mismatch"
+                    && heroes::identify(row).and_then(|hero| hero.held_ultimate(row))
+                        == Some("Transfiguration")
+                {
+                    " with Transfiguration equipped"
+                } else {
+                    ""
+                };
+                report
+                    .warnings
+                    .insert(format!("inventory {status}{context}"));
             }
             if status != "reconciled"
                 && (text(row, "active_items").is_some_and(|s| !s.is_empty())
@@ -333,6 +411,7 @@ impl Replay {
                 }
             }
         }
+        let report = &mut self.report;
         let Some(panel) = Panel::for_row(row) else {
             return;
         };
@@ -545,6 +624,59 @@ mod tests {
         assert!(r.failures.is_empty() && r.warnings.is_empty());
         let r = check(&[chest(2, "Damage_Attack"), chest(1, "Damage_Attack")]);
         assert_eq!(r.warnings.len(), 1);
+    }
+
+    #[test]
+    fn checks_unchanged_roll_against_final_proposals() {
+        let confirm = |item: &str| {
+            json!({
+                "choice_1_event":"object_proposed","choice_1_serial":5,"choice_1_screen_serial":4,
+                "choice_1_object_name":item,
+                "choice_2_event":"object_selected","choice_2_serial":6,"choice_2_screen_serial":4,
+                "choice_2_object_name":item
+            })
+        };
+        let roll = |item| {
+            check(&[
+                chest(2, "Damage_Attack"),
+                chest(1, "Damage_Attack"),
+                confirm(item),
+            ])
+        };
+        let repeated = roll("Damage_Attack");
+        assert_eq!((repeated.unchanged_after_spend, repeated.compared), (1, 1));
+        assert!(repeated.warnings.is_empty());
+        let stale = roll("Damage_Power");
+        assert_eq!((stale.absent_at_confirmation, stale.warnings.len()), (1, 1));
+    }
+
+    #[test]
+    fn removal_after_resume_does_not_make_damage_comparable() {
+        let report = check(&[
+            json!({"combat_run":1,"grant_history":"removal","resume_chapter":1,
+            "damage":100,"enemy_damage_attack":15}),
+        ]);
+        assert!(report.runs[0].since_resume && report.warnings.is_empty());
+        assert_eq!(report.runs[0].damage, Some(15.));
+        assert_eq!(report.runs[0].verified_total, None);
+    }
+
+    #[test]
+    fn classifies_only_matching_chapter_registration_jumps() {
+        let chapter = |n, calls| {
+            json!({"chapter":n,"grant_history":"first_chapter",
+            "grant_observer":true,"grant_totals":"Damage_Attack=2|Damage_Power=1",
+            "item_registrations":calls,"item_registrations_flagged":calls,
+            "item_registrations_unknown":0})
+        };
+        let report = check(&[chapter(0, 3), chapter(1, 5), chapter(1, 5), chapter(2, 7)]);
+        assert_eq!(report.inventory_frames["legacy_chapter_reload"], 3);
+        assert!(report.warnings.is_empty());
+        for after in [chapter(0, 5), chapter(1, 6)] {
+            let report = check(&[chapter(0, 3), after]);
+            assert_eq!(report.inventory_frames["registration_mismatch"], 1);
+            assert_eq!(report.warnings.len(), 1);
+        }
     }
 
     #[test]
