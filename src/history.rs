@@ -1,3 +1,5 @@
+mod mirror;
+
 use crate::{Result, Snapshot, coach, events};
 use serde_json::Value;
 use std::{
@@ -63,6 +65,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut seen = HashSet::new();
     let mut feathers = None;
     let mut previous_menu = None;
+    let mut mirror_before = None;
     let mut generation = None;
     let mut last_vitals: Option<Vitals> = None;
     let mut idol: Option<Vitals> = None;
@@ -71,6 +74,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         let Snapshot::Fresh(row) = event.snapshot else {
             feathers = None;
             previous_menu = None;
+            mirror_before = None;
             last_vitals = None;
             idol = None;
             continue;
@@ -295,6 +299,17 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             } else if new.ms - old.ms < 1500 && new.hp == old.hp && new.power == old.power {
                 idol = Some(old);
             }
+        }
+        if let Some(before) = mirror_before.take()
+            && let Some((name, spent)) = mirror::purchase(&before, &row)
+        {
+            writeln!(
+                out,
+                "{stamp}  Mirror  {name}  {spent} shards (balance change)"
+            )?;
+        }
+        if mirror::open(&row) {
+            mirror_before = Some(row);
         }
         if reveals > 0 {
             write!(out, "{stamp}  Map reveal events  {reveals}")?;
