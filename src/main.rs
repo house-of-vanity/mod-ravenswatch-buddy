@@ -196,7 +196,7 @@ impl LiveProfile {
             } else {
                 self.checkpoint.take();
             }
-            grants::annotate(row);
+            self.forms.reconcile(row);
         } else {
             self.ranks = None;
             self.checkpoint.take();
