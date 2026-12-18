@@ -552,6 +552,7 @@ fn dependencies(path: &Path) -> [Option<FileStamp>; 2] {
 pub struct Index {
     files: HashMap<PathBuf, Cached>,
     grouped: Option<Vec<Arc<Run>>>,
+    aliases: chapters::devices::Aliases,
     all_devices: bool,
 }
 impl Index {
@@ -566,6 +567,7 @@ impl Index {
         let mut paths = Vec::new();
         if self.all_devices {
             super::source::recordings(root, &mut paths);
+            self.aliases.prune(&mut paths);
         } else {
             super::source::collect(root, 4, &mut paths)?;
         }

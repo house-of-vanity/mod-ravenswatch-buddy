@@ -374,7 +374,12 @@ impl App {
             .frame(Frame::new().fill(INK).inner_margin(11))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let r = input_box(ui, &mut self.search, "Search heroes or dates", 42.);
+                    let hint = if self.src.all_devices {
+                        "Hero, device or date"
+                    } else {
+                        "Search heroes or dates"
+                    };
+                    let r = input_box(ui, &mut self.search, hint, 42.);
                     if input.back {
                         r.surrender_focus();
                     }
@@ -394,6 +399,8 @@ impl App {
                         r.save.is_some() == (self.tab == Tab::Saves)
                             && (!self.starred || r.favorite(&self.settings))
                             && (term.is_empty()
+                                || (self.src.all_devices
+                                    && r.devices().to_lowercase().contains(&term))
                                 || format!(
                                     "{} {} {}",
                                     outcome(r),
@@ -694,7 +701,7 @@ impl App {
         let star = r.favorite(&self.settings);
         let can_restore = self.ready && self.pending == 0;
         let mut restore = input.action && saved && can_restore;
-        let stamp = format!(
+        let mut stamp = format!(
             "{}   /   {}",
             r.when.format("%d %b %Y   %H:%M"),
             if r.result == "Recovery" {
@@ -703,7 +710,10 @@ impl App {
                 r.result.to_uppercase()
             }
         );
-        let compact = ui.available_width() < 620.;
+        if self.src.all_devices {
+            stamp = format!("{}   ·   {stamp}", r.devices());
+        }
+        let compact = ui.available_width() < if self.src.all_devices { 860. } else { 620. };
         ui.horizontal(|ui| {
             ui.label(title(outcome(r), if compact { 24. } else { 30. }));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -732,12 +742,12 @@ impl App {
                         .clicked();
                 }
                 if !compact {
-                    ui.label(small(&stamp));
+                    ui.add(Label::new(small(&stamp)).truncate());
                 }
             });
         });
         if compact {
-            ui.label(small(stamp));
+            ui.add(Label::new(small(&stamp)).truncate());
         }
         if restore {
             self.confirm = Some(r.clone());
@@ -1301,6 +1311,8 @@ impl App {
                             )
                         } else if self.starred || !self.search.is_empty() {
                             ("No matches", "Clear the search or favorites filter.")
+                        } else if self.tab == Tab::Saves && self.src.all_devices {
+                            ("Choose a device", "Open a device in Settings to view its saved chapters.")
                         } else if self.tab == Tab::Saves {
                             (
                                 "No saved chapters",

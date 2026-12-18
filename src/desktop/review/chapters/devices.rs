@@ -1,6 +1,70 @@
 use super::*;
 use crate::desktop::source::archived_prefix;
 
+// Avoid parsing a large recording twice when multiple SSH aliases mirror it.
+// Compare bytes only for equal names and lengths, once per file revision.
+#[derive(Default)]
+pub(in crate::desktop::review) struct Aliases(HashMap<PathBuf, (FileStamp, blake3::Hash)>);
+
+impl Aliases {
+    pub(in crate::desktop::review) fn prune(&mut self, files: &mut Vec<PathBuf>) {
+        let mut candidates = BTreeMap::<_, Vec<_>>::new();
+        for path in files.iter() {
+            if let Ok(meta) = path.metadata()
+                && let Ok(time) = meta.modified()
+            {
+                candidates
+                    .entry((path.file_name(), meta.len()))
+                    .or_default()
+                    .push((path, (time, meta.len())));
+            }
+        }
+        let mut skip = std::collections::HashSet::new();
+        self.0.retain(|p, _| files.contains(p));
+        for copies in candidates.values().filter(|v| v.len() > 1) {
+            let mut seen = std::collections::HashSet::new();
+            for &(path, stamp) in copies {
+                let key = if let Some((old, hash)) = self.0.get(path)
+                    && *old == stamp
+                {
+                    *hash
+                } else {
+                    let mut hasher = blake3::Hasher::new();
+                    let Ok(mut file) = std::fs::File::open(path) else {
+                        continue;
+                    };
+                    if std::io::copy(&mut file, &mut hasher).ok() != Some(stamp.1) {
+                        continue;
+                    }
+                    let hash = hasher.finalize();
+                    self.0.insert(path.clone(), (stamp, hash));
+                    hash
+                };
+                if !seen.insert(key) {
+                    skip.insert(path.clone());
+                }
+            }
+        }
+        files.retain(|p| !skip.contains(p));
+    }
+}
+
+impl Run {
+    pub fn devices(&self) -> String {
+        let mut names = Vec::new();
+        for part in &self.parts {
+            let device = part
+                .strip_prefix("remote/")
+                .and_then(|p| p.split_once('/'))
+                .map_or("Local", |(name, _)| name);
+            if names.last() != Some(&device) {
+                names.push(device);
+            }
+        }
+        names.join(" / ")
+    }
+}
+
 // Two aliases can cache the same recording at different points in time.
 // Only discard a live prefix or a byte-identical archive with the same name.
 fn unique(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
@@ -87,6 +151,38 @@ pub fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
         }
     }
 
+    // Before fingerprints, the recorder could still establish a same-device
+    // parent. Apply the original evidence checks only to consecutive local files.
+    let mut folders = BTreeMap::<_, Vec<usize>>::new();
+    for (i, run) in sessions.iter().enumerate() {
+        if continuity::id(&run.file).is_some() {
+            folders.entry(run.file.parent()).or_default().push(i);
+        }
+    }
+    for indices in folders.values_mut() {
+        indices.sort_by_key(|&i| &sessions[i].id);
+        for pair in indices.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let (prev, next) = (&sessions[a], &sessions[b]);
+            let opening = next
+                .frames
+                .iter()
+                .map(|f| &f.party[0])
+                .find(|r| r.contains_key("recording_parent") || r.contains_key("hero_name"));
+            if successors[a].is_none()
+                && roots[b]
+                && let Some(row) = opening
+                && !row.contains_key("recording_fork")
+                && !prev.last().contains_key("recording_save")
+                && adjacent(prev, next)
+                && continuity::follows(continuity::id(&prev.file).unwrap(), prev.last(), row)
+            {
+                successors[a] = Some(b);
+                roots[b] = false;
+            }
+        }
+    }
+
     // Every link advances a chapter, regardless of clock skew between hosts.
     let mut runs = Vec::new();
     for (mut i, _) in roots.into_iter().enumerate().filter(|(_, root)| *root) {
@@ -167,6 +263,7 @@ mod tests {
         assert_eq!(runs.len(), 1);
         let run = &runs[0];
         assert_eq!(run.parts.len(), 3);
+        assert_eq!(run.devices().split(" / ").count(), 3);
         assert_eq!(run.file, first);
         assert_eq!(run.result, "Victory");
         assert_eq!(run.end(), 3005);
@@ -174,6 +271,41 @@ mod tests {
         assert_eq!(stacks(run.last())["Damage_Attack"], 3);
         assert!(Arc::ptr_eq(run, &index.scan(root).unwrap()[0]));
         assert!(third.is_file() && second.is_file() && path.is_file());
+    }
+
+    #[test]
+    fn old_chapters_keep_local_links_only() {
+        for explicit in [false, true] {
+            let tmp = Temp::new();
+            let root = &tmp.0;
+            let pc = root.join("remote/pc/recordings");
+            let deck = root.join("remote/deck/recordings");
+            fs::create_dir_all(&pc).unwrap();
+            fs::create_dir_all(&deck).unwrap();
+            let a = segment(&pc, 0, explicit.then_some(""), "");
+            let b = segment(&pc, 1, explicit.then_some(&a), "");
+            segment(&deck, 2, explicit.then_some(&b), "victory");
+            let runs = Index::new(true).scan(root).unwrap();
+            assert_eq!(runs.len(), 2);
+            assert!(
+                runs.iter()
+                    .any(|r| r.parts.len() == 2 && r.devices() == "pc")
+            );
+        }
+    }
+
+    #[test]
+    fn alias_cache_falls_back_when_the_first_copy_disappears() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let first = write(root, 0, "", "a", false);
+        let second = write(&root.join("remote/pc"), 0, "", "a", false);
+        let mut index = Index::new(true);
+        assert_eq!(index.scan(root).unwrap()[0].file, first);
+        assert_eq!(index.files.len(), 1);
+        fs::remove_file(first).unwrap();
+        assert_eq!(index.scan(root).unwrap()[0].file, second);
+        assert_eq!(index.files.len(), 1);
     }
 
     #[test]
