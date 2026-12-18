@@ -12,6 +12,7 @@ pub(crate) mod damage;
 pub(crate) mod icons;
 mod parchment;
 mod placement;
+pub(crate) mod regression;
 pub mod shots;
 mod typography;
 #[cfg(target_os = "linux")]
@@ -182,6 +183,10 @@ impl Panel {
         let Snapshot::Fresh(row) = snapshot else {
             return None;
         };
+        Self::for_row(row)
+    }
+
+    fn for_row(row: &Row) -> Option<Self> {
         let skills = coach::owned(row);
         let hero = crate::heroes::identify(row)
             .map(|h| h.name.clone())

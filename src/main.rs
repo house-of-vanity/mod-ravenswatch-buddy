@@ -125,6 +125,18 @@ enum Command {
     },
     /// Compare offers and estimated shop prices with recorded outcomes.
     Audit { input: PathBuf },
+    /// Audit local recording files or directories, emitting one JSON report per file.
+    ///
+    /// An unreadable recording or a suggestion unsupported by its snapshot fails the audit.
+    /// Confirmation comparisons use only the last advice before the player picked.
+    Regression {
+        /// Also fail on ambiguous evidence such as a late reroll or a counter drop.
+        #[arg(long)]
+        strict: bool,
+        /// Files or directories to scan recursively for .jsonl and .jsonl.zst recordings.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+    },
     /// Print the current telemetry status and any fresh hero data.
     Inspect {
         #[arg(long)]
@@ -344,6 +356,9 @@ fn run() -> Result<()> {
                 .as_ref(),
         )?,
         Command::Audit { input } => audit::run(library::reader(&input)?, io::stdout().lock())?,
+        Command::Regression { inputs, strict } => {
+            hud::regression::run(&inputs, strict, io::stdout().lock())?
+        }
         Command::ItemCoverage => items::coverage(),
         Command::Project { snapshot } => {
             let Snapshot::Fresh(row) = serde_json::from_reader(File::open(snapshot)?)? else {
