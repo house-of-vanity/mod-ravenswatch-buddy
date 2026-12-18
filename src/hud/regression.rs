@@ -1,15 +1,16 @@
+mod files;
 use super::Panel;
 use crate::{
     Result, Snapshot,
     coach::{AdviceKind, Row},
     combat, events, heroes, item_coach, items, library,
 };
+pub(crate) use files::run;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{BufRead, Write},
-    path::{Path, PathBuf},
+    io::BufRead,
 };
 
 #[derive(Default, Serialize)]
@@ -493,65 +494,6 @@ fn audit(input: impl BufRead) -> Result<Report> {
         return Err("empty recording".into());
     }
     Ok(replay.report)
-}
-
-fn collect(dir: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            collect(&entry.path(), files)?;
-        } else if kind.is_file()
-            && entry
-                .file_name()
-                .to_str()
-                .is_some_and(|s| s.ends_with(".jsonl") || s.ends_with(".jsonl.zst"))
-        {
-            files.insert(entry.path());
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn run(inputs: &[PathBuf], strict: bool, mut out: impl Write) -> Result<()> {
-    let mut files = BTreeSet::new();
-    for path in inputs {
-        if path.is_dir() {
-            collect(path, &mut files)?;
-        } else {
-            files.insert(path.clone());
-        }
-    }
-    if files.is_empty() {
-        return Err("no recordings found".into());
-    }
-    let mut failed = 0;
-    for path in files {
-        match library::reader(&path).and_then(audit) {
-            Ok(report) => {
-                if !report.failures.is_empty() || strict && !report.warnings.is_empty() {
-                    failed += 1
-                }
-                writeln!(
-                    out,
-                    "{}",
-                    serde_json::json!({"file":path.to_string_lossy(),"report":report})
-                )?;
-            }
-            Err(err) => {
-                failed += 1;
-                writeln!(
-                    out,
-                    "{}",
-                    serde_json::json!({"file":path.to_string_lossy(),"error":err.to_string()})
-                )?;
-            }
-        }
-    }
-    if failed > 0 {
-        return Err(format!("{failed} recording(s) failed regression checks").into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -134,8 +134,10 @@ enum Command {
         /// Also fail on ambiguous evidence such as a late reroll or a counter drop.
         #[arg(long)]
         strict: bool,
-        /// Files or directories to scan recursively for .jsonl and .jsonl.zst recordings.
-        #[arg(required = true)]
+        /// Combine reports, counting identical decoded recordings once.
+        #[arg(long)]
+        summary: bool,
+        /// Files or directories. Defaults to local recordings and downloaded caches.
         inputs: Vec<PathBuf>,
     },
     /// Print the current telemetry status and any fresh hero data.
@@ -360,9 +362,11 @@ fn run() -> Result<()> {
                 .as_ref(),
         )?,
         Command::Audit { input } => audit::run(library::reader(&input)?, io::stdout().lock())?,
-        Command::Regression { inputs, strict } => {
-            hud::regression::run(&inputs, strict, io::stdout().lock())?
-        }
+        Command::Regression {
+            inputs,
+            strict,
+            summary,
+        } => hud::regression::run(&inputs, strict, summary, io::stdout().lock())?,
         Command::ItemCoverage => items::coverage(),
         Command::Project { snapshot } => {
             let Snapshot::Fresh(row) = serde_json::from_reader(File::open(snapshot)?)? else {
