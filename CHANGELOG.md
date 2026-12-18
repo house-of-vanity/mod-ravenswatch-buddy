@@ -4,38 +4,38 @@
 
 ### Added
 
-- **All Devices** (`all://`) combines local runs and cached SSH recordings, skipping duplicate copies. Search by device, hero or date. Open each server to refresh its recordings. Favorites in this view stay separate.
-- New recordings can link consecutive chapters across devices when the save fingerprints and run details match. This works with automatic backups off. Restoring a backup in Buddy starts a separate run.
-- Use the D-pad or left stick in Settings to switch libraries and select saved servers.
-- Item tooltips now show combined effects for stacked Raven objects, Dreamcatcher, Dragon Hide, Goldilocks' Porridge, Green Armor, Moonstone and Ogre Blood.
-- `project` explains talent comparisons from a snapshot. `inspect --diagnostics` reports which optional SDK observers are available.
-- `regression` checks recorded offers, rerolls, inventory and damage offline. Use `--summary` to count duplicate recordings once or `--strict` to treat warnings as failures.
+- **Desktop** — **All Devices** (`all://`) combines local runs and cached SSH recordings, skipping duplicate copies. Search by device, hero or date. Open each server to refresh its recordings. Favorites in this view stay separate.
+- **Desktop + In-game** — New recordings can link consecutive chapters across devices when the save fingerprints and run details match. This works with automatic backups off. Restoring a backup in Buddy starts a separate run.
+- **Desktop** — Use the D-pad or left stick in Settings to switch libraries and select saved servers.
+- **Desktop** — Item tooltips now show combined effects for stacked Raven objects, Dreamcatcher, Dragon Hide, Goldilocks' Porridge, Green Armor, Moonstone and Ogre Blood.
+- **CLI** — `project` explains talent comparisons from a snapshot. `inspect --diagnostics` reports which optional SDK observers are available.
+- **CLI** — `regression` checks recorded offers, rerolls, inventory and damage offline. Use `--summary` to count duplicate recordings once or `--strict` to treat warnings as failures.
 
 ### Changed
 
-- Talent recommendations across all 13 heroes now weigh rarity and recent enemy damage. When enough data is available, the overlay estimates how much a talent could increase total damage and explains when its effect applies.
-- When comparing Ace of Spades, King of Clubs and Jack of Diamonds, Buddy accounts for copies already held and how much damage each ability deals.
-- A more compact handheld layout leaves room for damage, talents, magical objects and the Chronicle together.
+- **In-game** — Talent recommendations across all 13 heroes now weigh rarity and recent enemy damage. When enough data is available, the overlay estimates how much a talent could increase total damage and explains when its effect applies.
+- **In-game** — When comparing Ace of Spades, King of Clubs and Jack of Diamonds, Buddy accounts for copies already held and how much damage each ability deals.
+- **Desktop** — A more compact handheld layout leaves room for damage, talents, magical objects and the Chronicle together.
 
 ### Fixed
 
-- Sun Wukong's verified inventory now carries through recognized Transfiguration forms without logging the same items as new pickups.
-- Restored missing talent descriptions for Pied Piper and Kintarō.
-- Prevented chapter labels from overlapping or extending past the timeline.
-- Corrected oversized text and missing build details in Steam Deck Game Mode when X11 applies display scaling.
+- **Desktop + In-game** — Sun Wukong's verified inventory now carries through recognized Transfiguration forms without logging the same items as new pickups.
+- **Desktop** — Restored missing talent descriptions for Pied Piper and Kintarō.
+- **Desktop** — Prevented chapter labels from overlapping or extending past the timeline.
+- **Desktop** — Corrected oversized text and missing build details in Steam Deck Game Mode when X11 applies display scaling.
 
 ## [0.1.0] - 2026-12-18
 
 ### Added
 
-- SteamOS overlay with hero stats, damage shares, and recommendations for talents, magical objects and other rewards.
-- SteamOS installer for the viewer, Steam shortcut, library artwork and optional in-game overlay.
-- Mod Manager ZIP and automatic discovery of Steam libraries, including games on SD cards.
-- In-game icons from the local installation and optional screenshot copies with Buddy visible.
-- Automatic run recording, compressed history, and a timeline for exploring builds and combat events.
-- Linux and macOS viewers with controller support, favorites, SSH libraries and offline browsing.
-- Drag-to-install disk image for Apple silicon Macs.
-- Opt-in chapter backups, local whole-profile recovery, and separate retention settings for runs and saves.
+- **In-game** — SteamOS overlay with hero stats, damage shares, and recommendations for talents, magical objects and other rewards.
+- **Installer** — SteamOS installer for the viewer, Steam shortcut, library artwork and optional in-game overlay.
+- **Installer** — Mod Manager ZIP and automatic discovery of Steam libraries, including games on SD cards.
+- **In-game** — In-game icons from the local installation and optional screenshot copies with Buddy visible.
+- **Desktop + In-game** — Automatic run recording, compressed history, and a timeline for exploring builds and combat events.
+- **Desktop** — Linux and macOS viewers with controller support, favorites, SSH libraries and offline browsing.
+- **Installer** — Drag-to-install disk image for Apple silicon Macs.
+- **Desktop + In-game** — Opt-in chapter backups, local whole-profile recovery, and separate retention settings for runs and saves.
 
 [Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/pegasd/mod-ravenswatch-buddy/releases/tag/v0.1.0
