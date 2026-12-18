@@ -632,8 +632,9 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
         .held(row)
         .filter(|t| held_names.insert(&t.name))
         .collect();
-    let focus = crate::combat::focus(row);
-    let comparison = projection::Comparison::new(row, &hero.name, focus);
+    let evidence = crate::combat::evidence(row);
+    let focus = evidence.as_ref().and_then(|e| e.focus(row));
+    let comparison = projection::Comparison::new(row, &hero.name, evidence.as_ref());
     let lifesteal = attack_lifesteal(row);
     let healing_burst = lifesteal && hero.volcanic_shots(row).is_some();
     let rank = hero.rank(row);
@@ -717,8 +718,10 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
                 }
             }
         }
-        if let Some(f) = focus.filter(|f| t.stage == 1 && t.scales(f.ability)) {
-            let (bonus, why) = comparison.bonus(&t.name, f);
+        if let Some((bonus, why)) = comparison.bonus(
+            &t.name,
+            focus.filter(|f| t.stage == 1 && t.scales(f.ability)),
+        ) {
             points += u64::from(bonus);
             reason = why;
         }

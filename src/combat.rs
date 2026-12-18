@@ -62,6 +62,11 @@ struct Sample {
 }
 
 impl Sample {
+    // Recent damage counts twice as much as whole-run damage.
+    fn weight(&self, recent: f64, total: f64) -> f64 {
+        (2. * self.recent / recent + self.total / total) / 3.
+    }
+
     fn read(row: &Row, kind: &str) -> Option<Self> {
         let hits = |prefix: &str| {
             row.get(&format!("{prefix}_hits_{kind}"))
@@ -88,8 +93,14 @@ impl Sample {
     }
 }
 
-// One matching ability per offer. Shares include unclassified enemy damage.
-pub(crate) fn focus(row: &Row) -> Option<Focus> {
+pub(crate) struct Evidence {
+    samples: Vec<(&'static str, Sample)>,
+    recent: f64,
+    total: f64,
+    recent_hits: u64,
+}
+
+pub(crate) fn evidence(row: &Row) -> Option<Evidence> {
     row.get("combat_run")?.as_u64().filter(|id| *id > 0)?;
     let mut samples = Vec::new();
     let (mut total, mut recent, mut observed) = (0., 0., 0.);
@@ -118,34 +129,73 @@ pub(crate) fn focus(row: &Row) -> Option<Focus> {
     {
         return None;
     }
-    // Recent damage counts twice as much as whole-run damage.
-    let weight = |s: &Sample| (2. * s.recent / recent + s.total / total) / 3.;
-    samples.sort_by(|a, b| weight(&b.1).total_cmp(&weight(&a.1)));
-    let (kind, leader) = &samples[0];
-    if leader.recent_hits < 8
-        || leader.burst >= leader.recent * 0.5
-        || leader.recent < recent * 0.4
-        || samples[1..].iter().any(|(_, s)| s.recent >= leader.recent)
-        || weight(leader) - weight(&samples[1].1) < 0.10
-    {
-        return None;
-    }
-    let ability = match *kind {
-        "attack" => "Attack",
-        "power" => "Power",
-        "special" => "Special",
-        "defense" => "Defense",
-        "trait" => "Trait",
-        "ultimate" => "Ultimate",
-        "dash" => "Dash",
-        _ => return None,
-    };
-    Some(Focus {
-        ability,
-        sustained_attacks: ability == "Attack"
-            && sustained_attacks(row, leader.recent_hits, recent_hits),
-        percent: (leader.recent / recent * 100.).round() as u8,
+    samples.sort_by(|a, b| {
+        b.1.weight(recent, total)
+            .total_cmp(&a.1.weight(recent, total))
+    });
+    Some(Evidence {
+        samples,
+        recent,
+        total,
+        recent_hits,
     })
+}
+
+impl Evidence {
+    pub fn share(&self, source: &str) -> f64 {
+        self.samples
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(source))
+            .map_or(0., |(_, s)| s.recent / self.recent)
+    }
+
+    // A close split between abilities can still support comparing two talents
+    // for the same source. Avoid extrapolating from a single large hit.
+    pub fn reliable(&self, source: &str) -> bool {
+        self.samples.iter().any(|(k, s)| {
+            k.eq_ignore_ascii_case(source)
+                && s.recent_hits >= 8
+                && s.burst < s.recent * 0.5
+                && s.recent >= self.recent * 0.2
+                && s.total >= self.total * 0.1
+        })
+    }
+
+    pub fn focus(&self, row: &Row) -> Option<Focus> {
+        let samples = &self.samples;
+        let (recent, total, recent_hits) = (self.recent, self.total, self.recent_hits);
+
+        let (kind, leader) = &samples[0];
+        if leader.recent_hits < 8
+            || leader.burst >= leader.recent * 0.5
+            || leader.recent < recent * 0.4
+            || samples[1..].iter().any(|(_, s)| s.recent >= leader.recent)
+            || leader.weight(recent, total) - samples[1].1.weight(recent, total) < 0.10
+        {
+            return None;
+        }
+        let ability = match *kind {
+            "attack" => "Attack",
+            "power" => "Power",
+            "special" => "Special",
+            "defense" => "Defense",
+            "trait" => "Trait",
+            "ultimate" => "Ultimate",
+            "dash" => "Dash",
+            _ => return None,
+        };
+        Some(Focus {
+            ability,
+            sustained_attacks: ability == "Attack"
+                && sustained_attacks(row, leader.recent_hits, recent_hits),
+            percent: (leader.recent / recent * 100.).round() as u8,
+        })
+    }
+}
+
+// One matching ability per offer. Shares include unclassified enemy damage.
+pub(crate) fn focus(row: &Row) -> Option<Focus> {
+    evidence(row)?.focus(row)
 }
 
 // Count seconds with enemy damage, excluding travel and menus. A multi-target

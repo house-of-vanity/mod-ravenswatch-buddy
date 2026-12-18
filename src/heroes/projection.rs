@@ -57,25 +57,19 @@ fn crit_gain(row: &Row, source: &str, points: f64) -> Option<f64> {
 
 impl Rule {
     // At full coverage of the described scenario, with the observed source mix.
-    fn potential(&self, row: &Row, focus: Focus, value: f64) -> Option<f64> {
-        if !self.sources.iter().any(|s| s == focus.ability) {
+    fn potential(&self, row: &Row, evidence: &combat::Evidence, value: f64) -> Option<f64> {
+        if !self.sources.iter().any(|s| evidence.reliable(s)) {
             return None;
         }
-        let damage = |s: &str| {
-            row.get(&format!("recent_damage_{}", s.to_ascii_lowercase()))
-                .and_then(|v| v.as_f64())
-                .unwrap_or_default()
-        };
-        let total: f64 = combat::KINDS.into_iter().map(damage).sum();
         let mut gain = 0.;
         for source in &self.sources {
             let percent = match self.kind {
                 Kind::Bonus => value,
                 Kind::Crit => crit_gain(row, source, value)?,
-                Kind::Speed if focus.sustained_attacks => value,
+                Kind::Speed if evidence.focus(row).is_some_and(|f| f.sustained_attacks) => value,
                 _ => return None,
             };
-            gain += damage(source) / total * percent;
+            gain += evidence.share(source) * percent;
         }
         gain.is_finite().then_some(gain)
     }
@@ -90,6 +84,7 @@ struct Card {
     condition: Option<&'static str>,
     value: Option<f64>,
     potential_total_percent: Option<f64>,
+    source_share_percent: Option<f64>,
     comparison_points: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     break_even_coverage_percent: Option<f64>,
@@ -101,13 +96,13 @@ pub(crate) struct Comparison {
 }
 
 impl Comparison {
-    pub fn new(row: &Row, hero: &str, focus: Option<Focus>) -> Self {
-        focus
-            .and_then(|f| Self::read(row, hero, Some(f)))
+    pub fn new(row: &Row, hero: &str, evidence: Option<&combat::Evidence>) -> Self {
+        evidence
+            .and_then(|e| Self::read(row, hero, Some(e)))
             .unwrap_or_default()
     }
 
-    fn read(row: &Row, hero: &str, focus: Option<Focus>) -> Option<Self> {
+    fn read(row: &Row, hero: &str, evidence: Option<&combat::Evidence>) -> Option<Self> {
         let n = row.get("offer_count")?.as_u64()?;
         if !(2..=6).contains(&n) {
             return None;
@@ -124,12 +119,15 @@ impl Comparison {
             }
             let rule = rules.get(&t.name)?;
             let value = rule.values.map(|v| v[tier]);
-            let potential = focus.and_then(|f| rule.potential(row, f, value?));
+            let potential = evidence.and_then(|e| rule.potential(row, e, value?));
+            let share = evidence
+                .filter(|_| !rule.sources.is_empty())
+                .map(|e| 100. * rule.sources.iter().map(|s| e.share(s)).sum::<f64>());
             // Broad marks and global crit windows lack reliable uptime. Never give
             // them a full-coverage advantage over a single ability.
             if let Some(gain) = potential
                 && rule.sources.len() <= 2
-                && focus.is_some_and(|f| t.scales(f.ability))
+                && rule.sources.iter().all(|s| t.scales(s))
             {
                 estimates.push((cards.len(), gain));
             }
@@ -141,14 +139,25 @@ impl Comparison {
                 condition: rule.condition.as_deref(),
                 value,
                 potential_total_percent: potential,
+                source_share_percent: share,
                 comparison_points: 0,
                 break_even_coverage_percent: None,
             });
         }
         estimates.sort_by(|a, b| b.1.total_cmp(&a.1));
-        if let [(best, gain), (_, next), ..] = estimates.as_slice() {
-            if *gain > *next && *next > 0. && cards[*best].condition.is_some() {
+        if let [(best, gain), (next_index, next), ..] = estimates.as_slice() {
+            if *gain - *next > 0.01 && *next > 0. && cards[*best].condition.is_some() {
                 cards[*best].break_even_coverage_percent = Some(100. * next / gain);
+            }
+            // For a split build compare only the same affected sources.
+            let common = cards[*best].sources == cards[*next_index].sources;
+            let focused = evidence.and_then(|e| e.focus(row)).is_some_and(|f| {
+                [*best, *next_index]
+                    .iter()
+                    .all(|&i| cards[i].sources.iter().any(|s| s == f.ability))
+            });
+            if !common && !focused {
+                return Some(Self { cards });
             }
             // A conditional scenario can break a tie, never buy a rarity tier (7).
             let cap = if cards[*best].condition.is_some() {
@@ -162,37 +171,43 @@ impl Comparison {
         Some(Self { cards })
     }
 
-    pub fn bonus(&self, name: &str, f: Focus) -> (u8, String) {
-        let Some(card) = self
-            .cards
-            .iter()
-            .find(|c| c.name == name && c.comparison_points > 0)
-        else {
-            return (f.points(), f.reason());
-        };
-        let potential = card.potential_total_percent.unwrap_or_default();
-        let condition = card
-            .condition
-            .map(|s| format!(" · {s}"))
-            .unwrap_or_default();
-        (
-            f.points() + card.comparison_points,
-            format!(
-                "{} {}% · potential +{potential:.0}% total{condition}",
-                f.ability, f.percent
-            ),
-        )
+    pub fn bonus(&self, name: &str, focus: Option<Focus>) -> Option<(u8, String)> {
+        let card = self.cards.iter().find(|c| c.name == name);
+        let extra = card.map_or(0, |c| c.comparison_points);
+        if extra == 0 && focus.is_none() {
+            return None;
+        }
+        if let Some(card) = card
+            && let Some(gain) = card.potential_total_percent
+            && gain >= 1.
+            && card.sources.len() <= 2
+            && (extra > 0 || focus.is_some_and(|f| card.sources.iter().any(|s| s == f.ability)))
+        {
+            let percent = card.source_share_percent?;
+            let sources = card.sources.join(" + ");
+            let condition = card
+                .condition
+                .map(|s| format!(" · {s}"))
+                .unwrap_or_default();
+            return Some((
+                focus.map_or(0, Focus::points) + extra,
+                format!("{sources} {percent:.0}% · potential +{gain:.0}% total{condition}"),
+            ));
+        }
+        focus.map(|f| (f.points(), f.reason()))
     }
 }
 
 pub(crate) fn report(row: &Row) -> crate::Result<String> {
     let hero = super::identify(row).ok_or("Unknown hero")?;
-    let focus = combat::focus(row);
-    let mut comparison = Comparison::read(row, &hero.name, focus)
+    let evidence = combat::evidence(row);
+    let focus = evidence.as_ref().and_then(|e| e.focus(row));
+    let mut comparison = Comparison::read(row, &hero.name, evidence.as_ref())
         .ok_or("Expected regular talent offers with known tiers")?;
     for card in &mut comparison.cards {
         for value in [
             &mut card.potential_total_percent,
+            &mut card.source_share_percent,
             &mut card.break_even_coverage_percent,
             &mut card.value,
         ]
@@ -288,7 +303,7 @@ mod tests {
         for tier in 0..4 {
             r.insert("offer_tier_1".into(), json!(tier));
             r.insert("offer_tier_2".into(), json!(tier));
-            let estimates = Comparison::new(&r, "Pied Piper", combat::focus(&r));
+            let estimates = Comparison::new(&r, "Pied Piper", combat::evidence(&r).as_ref());
             let actual = |i: usize| estimates.cards[i].potential_total_percent.unwrap();
             assert!((actual(0) - (20. + 5. * tier as f64)).abs() < 0.001);
             assert!((actual(1) - (40. + 20. * tier as f64)).abs() < 0.001);
@@ -324,7 +339,7 @@ mod tests {
         let mut r = row("Sun Wukong", "PowerExtraTargets", "PowerLightning");
         for tier in 0..4 {
             r.insert("offer_tier_1".into(), json!(tier));
-            let estimates = Comparison::new(&r, "Sun Wukong", combat::focus(&r));
+            let estimates = Comparison::new(&r, "Sun Wukong", combat::evidence(&r).as_ref());
             let card = &estimates.cards[0];
             assert!(
                 (card.potential_total_percent.unwrap() - 20. * (tier + 1) as f64).abs() < 0.001
@@ -344,7 +359,7 @@ mod tests {
                 let mut r = row(&h.name, &t.key, &other.key);
                 for tier in 0..4 {
                     r.insert("offer_tier_1".into(), json!(tier));
-                    let c = Comparison::read(&r, &h.name, combat::focus(&r))
+                    let c = Comparison::read(&r, &h.name, combat::evidence(&r).as_ref())
                         .unwrap_or_else(|| panic!("{} / {}", h.name, t.name));
                     assert_eq!(c.cards[0].name, t.name);
                     assert_eq!(c.cards[0].tier, tier);
@@ -354,6 +369,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn split_damage_compares_same_source_without_claiming_a_leader() {
+        let mut r = row("Juliet", "PowerDoubleShot", "PowerConeDamage");
+        for prefix in ["dealt", "enemy_damage", "recent_damage"] {
+            r.insert(format!("{prefix}_attack"), json!(6000));
+        }
+        r.insert("recent_burst_attack".into(), json!(150));
+        assert!(combat::focus(&r).is_none());
+        let advice = coach::recommend(&r).unwrap();
+        assert!(advice.title.contains("Double Tap") && advice.detail.contains("+30%"));
+        r.insert("recent_burst_power".into(), json!(4000));
+        assert!(coach::recommend(&r).is_none());
+        r.insert("recent_burst_power".into(), json!(100));
+        r.insert("offer_2".into(), json!("AttackIgnite"));
+        assert!(coach::recommend(&r).is_none());
+    }
+
+    #[test]
+    fn no_multisource_double_counting_or_speed_claims_from_bursts() {
+        let mut r = row("Pied Piper", "PrimaryWideSpread", "AttackPowerLongShots");
+        let read = |r: &Row| Comparison::new(r, "Pied Piper", combat::evidence(r).as_ref());
+        let comparison = read(&r);
+        assert_eq!(comparison.cards[1].source_share_percent, Some(100.));
+        assert_eq!(comparison.cards[1].potential_total_percent, Some(20.));
+        assert!(comparison.cards.iter().all(|c| c.comparison_points == 0));
+        let rule = &RULES["Beowulf"]["Blademaster"];
+        r.insert("recent_enemy_seconds".into(), json!(20));
+        r.insert("recent_attack_seconds".into(), json!(8));
+        assert_eq!(
+            rule.potential(&r, &combat::evidence(&r).unwrap(), 10.),
+            None
+        );
     }
 
     #[test]
@@ -372,13 +421,13 @@ mod tests {
     #[test]
     fn trigger_damage_does_not_scale_the_whole_ability() {
         let r = row("Sun Wukong", "PowerHold", "PowerChain");
-        let f = combat::focus(&r).unwrap();
+        let f = combat::evidence(&r).unwrap();
         for rules in RULES.values() {
             for rule in rules
                 .values()
                 .filter(|r| matches!(r.kind, Kind::Hit | Kind::Flat | Kind::Context))
             {
-                assert_eq!(rule.potential(&r, f, 400.), None);
+                assert_eq!(rule.potential(&r, &f, 400.), None);
             }
         }
     }
