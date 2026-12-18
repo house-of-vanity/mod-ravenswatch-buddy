@@ -303,7 +303,10 @@ impl Source {
             }
             fs::create_dir_all(path.parent().unwrap())?;
             library::atomic(&path, &data)?;
-            fs::File::open(&path)?.set_modified(modified)?;
+            fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(modified)?;
             count += 1;
         }
         Ok(count)

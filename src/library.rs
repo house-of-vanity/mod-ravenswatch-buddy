@@ -16,7 +16,10 @@ use std::{
 pub fn root() -> Result<PathBuf> {
     let base = std::env::var_os("XDG_STATE_HOME")
         .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
+        .map(PathBuf::from);
+    #[cfg(windows)]
+    let base = base.or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from));
+    let base = base
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state")))
         .ok_or("Missing home directory")?;
     Ok(base.join("ravenswatch-overlay"))
@@ -36,17 +39,21 @@ pub fn stamp() -> String {
 }
 
 pub fn atomic(path: &Path, data: &[u8]) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_file_name(format!(".buddy-{}-{}", std::process::id(), stamp()));
-    let mut f = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(&tmp)?;
     let result = (|| -> Result<()> {
         f.write_all(data)?;
         f.sync_all()?;
+        drop(f);
         fs::rename(&tmp, path)?;
+        #[cfg(unix)]
         File::open(path.parent().ok_or("Missing directory")?)?.sync_all()?;
         Ok(())
     })();

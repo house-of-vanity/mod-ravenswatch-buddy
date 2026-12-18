@@ -609,6 +609,8 @@ impl Index {
                     if self.all_devices {
                         // Hosts can use the same filename for unrelated sessions.
                         let folder = p.strip_prefix(root)?.parent().unwrap().display();
+                        #[cfg(windows)]
+                        let folder = folder.to_string().replace('\\', "/");
                         for run in &mut records {
                             let run = Arc::make_mut(run);
                             run.id = format!("{folder}/{}", run.id);

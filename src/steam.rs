@@ -29,7 +29,7 @@ pub fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
     Ok(path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::library::tests::Temp;
