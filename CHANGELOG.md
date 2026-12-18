@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Corrected oversized text and missing build details in Steam Deck Game Mode when X11 applies display scaling.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added
