@@ -229,8 +229,12 @@ impl Run {
                     }
                 }
             }
-            if r.get("item_stacks") != prev.get("item_stacks")
-                || r.get("grant_totals") != prev.get("grant_totals")
+            // Confirming a form can restore saved stacks without a new grant.
+            let restored = r.contains_key("transformed_hero")
+                && text(r, "inventory_status") == "reconciled"
+                && text(prev, "inventory_status") == "registration_mismatch";
+            if r.get("grant_totals") != prev.get("grant_totals")
+                || (!restored && r.get("item_stacks") != prev.get("item_stacks"))
             {
                 let before = stacks(prev);
                 for (id, n) in stacks(r) {
@@ -257,9 +261,6 @@ impl Run {
 fn snapshot(mut row: Row, ms: u64) -> Frame {
     if !row.contains_key("hero_name") {
         heroes::annotate(&mut row);
-    }
-    if !row.contains_key("item_stacks") && row.contains_key("grant_totals") {
-        crate::grants::annotate(&mut row);
     }
     let others = row.remove("party_rows");
     let offers = if row.contains_key("offer_count") || row.contains_key("candidate_count") {
@@ -510,6 +511,12 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         }
         let run = current.get_or_insert_with(|| base(end));
         timer.record(end - run.offset, &row);
+        if !row.contains_key("item_stacks") {
+            forms.reconcile(&mut row);
+        } else if hero(&row) == "Sun Wukong" {
+            // Validate future carry-over independently of recorded stacks.
+            forms.reconcile(&mut row.clone());
+        }
         run.observe(snapshot(row, end - run.offset));
     }
     if let Some(mut run) = current {
@@ -839,6 +846,24 @@ mod tests {
             super::load(&p, p.metadata().unwrap().modified().unwrap()).unwrap()[0].end(),
             30001
         );
+    }
+
+    #[test]
+    fn identifying_a_resumed_form_does_not_award_saved_items_twice() {
+        let frame = |calls| {
+            json!({"chapter":1,"combat_run":1,"hero_name":"Sun Wukong",
+            "held_talents":"Skill Controller Ultimate Power 2","grant_observer":true,
+            "grant_history":"resumed","grant_totals":"Damage_Power=1",
+            "checkpoint_items":{"Damage_Attack":3},"item_registrations":calls,
+            "item_registrations_flagged":calls,"item_registrations_unknown":0})
+        };
+        let mut owner = frame(1);
+        owner["item_stacks"] = json!({"Damage_Attack":3,"Damage_Power":1});
+        let mut merlin = frame(4);
+        merlin["transformed_hero"] = "Merlin".into();
+        let run = timed(&[(0, owner), (500, frame(4)), (1000, merlin)]);
+        assert_eq!(stacks(run.last())["Damage_Attack"], 3);
+        assert!(!run.marks.iter().any(|m| m.kind == Kind::Item));
     }
 
     #[test]

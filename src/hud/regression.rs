@@ -2,7 +2,7 @@ use super::Panel;
 use crate::{
     Result, Snapshot,
     coach::{AdviceKind, Row},
-    combat, events, grants, heroes, item_coach, items, library,
+    combat, events, heroes, item_coach, items, library,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -483,7 +483,7 @@ fn audit(input: impl BufRead) -> Result<Report> {
                 }
             }
         }
-        grants::annotate(&mut row);
+        forms.reconcile(&mut row);
         replay.observe_choices(&row);
         replay.check(&row, event.elapsed_ms);
         replay.previous = Some(row);
