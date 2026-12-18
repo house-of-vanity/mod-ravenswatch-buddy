@@ -22,7 +22,6 @@ mod vault;
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
     fs::File,
     io::{self, BufRead, Write},
     path::PathBuf,
@@ -51,7 +50,7 @@ enum Command {
     #[cfg(feature = "desktop")]
     /// Browse recorded runs and saved chapters.
     Desktop {
-        /// Library directory or ssh://user@host
+        /// Library directory, ssh://user@host or all:// for local and cached recordings
         #[arg(long)]
         source: Option<String>,
         #[arg(long)]
@@ -280,7 +279,7 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     #[cfg(feature = "desktop")]
-    if env::args_os().len() == 1 {
+    if std::env::args_os().len() == 1 {
         return desktop::open(None, false);
     }
     match Cli::parse().command {

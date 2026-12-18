@@ -6,11 +6,14 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+pub const ALL_DEVICES: &str = "all://";
+
 #[derive(Clone, Debug)]
 pub struct Source {
     pub root: PathBuf,
     pub host: Option<String>,
     pub local: bool,
+    pub all_devices: bool,
 }
 
 fn valid_host(host: &str) -> bool {
@@ -74,13 +77,15 @@ impl Source {
 
     pub fn new(value: Option<&str>) -> Result<Self> {
         let local = library::root()?;
-        let Some(value) = value.map(str::trim).filter(|s| !s.is_empty()) else {
+        let value = value.map(str::trim).unwrap_or_default();
+        if value.is_empty() || value == ALL_DEVICES {
             return Ok(Self {
                 root: local,
                 host: None,
-                local: true,
+                local: value.is_empty(),
+                all_devices: value == ALL_DEVICES,
             });
-        };
+        }
         if value.starts_with("ssh://") || (valid_host(value) && !Path::new(value).is_dir()) {
             let host = value.strip_prefix("ssh://").unwrap_or(value);
             if !valid_host(host) {
@@ -90,6 +95,7 @@ impl Source {
                 root: local.join("remote").join(host),
                 host: Some(host.to_owned()),
                 local: false,
+                all_devices: false,
             });
         }
         let root = PathBuf::from(value);
@@ -100,6 +106,7 @@ impl Source {
             root,
             host: None,
             local: false,
+            all_devices: false,
         })
     }
 
@@ -304,9 +311,9 @@ impl Source {
 }
 
 // A live cache entry can end in the middle of the final JSON line.
-fn archived_prefix(raw: &Path, archive: &Path) -> Result<bool> {
+pub(super) fn archived_prefix(raw: &Path, archive: &Path) -> Result<bool> {
     use std::io::{self, Read};
-    let mut plain = fs::File::open(raw)?;
+    let mut plain = library::reader(raw)?;
     let mut decoded = library::reader(archive)?.take((512 << 20) + 1);
     let mut buf = [0; 16384];
     let mut other = [0; 16384];
@@ -320,7 +327,41 @@ fn archived_prefix(raw: &Path, archive: &Path) -> Result<bool> {
         }
     }
     // Read through the checksum before discarding the partial copy.
-    Ok(io::copy(&mut decoded, &mut io::sink()).is_ok() && decoded.limit() > 0)
+    let tail = io::copy(&mut decoded, &mut io::sink());
+    Ok(decoded.limit() > 0
+        && tail.is_ok_and(|rest| rest == 0 || raw.extension().is_some_and(|ext| ext == "jsonl")))
+}
+
+pub fn caches(root: &Path) -> Vec<PathBuf> {
+    let remote = root.join("remote");
+    if remote.is_symlink() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(remote) else {
+        return Vec::new();
+    };
+    let mut caches: Vec<_> = entries
+        .flatten()
+        .filter(|e| {
+            e.file_type().is_ok_and(|ty| ty.is_dir())
+                && e.file_name().to_str().is_some_and(valid_host)
+        })
+        .map(|e| e.path())
+        .collect();
+    caches.sort();
+    caches
+}
+
+pub fn recordings(root: &Path, files: &mut Vec<PathBuf>) {
+    for device in std::iter::once(root.to_owned()).chain(caches(root)) {
+        let dir = device.join("recordings");
+        if !dir.is_symlink()
+            && let Err(e) = collect(&dir, 3, files)
+        {
+            eprintln!("Recordings in {}: {e}", dir.display());
+        }
+    }
+    files.retain(|p| p.extension().is_none_or(|ext| ext != "ob"));
 }
 
 pub fn collect(dir: &Path, depth: u8, files: &mut Vec<PathBuf>) -> Result<()> {
@@ -372,6 +413,9 @@ mod tests {
         servers.add("-oInvalid");
         assert_eq!(servers.0, ["example-server", "deck@example-server"]);
         assert!(Source::new(Some(" ")).unwrap().local);
+        let all = Source::new(Some(ALL_DEVICES)).unwrap();
+        assert!(!all.local && all.all_devices && all.host.is_none() && !all.can_restore());
+        assert_eq!(all.sync().unwrap(), 0);
         assert!(Source::new(Some(".")).unwrap().host.is_none());
         assert!(Source::new(Some("ssh://-V")).is_err());
     }
@@ -406,6 +450,7 @@ mod tests {
             root: tmp.0.clone(),
             host: None,
             local: false,
+            all_devices: false,
         };
         let data = zstd::encode_all(&b"first second"[..], 1).unwrap();
         fs::write(&raw, b"first").unwrap();

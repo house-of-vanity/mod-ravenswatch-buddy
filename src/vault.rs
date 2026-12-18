@@ -98,6 +98,7 @@ pub struct Watcher {
     pending: Option<(Row, Instant)>,
     last: Option<Row>,
     recording: Option<String>,
+    outgoing: Option<(String, String)>,
 }
 
 impl Watcher {
@@ -113,24 +114,55 @@ impl Watcher {
             pending: None,
             last: None,
             recording: None,
+            outgoing: None,
         }
     }
-    pub fn begin(&mut self, root: &Path, id: &str, row: &Row) -> Result<String> {
+    pub fn begin(&mut self, root: &Path, id: &str, row: &mut Row) -> Result<String> {
         self.recording = Some(id.to_owned());
-        let marker = root.join("continuation");
-        let Ok(value) = fs::read_to_string(&marker) else {
-            return Ok(String::new());
+        let consume = |name| -> Result<String> {
+            let marker = root.join(name);
+            match fs::read_to_string(&marker) {
+                Ok(value) => {
+                    fs::remove_file(marker)?;
+                    Ok(value)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+                Err(e) => Err(e.into()),
+            }
         };
-        fs::remove_file(marker)?;
+        let value = consume("continuation")?;
+        let restored = consume("restored-save")?;
         if row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed")
-            && let Some((parent, hash)) = value.split_once(' ')
             && let Some(path) = single_profile(&self.state)
             && let Ok(bytes) = read_profile(&path)
-            && blake3::hash(&bytes).to_hex().as_str() == hash
         {
-            return Ok(parent.to_owned());
+            let hash = blake3::hash(&bytes).to_hex();
+            if Checkpoint::parse(&bytes).is_some_and(|cp| cp.matches_resume(row)) {
+                row.insert("recording_resume".into(), hash.to_string().into());
+            }
+            if restored == hash.as_str() {
+                row.insert("recording_fork".into(), true.into());
+            } else if let Some((parent, expected)) = value.split_once(' ')
+                && expected == hash.as_str()
+            {
+                return Ok(parent.to_owned());
+            }
         }
         Ok(String::new())
+    }
+
+    pub fn saved(&self, id: &str) -> Option<&str> {
+        self.outgoing
+            .as_ref()
+            .filter(|(run, _)| run == id)
+            .map(|(_, hash)| hash.as_str())
+    }
+
+    pub fn waiting(&self, id: &str) -> bool {
+        self.pending.as_ref().is_some_and(|(row, _)| {
+            row.get("recording_id").and_then(|v| v.as_str()) == Some(id)
+                && matches!(row.get("chapter").and_then(|v| v.as_u64()), Some(0 | 1))
+        }) && self.saved(id).is_none()
     }
 
     pub fn observe(&mut self, row: &Row) {
@@ -207,8 +239,12 @@ impl Watcher {
         if let Some(id) = row.get("recording_id").and_then(|v| v.as_str())
             && current.and_then(|n| n.checked_add(1)) == saved
         {
-            let marker = format!("{id} {}", blake3::hash(&bytes).to_hex());
-            if let Err(e) = atomic(&root.join("continuation"), marker.as_bytes()) {
+            let hash = blake3::hash(&bytes).to_hex();
+            self.outgoing = Some((id.into(), hash.to_string()));
+            let marker = format!("{id} {hash}");
+            if self.recording.as_deref() == Some(id)
+                && let Err(e) = atomic(&root.join("continuation"), marker.as_bytes())
+            {
                 eprintln!("Run continuity: {e}");
             }
         }
@@ -450,6 +486,8 @@ fn restore_closed(
     {
         return Err(e.into());
     }
+    // Persist before the switch so a crash after the write cannot link a replay.
+    atomic(&root.join("restored-save"), expected.as_bytes())?;
     RestoreJournal::begin(root, &target, recovery.clone(), &old, &data)?;
     let temp = companion(&target)?;
     let write = |bytes: &[u8]| -> Result<()> {
@@ -571,6 +609,15 @@ mod tests {
         fs::write(root.join("continuation"), "old run").unwrap();
         let undo = restore_closed(root, &state, &backup, &hash, &processes).unwrap();
         assert!(!root.join("continuation").exists());
+        let cp = Checkpoint::parse(&bytes).unwrap();
+        let mut row = cp.summary();
+        cp.mark_resume(&mut row);
+        assert_eq!(
+            Watcher::new(&state).begin(root, "fork", &mut row).unwrap(),
+            ""
+        );
+        assert_eq!(row["recording_resume"], hash.as_str());
+        assert_eq!(row["recording_fork"], true);
         assert_eq!(pair(&path).unwrap(), bytes);
         assert_eq!(pair(&undo).unwrap(), original);
         assert!(managed(undo.parent().unwrap()));
@@ -605,23 +652,35 @@ mod tests {
             let mut row = Checkpoint::parse(&bytes).unwrap().summary();
             row.insert("chapter".into(), 0.into());
             row.insert("backup_enabled".into(), backup.into());
-            assert_eq!(watcher.begin(root, "chapter1", &row).unwrap(), "");
+            assert_eq!(watcher.begin(root, "chapter1", &mut row).unwrap(), "");
             watcher.observe(&row);
             fs::write(&path, &bytes).unwrap();
             fs::write(companion(&path).unwrap(), &bytes).unwrap();
             watcher.observe(json!({"buddy_status":"ready"}).as_object().unwrap());
+            assert!(watcher.waiting("chapter1"));
             watcher.poll(root, true).unwrap();
+            let hash = blake3::hash(&bytes).to_hex();
+            assert_eq!(watcher.saved("chapter1"), Some(hash.as_str()));
+            assert!(!watcher.waiting("chapter1"));
             assert_eq!(root.join("checkpoints").exists(), backup);
             if changed {
                 fs::write(&path, 0xaabb2222u32.to_le_bytes()).unwrap();
             }
             let mut watcher = Watcher::new(&state);
-            row.insert("grant_history".into(), "resumed".into());
+            let cp = Checkpoint::parse(&bytes).unwrap();
+            let mut row = cp.summary();
+            cp.mark_resume(&mut row);
             assert_eq!(
-                watcher.begin(root, "chapter2", &row).unwrap(),
+                watcher.begin(root, "chapter2", &mut row).unwrap(),
                 if changed { "" } else { "chapter1" }
             );
-            assert_eq!(watcher.begin(root, "restored", &row).unwrap(), "");
+            assert_eq!(row.contains_key("recording_resume"), !changed);
+            row.remove("recording_resume");
+            assert_eq!(watcher.begin(root, "remote", &mut row).unwrap(), "");
+            assert_eq!(
+                row.get("recording_resume").and_then(|v| v.as_str()),
+                (!changed).then_some(hash.as_str())
+            );
         }
     }
 
