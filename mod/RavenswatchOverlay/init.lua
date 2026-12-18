@@ -1,4 +1,5 @@
 local R = require "rsmm"
+local observers = require "observers"
 local collector = require "collector"
 local results = require "results"
 local combat = require "combat"
@@ -30,19 +31,16 @@ local captured, roster
 local candidates = {}
 
 -- A tier assignment can be a roll or an upgrade. Only associate it with the current menu.
-if R.debug and R.debug.observe then
-    local ok, armed = pcall(R.debug.observe, "SkillController_SetTier", "vpi",
-        function(_, controller, tier)
-            local candidate = candidates[controller]
-            local name = candidate and candidate.name
-            local ultimate = name and name:gsub("[%s_]", ""):match("^SkillControllerUltimatePower[12]$")
-            if name and tier and tier >= 0 and (tier <= 3 or (tier == 4 and ultimate)) then
-                screens.tier(name, tier, candidate.category)
-                R.log("[buddy] tier observation", name, tier)
-            end
-        end)
-    R.log("[buddy] tier observer", ok and armed or false)
-end
+observers.observe("tier", "SkillController_SetTier", "vpi",
+    function(_, controller, tier)
+        local candidate = candidates[controller]
+        local name = candidate and candidate.name
+        local ultimate = name and name:gsub("[%s_]", ""):match("^SkillControllerUltimatePower[12]$")
+        if name and tier and tier >= 0 and (tier <= 3 or (tier == 4 and ultimate)) then
+            screens.tier(name, tier, candidate.category)
+            R.log("[buddy] tier observation", name, tier)
+        end
+    end)
 
 R.health.checkpoint("per_mod:RavenswatchOverlay")
 R.overlay.clear()
@@ -264,7 +262,7 @@ R.schedule.every(publish_interval, function()
         local row = {buddy_status=status, run_outcome=outcome}
         if status == "victory" or status == "defeat" then combat.result(row) end
         attach_config(row)
-        R.overlay.publish{ rows = {row}, meta = {heartbeat=os.time()} }
+        R.overlay.publish{ rows = {row}, meta = observers.meta() }
         return
     end
     local snapshot = collector.sample()
@@ -288,7 +286,7 @@ R.schedule.every(publish_interval, function()
                 snapshot["choice_" .. i .. "_" .. key] = value
             end
         end
-        R.overlay.publish{ rows = { snapshot }, meta = { heartbeat = os.time() } }
+        R.overlay.publish{ rows = { snapshot }, meta = observers.meta() }
     else
         R.overlay.clear()
     end
