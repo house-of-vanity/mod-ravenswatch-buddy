@@ -181,31 +181,58 @@ fn saved_stacks<'a>(buf: &[u8], catalog: &'a Catalog) -> super::Result<Vec<Stack
     Ok(owned)
 }
 
+// A registration is evidence for an ID, not for the number of copies.
+// Require the same object set in both directions before attributing services.
+fn registered_items<'a>(
+    buf: &[u8],
+    catalog: &'a Catalog,
+    owned: &[Stack<'_>],
+) -> Option<Vec<&'a Item>> {
+    let class = class_index(buf, "HeroMOPersistentData")?;
+    let mut groups = (0..buf.len()).filter_map(|i| registrations(&buf[i..], catalog, class));
+    let items = groups.next()?;
+    if groups.next().is_some()
+        || owned
+            .iter()
+            .any(|s| !items.iter().any(|i| i.id == s.item.id))
+        || items
+            .iter()
+            .any(|i| i.rarity != "Powerups" && !owned.iter().any(|s| s.item.id == i.id))
+    {
+        return None;
+    }
+    Some(items)
+}
+
+fn counts(owned: &[Stack<'_>], registered: Option<&[&Item]>) -> serde_json::Value {
+    let object_rows =
+        registered.map(|items| items.iter().filter(|i| i.rarity != "Powerups").count());
+    serde_json::json!({
+        "object_types":owned.len(),
+        "object_copies":owned.iter().map(|s| u64::from(s.quantity)).sum::<u64>(),
+        "registered_object_rows":object_rows,
+        "registered_rows":registered.map(<[_]>::len),
+    })
+}
+
 pub fn inspect(path: &Path) -> super::Result<()> {
     let catalog: Catalog = serde_json::from_str(include_str!("../data/items.json"))?;
     let buf = std::fs::read(path)?;
     let owned = saved_stacks(&buf, &catalog)?;
-    let class = class_index(&buf, "HeroMOPersistentData");
-    let mut groups = (0..buf.len())
-        .filter_map(|i| registrations(&buf[i..], &catalog, class?))
-        .filter(|items| {
-            owned
-                .iter()
-                .all(|s| items.iter().any(|it| it.id == s.item.id))
-        });
-    let mut powerups = groups.next().map(|items| {
+    let registered = registered_items(&buf, &catalog, &owned);
+    let summary = counts(&owned, registered.as_deref());
+    let powerups = registered.map(|items| {
         items
             .into_iter()
             .filter(|i| i.rarity == "Powerups")
             .collect::<Vec<_>>()
     });
-    if groups.next().is_some() {
-        powerups = None;
-    }
     let (held, pending) = saved_skills(&buf).unzip();
     println!(
         "{}",
-        serde_json::json!({"saved_inventory":owned,"registered_powerups":powerups,"saved_talents":held,"possible_pending_talents":pending,"registered_melodies":melodies(&buf)})
+        serde_json::json!({"saved_inventory":owned,"inventory_counts":summary,
+            "registered_powerups":powerups,"saved_talents":held,
+            "possible_pending_talents":pending,"registered_melodies":melodies(&buf)})
     );
     Ok(())
 }
@@ -213,6 +240,44 @@ pub fn inspect(path: &Path) -> super::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn collector_powerup_prefix_matches_catalog() {
+        let catalog: Catalog = serde_json::from_str(include_str!("../data/items.json")).unwrap();
+        for item in catalog.values() {
+            assert_eq!(
+                item.id.starts_with("Power_Up_"),
+                item.rarity == "Powerups",
+                "{}",
+                item.id
+            );
+        }
+    }
+
+    #[test]
+    fn inventory_counts_separate_stacks_from_registered_rows() {
+        let catalog: Catalog = serde_json::from_str(include_str!("../data/items.json")).unwrap();
+        let data = test_profile();
+        let owned = saved_stacks(&data, &catalog).unwrap();
+        let registered = registered_items(&data, &catalog, &owned).unwrap();
+        assert_eq!(
+            counts(&owned, Some(&registered)),
+            serde_json::json!({
+                "object_types":1, "object_copies":3, "registered_object_rows":1, "registered_rows":1
+            })
+        );
+        let other = catalog.values().find(|i| i.id == "Damage_Attack").unwrap();
+        let mismatched = [Stack {
+            item: other,
+            quantity: 3,
+        }];
+        assert!(registered_items(&data, &catalog, &mismatched).is_none());
+        assert!(registered_items(&data, &catalog, &[]).is_none());
+        assert_eq!(
+            counts(&owned, None)["registered_rows"],
+            serde_json::Value::Null
+        );
+    }
+
     #[test]
     fn counts_and_truncation() {
         let mut catalog = Catalog::new();

@@ -1,4 +1,4 @@
-use super::{Catalog, class_index, melodies, registrations, saved_stacks, single_profile, word};
+use super::{Catalog, class_index, melodies, registered_items, saved_stacks, single_profile, word};
 use crate::coach::Row;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -137,19 +137,7 @@ impl Checkpoint {
 
         let catalog: Catalog = serde_json::from_str(include_str!("../../data/items.json")).ok()?;
         let owned = saved_stacks(score, &catalog).ok()?;
-        let class = class_index(buf, "HeroMOPersistentData")?;
-        let mut groups = (0..buf.len()).filter_map(|i| registrations(&buf[i..], &catalog, class));
-        let registered = groups.next()?;
-        if groups.next().is_some()
-            || owned
-                .iter()
-                .any(|s| !registered.iter().any(|i| i.id == s.item.id))
-            || registered
-                .iter()
-                .any(|i| i.rarity != "Powerups" && !owned.iter().any(|s| s.item.id == i.id))
-        {
-            return None;
-        }
+        registered_items(buf, &catalog, &owned)?;
         let items = owned
             .into_iter()
             .map(|s| (s.item.id.clone(), json!(s.quantity)))
