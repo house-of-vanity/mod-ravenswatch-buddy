@@ -29,7 +29,7 @@ impl App {
             .and_then(Value::as_f64)
             .and_then(|raw| combat::game_total(raw, total))
             .unwrap_or(total);
-        paper().show(ui, |ui| {
+        paper(ui.ctx()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let label = if saved.is_none() && text(row, "grant_history") == "resumed" {
                     "Since resume"
@@ -147,11 +147,13 @@ impl App {
         }
         ui.columns(2, |cells| {
             for (group, entries) in groups.iter().enumerate() {
-                paper().show(&mut cells[group], |ui| {
+                paper(cells[group].ctx()).show(&mut cells[group], |ui| {
                     section(
                         ui,
                         if group == 0 {
                             "Talents"
+                        } else if ui.available_width() < 165. {
+                            "Objects"
                         } else {
                             "Magical Objects"
                         },
@@ -297,12 +299,6 @@ struct Entry {
     count: u64,
     id: Option<String>,
 }
-// Build Maker descriptions indexed by object or hero/talent and rarity.
-static DESCRIPTIONS: std::sync::LazyLock<std::collections::HashMap<String, Vec<String>>> =
-    std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../data/tooltips.json"))
-            .expect("embedded tooltip catalog")
-    });
 impl Entry {
     fn tooltip(&self, ui: &mut Ui, row: &Row) {
         ui.set_max_width(320.);
@@ -315,12 +311,12 @@ impl Entry {
             })
             .color(color(&self.tier)),
         );
-        let key = if self.id.is_some() {
-            self.name.clone()
+        let description = if self.id.is_some() {
+            crate::descriptions::item(&self.name)
         } else {
-            format!("{}/{}", hero(row), self.name)
+            crate::descriptions::talent(hero(row), &self.name)
         };
-        if let Some(lines) = DESCRIPTIONS.get(&key) {
+        if let Some(lines) = description {
             let tier = if lines.len() == 1 {
                 Some(0)
             } else {
@@ -361,10 +357,42 @@ impl Entry {
     }
 }
 fn stack_effect(name: &str, n: u64) -> Option<String> {
-    if n < 2 {
+    if !(2..=1000).contains(&n) {
         return None;
     }
+    let reduction = |factor: f64| {
+        let percent = 100. * (1. - factor.powi(n as i32));
+        if percent >= 99.95 {
+            ">99.9%".to_string()
+        } else {
+            format!("{percent:.1}%")
+        }
+    };
     Some(match name {
+        "Raven Beak" | "Raven Claw" | "Raven Skull" | "Raven Eye" | "Raven Wing" => {
+            let ability = match name {
+                "Raven Beak" => "SPECIAL",
+                "Raven Claw" => "POWER",
+                "Raven Skull" => "DEFENSE",
+                "Raven Eye" => "ULTIMATE",
+                _ => "DASH",
+            };
+            format!("{ability} cooldown reduced by {}", reduction(0.75))
+        }
+        "Dreamcatcher" => format!("Dream Shard prices reduced by {}", reduction(0.90)),
+        "Dragon Hide" => format!(
+            "+{n}/+{}/+{}/+{} ARMOR per Common, Rare, Epic or Legendary Talent",
+            2 * n,
+            3 * n,
+            4 * n
+        ),
+        "Goldilocks' Porridge" => format!("Healing Orbs grant {} SHIELD", 5 * n),
+        "Green Armor" => format!("+{} ARMOR per Common Magical Object", 2 * n),
+        "Moonstone" => format!(
+            "+{} DMG per other object or talent referring to DEFENSE",
+            2 * n
+        ),
+        "Ogre Blood" => format!("+{n} DMG per 10 VITALITY"),
         "King of Clubs Card" => format!("POWER deals +{}% damage", 20 * n),
         "Jack of Diamonds Card" => format!("SPECIAL deals +{}% damage", 20 * n),
         "Ace of Spades Card" => format!("ATTACK deals +{}% damage", 20 * n),
@@ -418,15 +446,31 @@ mod tests {
     }
     #[test]
     fn tooltip_values_are_tier_and_stack_specific() {
-        assert!(DESCRIPTIONS["Juliet/Volcanic Shots"][0].contains("3 times"));
+        assert!(
+            crate::descriptions::talent("Juliet", "Volcanic Shots").unwrap()[0].contains("3 times")
+        );
         assert_ne!(
-            DESCRIPTIONS["Juliet/Volcanic Shots"][0],
-            DESCRIPTIONS["Juliet/Volcanic Shots"][2]
+            crate::descriptions::talent("Juliet", "Volcanic Shots").unwrap()[0],
+            crate::descriptions::talent("Juliet", "Volcanic Shots").unwrap()[2]
         );
         assert_eq!(
             stack_effect("King of Clubs Card", 4).as_deref(),
             Some("POWER deals +80% damage")
         );
-        assert_eq!(stack_effect("Raven Wing", 4), None);
+        assert_eq!(
+            stack_effect("Raven Wing", 4).as_deref(),
+            Some("DASH cooldown reduced by 68.4%")
+        );
+        assert_eq!(
+            stack_effect("Dreamcatcher", 2).as_deref(),
+            Some("Dream Shard prices reduced by 19.0%")
+        );
+        assert_eq!(
+            stack_effect("Raven Beak", 3).as_deref(),
+            Some("SPECIAL cooldown reduced by 57.8%")
+        );
+        assert_eq!(stack_effect("Raven Wing", 1), None);
+        assert_eq!(stack_effect("Raven Wing", u64::MAX), None);
+        assert_eq!(stack_effect("Unknown", 4), None);
     }
 }

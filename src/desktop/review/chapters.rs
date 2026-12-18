@@ -1,3 +1,4 @@
+pub(super) mod devices;
 use super::*;
 use crate::{combat, library::continuity};
 
@@ -141,7 +142,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn segment(root: &Path, chapter: u64, parent: Option<&str>, end: &str) -> String {
+    pub(super) fn segment(root: &Path, chapter: u64, parent: Option<&str>, end: &str) -> String {
         let id = format!("run-20261217-12000{chapter}-000000");
         let mut row = json!({"chapter":chapter,"level":6,"hero_name":"Pied Piper","hero_rank":9,
             "talent_tiers":"Sniper=1","held_talents":"Sniper","shards":58.5,"max_hp":150,"rerolls":2,"revives":3,

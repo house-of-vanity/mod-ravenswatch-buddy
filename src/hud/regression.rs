@@ -1,0 +1,656 @@
+mod files;
+use super::Panel;
+use crate::{
+    Result, Snapshot,
+    coach::{AdviceKind, Row},
+    combat, events, heroes, item_coach, items, library,
+};
+pub(crate) use files::run;
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::BufRead,
+};
+
+#[derive(Default, Serialize)]
+struct Report {
+    frames: usize,
+    fresh: usize,
+    advice_frames: usize,
+    star_spends: usize,
+    selections: usize,
+    compared: usize,
+    picked_suggestion: usize,
+    absent_at_confirmation: usize,
+    unchanged_after_spend: usize,
+    inventory_frames: BTreeMap<String, usize>,
+    runs: Vec<Run>,
+    failures: BTreeSet<String>,
+    warnings: BTreeSet<String>,
+}
+
+#[derive(Serialize)]
+struct Run {
+    outcome: &'static str,
+    damage: Option<f64>,
+    since_resume: bool,
+    verified_total: Option<f64>,
+}
+
+fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
+    row.get(key)?.as_str()
+}
+
+fn number(row: &Row, key: &str) -> Option<u64> {
+    row.get(key)?.as_u64()
+}
+
+fn cards(row: &Row) -> Vec<String> {
+    if number(row, "skill_menu") == Some(1) {
+        let (prefix, count) = if let Some(count) = number(row, "offer_count") {
+            ("offer", count)
+        } else {
+            ("candidate", number(row, "candidate_count").unwrap_or(4))
+        };
+        if !(1..=6).contains(&count) {
+            return vec![];
+        }
+        (1..=count)
+            .map(|i| {
+                text(row, &format!("{prefix}_{i}"))
+                    .and_then(|id| heroes::display(row, id))
+                    .map(str::to_owned)
+            })
+            .collect::<Option<_>>()
+            .unwrap_or_default()
+    } else {
+        item_coach::verified_ids(row)
+            .unwrap_or_default()
+            .iter()
+            .map(|id| items::name(id).to_owned())
+            .collect()
+    }
+}
+
+// Use the same names that reach the HUD. A build target or an unlock is not a pick.
+fn suggestions(panel: &Panel, offered: &[String]) -> Vec<String> {
+    let name = panel.wording().name;
+    match panel.kind {
+        AdviceKind::Slot(slot) => {
+            if slot == 0 || offered.get(slot - 1).map(String::as_str) != Some(name) {
+                return vec![format!("invalid slot {slot} ({name})")];
+            }
+            vec![name.into()]
+        }
+        AdviceKind::Suggested => vec![name.into()],
+        AdviceKind::Action => vec![name.trim_start_matches("Or keep ").into()],
+        AdviceKind::Equal => {
+            if let Some(pair) = &panel.pair {
+                return pair.iter().map(|card| card.name.clone()).collect();
+            }
+            if let Some(slots) = panel.detail.strip_prefix("Slots ") {
+                return slots
+                    .split(", ")
+                    .map(|slot| {
+                        slot.parse::<usize>()
+                            .ok()
+                            .and_then(|n| n.checked_sub(1))
+                            .and_then(|i| offered.get(i))
+                            .cloned()
+                            .unwrap_or_else(|| format!("invalid slot {slot}"))
+                    })
+                    .collect();
+            }
+            panel.detail.split("  /  ").map(str::to_owned).collect()
+        }
+        AdviceKind::Info
+        | AdviceKind::Unlocked
+        | AdviceKind::OfferedTalent
+        | AdviceKind::Available
+        | AdviceKind::Preview => Vec::new(),
+    }
+}
+
+#[derive(Default)]
+struct Menu {
+    stars: Option<u64>,
+    waiting: bool,
+    repeated_advice: bool,
+    offers: Vec<String>,
+    advice: Vec<String>,
+    proposals: Vec<String>,
+    expected: Option<u64>,
+    selected: Option<String>,
+    finished: bool,
+    gap: bool,
+}
+
+impl Menu {
+    fn sample(
+        &mut self,
+        row: &Row,
+        offered: Vec<String>,
+        advice: Vec<String>,
+        report: &mut Report,
+    ) {
+        if self.finished || row.get("selection_blocked") == Some(&Value::Bool(true)) {
+            return;
+        }
+        if let Some(current) = number(row, "rerolls") {
+            if self.stars.is_some_and(|prev| current < prev) {
+                report.star_spends += 1;
+                self.waiting = true;
+            }
+            self.stars = Some(current);
+        }
+        if !offered.is_empty() && offered != self.offers {
+            self.waiting = false;
+            self.offers = offered;
+        }
+        if self.waiting && !advice.is_empty() && !self.repeated_advice {
+            self.repeated_advice = true;
+            report.unchanged_after_spend += 1;
+        }
+        self.advice = advice;
+    }
+
+    fn compare(self, serial: u64, report: &mut Report) {
+        let complete = !self.gap
+            && !self.advice.is_empty()
+            && self
+                .expected
+                .is_none_or(|n| n == self.proposals.len() as u64)
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|pick| self.proposals.contains(pick));
+        // A repeated roll can be legitimate. Prefer the actual confirmation when available.
+        if self.repeated_advice && !(complete && self.waiting) {
+            report.warnings.insert(format!(
+                "menu {serial} advice shown on unchanged cards after Star spend"
+            ));
+        }
+        if !complete {
+            return;
+        }
+        report.compared += 1;
+        if self
+            .selected
+            .is_some_and(|pick| self.advice.contains(&pick))
+        {
+            report.picked_suggestion += 1;
+        }
+        if self
+            .advice
+            .iter()
+            .any(|name| !self.proposals.contains(name))
+        {
+            report.absent_at_confirmation += 1;
+        }
+        for name in &self.advice {
+            if !self.proposals.contains(name) {
+                let reason = if self.waiting {
+                    "unchanged cards after Star spend, "
+                } else {
+                    ""
+                };
+                report.warnings.insert(format!(
+                    "menu {serial} {reason}last suggestion {name} absent at confirmation ({})",
+                    self.proposals.join(" / ")
+                ));
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Replay {
+    report: Report,
+    menus: BTreeMap<u64, Menu>,
+    last_event: u64,
+    previous: Option<Row>,
+    legacy_reload: u64,
+}
+
+impl Replay {
+    fn flush(&mut self) {
+        for (serial, menu) in std::mem::take(&mut self.menus) {
+            menu.compare(serial, &mut self.report);
+        }
+    }
+
+    fn finish(&mut self, status: &str) {
+        self.flush();
+        self.legacy_reload = 0;
+        let Some(row) = self.previous.take() else {
+            return;
+        };
+        let outcome = match status {
+            "defeat" => "defeat",
+            "victory" => "victory",
+            "finished" => "finished",
+            _ => "unknown",
+        };
+        let total = combat::damage_totals(&row);
+        let damage = row.contains_key("combat_run").then_some(total.combined);
+        // An inventory removal changes grant_history but leaves resume_chapter intact.
+        let since_resume = damage.is_some()
+            && total.saved.is_none()
+            && (text(&row, "grant_history") == Some("resumed")
+                || number(&row, "resume_chapter").is_some());
+        let verified_total = damage.and(total.verified).filter(|_| !since_resume);
+        if damage.is_some()
+            && row.contains_key("damage")
+            && verified_total.is_none()
+            && !since_resume
+        {
+            self.report.warnings.insert(format!(
+                "run {} game damage disagrees with tracked total",
+                self.report.runs.len() + 1
+            ));
+        }
+        self.report.runs.push(Run {
+            outcome,
+            damage,
+            since_resume,
+            verified_total,
+        });
+    }
+
+    fn observe_choices(&mut self, row: &Row) {
+        let latest = (1..=12)
+            .filter_map(|i| number(row, &format!("choice_{i}_serial")))
+            .max();
+        if latest.is_some_and(|n| n < self.last_event) {
+            self.flush();
+            self.last_event = 0;
+        }
+        for i in 1..=12 {
+            let field = |key| format!("choice_{i}_{key}");
+            let Some(serial) = number(row, &field("serial")) else {
+                continue;
+            };
+            if serial <= self.last_event {
+                continue;
+            }
+            if self.last_event != 0 && serial - self.last_event > 1 {
+                for menu in self.menus.values_mut().filter(|m| m.selected.is_none()) {
+                    menu.gap = true;
+                }
+            }
+            self.last_event = serial;
+            let event = text(row, &field("event"));
+            let selected = matches!(event, Some("skill_selected" | "object_selected"));
+            if selected {
+                self.report.selections += 1;
+            }
+            if !matches!(
+                event,
+                Some(
+                    "skill_proposed"
+                        | "skill_selected"
+                        | "object_proposed"
+                        | "object_selected"
+                        | "ui:close"
+                )
+            ) {
+                continue;
+            }
+            let Some(owner) = number(row, &field("screen_serial")) else {
+                continue;
+            };
+            let menu = self.menus.entry(owner).or_default();
+            let name = match event {
+                Some("skill_proposed" | "skill_selected") => {
+                    menu.expected = number(row, &field("skill_count")).or(menu.expected);
+                    text(row, &field("skill_name")).and_then(|id| heroes::display(row, id))
+                }
+                Some("object_proposed" | "object_selected") => {
+                    text(row, &field("object_name")).map(items::name)
+                }
+                Some("ui:close") if text(row, &field("class")) == Some("SelectionMenu") => {
+                    menu.finished = true;
+                    continue;
+                }
+                _ => continue,
+            };
+            // Analytics arrive during confirmation. Never score a post-click sample.
+            menu.finished = true;
+            let Some(name) = name else {
+                menu.gap = true;
+                continue;
+            };
+            if selected {
+                menu.selected = Some(name.into());
+            } else {
+                menu.proposals.push(name.into());
+            }
+        }
+    }
+
+    // Recognize older chapter reloads for diagnostics only. Never restore inventory here.
+    fn legacy_chapter_reload(&mut self, row: &Row) -> bool {
+        if row.contains_key("chapter_registrations")
+            || text(row, "grant_history") != Some("first_chapter")
+            || number(row, "item_registrations_unknown") != Some(0)
+        {
+            return false;
+        }
+        let Some(grants) = text(row, "grant_totals").filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let count = grants.split('|').try_fold(0_u64, |sum, pair| {
+            sum.checked_add(pair.split_once('=')?.1.parse().ok()?)
+        });
+        let (Some(count), Some(calls), Some(flagged)) = (
+            count,
+            number(row, "item_registrations"),
+            number(row, "item_registrations_flagged"),
+        ) else {
+            return false;
+        };
+        let types = grants.split('|').count() as u64;
+        if let Some(prev) = &self.previous {
+            let change = |key| number(row, key)?.checked_sub(number(prev, key)?);
+            if change("chapter") == Some(1)
+                && text(prev, "grant_totals") == Some(grants)
+                && number(prev, "item_registrations_unknown") == Some(0)
+                && number(prev, "item_registrations") == count.checked_add(self.legacy_reload)
+                && change("item_registrations") == Some(types)
+                && change("item_registrations_flagged") == Some(types)
+            {
+                self.legacy_reload += types;
+            }
+        }
+        self.legacy_reload > 0
+            && calls.checked_sub(self.legacy_reload) == Some(count)
+            && flagged >= self.legacy_reload
+            && flagged <= calls
+    }
+
+    fn check(&mut self, row: &Row, elapsed: u64) {
+        if let Some(status) = text(row, "inventory_status") {
+            let status = if status == "registration_mismatch" && self.legacy_chapter_reload(row) {
+                "legacy_chapter_reload"
+            } else {
+                status
+            };
+            let report = &mut self.report;
+            *report
+                .inventory_frames
+                .entry(status.to_owned())
+                .or_default() += 1;
+            if matches!(status, "invalid" | "registration_mismatch") {
+                let context = if status == "registration_mismatch"
+                    && heroes::identify(row).and_then(|hero| hero.held_ultimate(row))
+                        == Some("Transfiguration")
+                {
+                    " with Transfiguration equipped"
+                } else {
+                    ""
+                };
+                report
+                    .warnings
+                    .insert(format!("inventory {status}{context}"));
+            }
+            if status != "reconciled"
+                && (text(row, "active_items").is_some_and(|s| !s.is_empty())
+                    || row
+                        .get("item_stacks")
+                        .and_then(Value::as_object)
+                        .is_some_and(|m| !m.is_empty()))
+            {
+                if row.contains_key("grant_totals") {
+                    report
+                        .failures
+                        .insert(format!("inventory exposed while {status}"));
+                } else {
+                    report
+                        .warnings
+                        .insert(format!("legacy inventory exposed while {status}"));
+                }
+            }
+        }
+        let report = &mut self.report;
+        let Some(panel) = Panel::for_row(row) else {
+            return;
+        };
+        let serial = number(row, "selection_serial");
+        let offered = cards(row);
+        let advice = suggestions(&panel, &offered);
+        if !advice.is_empty() {
+            report.advice_frames += 1;
+            for name in &advice {
+                if !offered.contains(name)
+                    || text(row, "stock_probe_status") == Some("awaiting_reroll")
+                    || row.get("selection_blocked") == Some(&Value::Bool(true))
+                {
+                    report
+                        .failures
+                        .insert(format!("{elapsed}ms unsupported suggestion {name}"));
+                }
+            }
+        }
+        if let Some(id) = serial {
+            self.menus
+                .entry(id)
+                .or_default()
+                .sample(row, offered, advice, report);
+        }
+    }
+}
+
+fn audit(input: impl BufRead) -> Result<Report> {
+    let mut replay = Replay::default();
+    let mut forms = heroes::Transfiguration::default();
+    for event in events(input) {
+        let event = event?;
+        replay.report.frames += 1;
+        let Snapshot::Fresh(mut row) = event.snapshot else {
+            replay.flush();
+            continue;
+        };
+        replay.report.fresh += 1;
+        if row.contains_key("hero_controllers") {
+            heroes::annotate(&mut row);
+        }
+        forms.observe(&mut row);
+        if let Some(status) = text(&row, "buddy_status") {
+            replay.finish(if status == "ready" {
+                text(&row, "run_outcome").unwrap_or("")
+            } else {
+                status
+            });
+            continue;
+        }
+        if let Some(prev) = &replay.previous {
+            if library::restarted(prev, &row) {
+                replay.finish("");
+            } else if row.contains_key("combat_run") {
+                for (key, value) in prev {
+                    if (key.starts_with("dealt_")
+                        || key.starts_with("enemy_damage_")
+                        || key.starts_with("enemy_hits_"))
+                        && let (Some(a), Some(b)) =
+                            (value.as_f64(), row.get(key).and_then(Value::as_f64))
+                        && a > b
+                    {
+                        replay
+                            .report
+                            .warnings
+                            .insert(format!("{}ms {key} fell from {a} to {b}", event.elapsed_ms));
+                    }
+                }
+            }
+        }
+        forms.reconcile(&mut row);
+        replay.observe_choices(&row);
+        replay.check(&row, event.elapsed_ms);
+        replay.previous = Some(row);
+    }
+    replay.finish("");
+    if replay.report.frames == 0 {
+        return Err("empty recording".into());
+    }
+    Ok(replay.report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn check(rows: &[Value]) -> Report {
+        let input = rows
+            .iter()
+            .enumerate()
+            .map(|(i, data)| {
+                let snapshot = if data.is_null() {
+                    json!({"status":"inactive"})
+                } else {
+                    json!({"status":"fresh","data":data})
+                };
+                json!({"elapsed_ms":i,"version":1,"snapshot":snapshot}).to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        audit(input.as_bytes()).unwrap()
+    }
+
+    fn chest(stars: u64, item: &str) -> Value {
+        json!({"selection_kind":"item_or_reward","selection_serial":4,
+          "selection_screen":"SelectionMenu","item_menu":1,
+          "stock_sources":"owner_resource","stock_probe":item,"rerolls":stars})
+    }
+
+    #[test]
+    fn compares_only_the_last_pre_click_roll_and_deduplicates_events() {
+        let open = chest(2, "Damage_Attack");
+        let roll = chest(1, "Reduce_Primary_CD");
+        let mut confirm = chest(1, "Damage_Attack");
+        confirm.as_object_mut().unwrap().extend(
+            json!({
+              "choice_1_event":"object_proposed","choice_1_serial":5,"choice_1_screen_serial":4,
+              "choice_1_object_name":"Reduce_Primary_CD",
+              "choice_2_event":"object_selected","choice_2_serial":6,"choice_2_screen_serial":4,
+              "choice_2_object_name":"Reduce_Primary_CD"
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let r = check(&[open.clone(), roll, confirm.clone(), confirm.clone()]);
+        assert_eq!(
+            (r.star_spends, r.selections, r.compared, r.picked_suggestion),
+            (1, 1, 1, 1)
+        );
+        assert!(r.failures.is_empty() && r.warnings.is_empty());
+        assert_eq!(
+            check(&[open.clone(), confirm.clone()]).absent_at_confirmation,
+            1
+        );
+        assert_eq!(check(&[confirm.clone()]).compared, 0);
+        confirm["choice_2_serial"] = json!(7);
+        assert_eq!(check(&[open, confirm]).compared, 0);
+    }
+
+    #[test]
+    fn waiting_and_unchanged_rolls_are_separate_from_targets() {
+        let mut pending = chest(1, "Damage_Attack");
+        pending["stock_probe_status"] = json!("awaiting_reroll");
+        let targets = json!({"hero_name":"Pied Piper","skill_menu":1,"hero_rank":8,
+            "held_talents":"AttackMoveSpeed","selection_kind":"talent"});
+        let r = check(&[targets, pending]);
+        assert_eq!(r.advice_frames, 0);
+        assert!(r.failures.is_empty() && r.warnings.is_empty());
+        let r = check(&[chest(2, "Damage_Attack"), chest(1, "Damage_Attack")]);
+        assert_eq!(r.warnings.len(), 1);
+    }
+
+    #[test]
+    fn checks_unchanged_roll_against_final_proposals() {
+        let confirm = |item: &str| {
+            json!({
+                "choice_1_event":"object_proposed","choice_1_serial":5,"choice_1_screen_serial":4,
+                "choice_1_object_name":item,
+                "choice_2_event":"object_selected","choice_2_serial":6,"choice_2_screen_serial":4,
+                "choice_2_object_name":item
+            })
+        };
+        let roll = |item| {
+            check(&[
+                chest(2, "Damage_Attack"),
+                chest(1, "Damage_Attack"),
+                confirm(item),
+            ])
+        };
+        let repeated = roll("Damage_Attack");
+        assert_eq!((repeated.unchanged_after_spend, repeated.compared), (1, 1));
+        assert!(repeated.warnings.is_empty());
+        let stale = roll("Damage_Power");
+        assert_eq!((stale.absent_at_confirmation, stale.warnings.len()), (1, 1));
+    }
+
+    #[test]
+    fn removal_after_resume_does_not_make_damage_comparable() {
+        let report = check(&[
+            json!({"combat_run":1,"grant_history":"removal","resume_chapter":1,
+            "damage":100,"enemy_damage_attack":15}),
+        ]);
+        assert!(report.runs[0].since_resume && report.warnings.is_empty());
+        assert_eq!(report.runs[0].damage, Some(15.));
+        assert_eq!(report.runs[0].verified_total, None);
+    }
+
+    #[test]
+    fn classifies_only_matching_chapter_registration_jumps() {
+        let chapter = |n, calls| {
+            json!({"chapter":n,"grant_history":"first_chapter",
+            "grant_observer":true,"grant_totals":"Damage_Attack=2|Damage_Power=1",
+            "item_registrations":calls,"item_registrations_flagged":calls,
+            "item_registrations_unknown":0})
+        };
+        let report = check(&[chapter(0, 3), chapter(1, 5), chapter(1, 5), chapter(2, 7)]);
+        assert_eq!(report.inventory_frames["legacy_chapter_reload"], 3);
+        assert!(report.warnings.is_empty());
+        for after in [chapter(0, 5), chapter(1, 6)] {
+            let report = check(&[chapter(0, 3), after]);
+            assert_eq!(report.inventory_frames["registration_mismatch"], 1);
+            assert_eq!(report.warnings.len(), 1);
+        }
+    }
+
+    #[test]
+    fn conflicting_talent_candidates_and_stale_slots_fail() {
+        let row = json!({"hero_name":"Pied Piper","hero_rank":8,"talent_stage":"starting",
+            "skill_menu":1,"candidate_count":4,"candidate_1":"AttackMoveSpeed",
+            "candidate_2":"TraitMoreControllablePets","candidate_3":"SecondaryChill",
+            "candidate_4":"DefensiveArmorQuest","offer_count":1,"offer_1":"SecondaryChill"});
+        assert_eq!(check(&[row]).failures.len(), 1);
+        let panel = Panel {
+            kind: AdviceKind::Slot(2),
+            title: "Pick 2 · A".into(),
+            ..Panel::default()
+        };
+        assert!(suggestions(&panel, &["A".into(), "B".into()])[0].starts_with("invalid slot"));
+    }
+
+    #[test]
+    fn detects_damage_and_inventory_problems_across_result_gaps() {
+        let report = check(&[
+            json!({"combat_run":1,"enemy_damage_power":20,"grant_totals":"invalid"}),
+            json!({"combat_run":1,"enemy_damage_power":10,"damage":10}),
+            Value::Null,
+            json!({"buddy_status":"ready","run_outcome":"defeat"}),
+            json!({"combat_run":2,"dealt_attack":5,"damage":100}),
+        ]);
+        assert_eq!(report.runs.len(), 2);
+        assert_eq!(report.runs[0].outcome, "defeat");
+        assert_eq!(report.runs[0].verified_total, Some(10.));
+        assert_eq!(report.runs[1].outcome, "unknown");
+        assert_eq!(report.inventory_frames["invalid"], 1);
+        assert_eq!(report.warnings.len(), 3);
+        assert!(audit("".as_bytes()).is_err());
+    }
+}

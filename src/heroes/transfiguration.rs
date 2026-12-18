@@ -5,12 +5,21 @@ use serde_json::Value;
 #[derive(Default)]
 pub(crate) struct Transfiguration {
     owner: Option<Row>,
+    inventory: Option<Inventory>,
+}
+
+struct Inventory {
+    evidence: Row,
+    stacks: Value,
+    active: Value,
+    form_calls: Option<u64>,
 }
 
 impl Transfiguration {
     pub fn observe(&mut self, row: &mut Row) {
         if row.contains_key("buddy_status") {
             self.owner = None;
+            self.inventory = None;
             return;
         }
         if !row.contains_key("level") {
@@ -34,6 +43,9 @@ impl Transfiguration {
                     .filter_map(|k| Some((k.into(), row.get(k)?.clone())))
                     .collect()
                 });
+            if self.owner.is_none() {
+                self.inventory = None;
+            }
             return;
         }
         let Some(owner) = &self.owner else { return };
@@ -45,6 +57,7 @@ impl Transfiguration {
                 .any(|k| matches!((number(owner,k),number(row,k)),(Some(a),Some(b)) if b<a))
         {
             self.owner = None;
+            self.inventory = None;
             return;
         }
         if let Some(name) = row.remove("hero_name") {
@@ -64,12 +77,185 @@ impl Transfiguration {
             }
         }
     }
+
+    // Registrations belong to the current actor. Grants belong to the run.
+    // A replacement actor's counter cannot tell us how many copies were granted.
+    pub fn reconcile(&mut self, row: &mut Row) {
+        crate::grants::annotate(row);
+        let number = |key| row.get(key).and_then(Value::as_u64);
+        let calls = number("item_registrations").unwrap_or_default();
+        if self.owner.is_none()
+            || calls == 0
+            || number("item_registrations_flagged") != Some(calls)
+            || number("item_registrations_unknown") != Some(0)
+            || number("combat_run").unwrap_or_default() == 0
+            || number("chapter").is_none()
+            || number("level").is_none()
+            || row.get("grant_observer") != Some(&Value::Bool(true))
+            || !row.contains_key("grant_totals")
+        {
+            self.inventory = None;
+            return;
+        }
+        let evidence = [
+            "chapter",
+            "level",
+            "combat_run",
+            "grant_history",
+            "grant_totals",
+            "checkpoint_items",
+            "chapter_registrations",
+            "resume_chapter",
+            "resume_level",
+            "resume_shards",
+        ]
+        .into_iter()
+        .filter_map(|k| Some((k.into(), row.get(k)?.clone())))
+        .collect::<Row>();
+        let status = row.get("inventory_status").and_then(Value::as_str);
+        if status == Some("reconciled") && !row.contains_key("transformed_hero") {
+            self.inventory = Some(Inventory {
+                evidence,
+                stacks: row["item_stacks"].clone(),
+                active: row["active_items"].clone(),
+                form_calls: None,
+            });
+            return;
+        }
+        let Some(previous) = &mut self.inventory else {
+            return;
+        };
+        // A fresh run includes every registered type, including services.
+        // A resumed save only lists held items, so it supplies a lower bound.
+        let types = row["grant_totals"]
+            .as_str()
+            .unwrap_or_default()
+            .split('|')
+            .count() as u64;
+        if status != Some("registration_mismatch")
+            || previous.evidence != evidence
+            || previous.form_calls.is_some_and(|seen| seen != calls)
+            || (row["grant_history"] == "first_chapter" && calls != types)
+            || calls < previous.stacks.as_object().unwrap().len() as u64
+        {
+            self.inventory = None;
+            return;
+        }
+        previous.form_calls = Some(calls);
+        // The controller roster can take a few samples to identify the form.
+        let Some(form) = row.get("transformed_hero").and_then(Value::as_str) else {
+            return;
+        };
+        if form == "Sun Wukong" || !super::HEROES.iter().any(|h| h.name == form) {
+            self.inventory = None;
+            return;
+        }
+        row.insert("item_stacks".into(), previous.stacks.clone());
+        row.insert("active_items".into(), previous.active.clone());
+        row.insert("inventory_status".into(), "reconciled".into());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn sample(tracker: &mut Transfiguration, mut data: Value, calls: u64) -> Value {
+        data["item_registrations"] = calls.into();
+        data["item_registrations_flagged"] = calls.into();
+        let row = data.as_object_mut().unwrap();
+        tracker.observe(row);
+        tracker.reconcile(row);
+        data
+    }
+
+    fn wukong() -> Value {
+        json!({"level":5,"hero_name":"Sun Wukong","combat_run":1,"chapter":0,
+            "held_talents":"Skill Controller Ultimate Power 2","grant_observer":true,
+            "grant_history":"first_chapter","item_registrations_unknown":0,
+            "grant_totals":"Damage_Attack=3|Damage_Power=2|Power_Up_Critical_Chance=1"})
+    }
+
+    #[test]
+    fn known_forms_reuse_owner_copies_without_changing_raw_registration_counts() {
+        let mut tracker = Transfiguration::default();
+        let mut frame = wukong();
+        let owner = sample(&mut tracker, frame.clone(), 6);
+        frame.as_object_mut().unwrap().remove("hero_name");
+        let pending = sample(&mut tracker, frame.clone(), 3);
+        assert_eq!(pending["inventory_status"], "registration_mismatch");
+        assert!(pending.get("item_stacks").is_none());
+        for form in ["Kintaro", "Aladdin"] {
+            frame["hero_name"] = form.into();
+            let result = sample(&mut tracker, frame.clone(), 3);
+            assert_eq!(result["item_registrations"], 3);
+            assert_eq!(result["inventory_status"], "reconciled");
+            assert_eq!(result["active_items"], owner["active_items"]);
+            assert_eq!(
+                result["item_stacks"],
+                json!({"Damage_Attack":3,"Damage_Power":2})
+            );
+        }
+        let changed = sample(&mut tracker, frame.clone(), 4);
+        assert!(changed.get("item_stacks").is_none());
+        assert!(sample(&mut tracker, frame, 3).get("item_stacks").is_none());
+    }
+
+    #[test]
+    fn resumed_form_needs_an_unchanged_verified_checkpoint_and_live_grants() {
+        let mut frame = wukong();
+        frame["chapter"] = 1.into();
+        frame["grant_history"] = "resumed".into();
+        frame["checkpoint_items"] = json!({"Damage_Attack":3,"Primary_Gain_Charge":1,
+            "Reduce_All_DS_Price":2,"Reroll_To_Dream_Shards":1});
+        frame["grant_totals"] = "Damage_Power=1".into();
+        for (key, value) in [
+            ("grant_totals", json!("Damage_Power=2")),
+            ("checkpoint_items", json!({"Damage_Attack":1})),
+            ("grant_observer", false.into()),
+            ("grant_history", "removal".into()),
+            ("grant_history", "unresolved".into()),
+            ("combat_run", 2.into()),
+            ("chapter", 2.into()),
+            ("level", 6.into()),
+            ("item_registrations_unknown", 1.into()),
+        ] {
+            let mut tracker = Transfiguration::default();
+            let owner = sample(&mut tracker, frame.clone(), 1);
+            let mut form = frame.clone();
+            form["transformed_hero"] = "Merlin".into();
+            let result = sample(&mut tracker, form.clone(), 8);
+            assert_eq!(result["item_stacks"], owner["item_stacks"]);
+            assert_eq!(result["item_stacks"]["Damage_Power"], 1);
+            let mut bad = form.clone();
+            bad[key] = value;
+            assert!(
+                sample(&mut tracker, bad, 8).get("item_stacks").is_none(),
+                "{key}"
+            );
+            assert!(
+                sample(&mut tracker, form, 8).get("item_stacks").is_none(),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_recovery_without_a_verified_owner_in_the_same_run() {
+        let mut frame = wukong();
+        let mut tracker = Transfiguration::default();
+        sample(&mut tracker, frame.clone(), 5);
+        frame["hero_name"] = "Kintaro".into();
+        assert!(
+            sample(&mut tracker, frame.clone(), 3)
+                .get("item_stacks")
+                .is_none()
+        );
+        sample(&mut tracker, wukong(), 6);
+        tracker.observe(json!({"buddy_status":"ready"}).as_object_mut().unwrap());
+        assert!(sample(&mut tracker, frame, 3).get("item_stacks").is_none());
+    }
     #[test]
     fn temporary_forms_keep_the_owner_only_within_the_same_run() {
         let mut tracker = Transfiguration::default();

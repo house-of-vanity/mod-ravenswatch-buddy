@@ -4,6 +4,7 @@ mod choices;
 mod coach;
 mod combat;
 mod coverage;
+mod descriptions;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod grants;
@@ -22,7 +23,6 @@ mod vault;
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
     fs::File,
     io::{self, BufRead, Write},
     path::PathBuf,
@@ -51,7 +51,7 @@ enum Command {
     #[cfg(feature = "desktop")]
     /// Browse recorded runs and saved chapters.
     Desktop {
-        /// Library directory or ssh://user@host
+        /// Library directory, ssh://user@host or all:// for local and cached recordings
         #[arg(long)]
         source: Option<String>,
         #[arg(long)]
@@ -107,6 +107,8 @@ enum Command {
     },
     /// Report offline scoring coverage by rarity.
     ItemCoverage,
+    /// Explain rarity-specific talent scenarios in a fresh snapshot.
+    Project { snapshot: PathBuf },
     /// Compare known items against a fresh snapshot, offline.
     RankItems {
         snapshot: PathBuf,
@@ -124,8 +126,25 @@ enum Command {
     },
     /// Compare offers and estimated shop prices with recorded outcomes.
     Audit { input: PathBuf },
+    /// Audit local recording files or directories, emitting one JSON report per file.
+    ///
+    /// An unreadable recording or a suggestion unsupported by its snapshot fails the audit.
+    /// Confirmation comparisons use only the last advice before the player picked.
+    Regression {
+        /// Also fail on ambiguous evidence such as a late reroll or a counter drop.
+        #[arg(long)]
+        strict: bool,
+        /// Combine reports, counting identical decoded recordings once.
+        #[arg(long)]
+        summary: bool,
+        /// Files or directories. Defaults to local recordings and downloaded caches.
+        inputs: Vec<PathBuf>,
+    },
     /// Print the current telemetry status and any fresh hero data.
     Inspect {
+        /// Explain SDK observer availability instead of printing the JSON snapshot.
+        #[arg(long)]
+        diagnostics: bool,
         #[arg(long)]
         state: Option<PathBuf>,
     },
@@ -197,7 +216,7 @@ impl LiveProfile {
             } else {
                 self.checkpoint.take();
             }
-            grants::annotate(row);
+            self.forms.reconcile(row);
         } else {
             self.ranks = None;
             self.checkpoint.take();
@@ -278,7 +297,7 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     #[cfg(feature = "desktop")]
-    if env::args_os().len() == 1 {
+    if std::env::args_os().len() == 1 {
         return desktop::open(None, false);
     }
     match Cli::parse().command {
@@ -343,7 +362,18 @@ fn run() -> Result<()> {
                 .as_ref(),
         )?,
         Command::Audit { input } => audit::run(library::reader(&input)?, io::stdout().lock())?,
+        Command::Regression {
+            inputs,
+            strict,
+            summary,
+        } => hud::regression::run(&inputs, strict, summary, io::stdout().lock())?,
         Command::ItemCoverage => items::coverage(),
+        Command::Project { snapshot } => {
+            let Snapshot::Fresh(row) = serde_json::from_reader(File::open(snapshot)?)? else {
+                return Err("Expected a fresh snapshot".into());
+            };
+            println!("{}", heroes::projection::report(&row)?);
+        }
         Command::RankItems { snapshot, choices } => {
             let Snapshot::Fresh(mut row) = serde_json::from_reader(File::open(snapshot)?)? else {
                 return Err("Expected a fresh snapshot".into());
@@ -371,11 +401,19 @@ fn run() -> Result<()> {
             choices.as_ref().map(|v| [v[0].as_str(), v[1].as_str()]),
         )?,
         Command::Advise { frame } => advisor::advise(&frame)?,
-        Command::Inspect { state } => {
-            println!(
-                "{}",
-                serde_json::to_string(&LiveProfile::default().sample(&state_path(state)?)?)?
-            )
+        Command::Inspect { state, diagnostics } => {
+            let path = state_path(state)?;
+            if diagnostics {
+                let now = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)?
+                    .as_secs_f64();
+                println!("{}", telemetry::diagnostics(&path, now)?);
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string(&LiveProfile::default().sample(&path)?)?
+                );
+            }
         }
         Command::Record {
             state,

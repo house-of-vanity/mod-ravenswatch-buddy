@@ -204,16 +204,18 @@ impl Checkpoint {
         row.insert("resume_shards".into(), self.shards.into());
     }
 
+    pub(crate) fn matches_resume(&self, row: &Row) -> bool {
+        row.get("grant_history").and_then(Value::as_str) == Some("resumed")
+            && row.get("resume_chapter").and_then(Value::as_u64) == Some(self.chapter.into())
+            && row.get("resume_level").and_then(Value::as_u64) == Some(self.level.into())
+            && self.matches_shards(row.get("resume_shards"))
+    }
+
     pub fn attach(&self, row: &mut Row) -> bool {
         let Some(hero) = crate::heroes::identify(row) else {
             return false;
         };
-        if row.get("grant_history").and_then(Value::as_str) != Some("resumed")
-            || hero_key(&hero.name) != self.hero
-            || row.get("resume_chapter").and_then(Value::as_u64) != Some(self.chapter.into())
-            || row.get("resume_level").and_then(Value::as_u64) != Some(self.level.into())
-            || !self.matches_shards(row.get("resume_shards"))
-        {
+        if hero_key(&hero.name) != self.hero || !self.matches_resume(row) {
             return false;
         }
         if let Some(recorded) = row.get("checkpoint_items") {

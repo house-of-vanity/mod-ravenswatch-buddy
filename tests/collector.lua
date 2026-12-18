@@ -7,6 +7,7 @@ local stats = {hero_count = 1, status_shield = 1, extra_mo_choice = 1, extra_ski
 local playing = true
 local register, handlers = nil, {}
 package.loaded.rsmm = {
+    log = function() end,
     debug = {observe = function(_, _, cb) register = cb; return true end},
     on = function(name, cb) handlers[name] = cb end, game = {get = zero, cached = zero},
     stat = {get = function(name) return stats[name] end, cached = zero},
@@ -15,6 +16,8 @@ package.loaded.rsmm = {
     reroll = {get = zero}, shards = {get = zero},
 }
 local collector = require "collector"
+local observers = require "observers"
+assert(observers.meta().sdk_registration == "armed")
 collector.refresh_records()
 local row = collector.sample()
 for key, value in pairs(stats) do assert(row[key] == value, key) end
@@ -60,12 +63,19 @@ assert(collector.sample().play_ms == nil)
 
 -- A restricted loader can reject debug calls even though the functions exist.
 local sdk = package.loaded.rsmm
-sdk.log = function() end
 sdk.game.cached = zero
-for _, debug_api in ipairs({{observe = function() error("raw native access disabled") end}, false}) do
+for status, debug_api in pairs({
+    restricted = {observe = function()
+        error("raw native access disabled (set RSMM_ALLOW_RAW_NATIVE=1 to opt in)")
+    end},
+    unavailable = {observe = function() return false end},
+    error = {observe = function() error("internal details") end},
+    unsupported = false,
+}) do
     sdk.debug = debug_api
     package.loaded.collector = nil
     local restricted = require "collector"
+    assert(observers.meta().sdk_registration == status)
     restricted.refresh_records()
     local sample = restricted.sample()
     assert(sample.level == 0 and sample.crit_chance_secondary == 0.4)

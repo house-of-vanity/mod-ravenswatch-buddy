@@ -1,3 +1,4 @@
+mod cards;
 mod synergy;
 use crate::inventory::{Catalog, Item};
 use crate::melodies::Melody;
@@ -230,6 +231,7 @@ struct Build<'a> {
     fast: bool,
     upcoming_consumable: bool,
     focus: Option<crate::combat::Focus>,
+    evidence: Option<crate::combat::Evidence>,
     early: bool,
     late: bool,
     balance: Option<i64>,
@@ -289,7 +291,8 @@ impl<'a> Build<'a> {
                 (Some(tiers.len() as u64) == talents).then_some(tiers)
             });
         let lucky = Melody::LuckyHans.completed(row);
-        let focus = crate::combat::focus(row);
+        let evidence = crate::combat::evidence(row);
+        let focus = evidence.as_ref().and_then(|e| e.focus(row));
         let doubled = if row.get("keyed_chest_inferred").and_then(|v| v.as_bool()) == Some(true)
             && n("hero_count") == Some(1.)
             && row.get("stock_probe_status").and_then(|v| v.as_str()) == Some("sampled")
@@ -320,6 +323,7 @@ impl<'a> Build<'a> {
             upcoming_consumable: Melody::Tailor.completed(row)
                 && matches!(row.get("level").and_then(|v| v.as_u64()), Some(6..=9)),
             focus,
+            evidence,
             row,
             stacks: row.get("item_stacks").and_then(|v| v.as_object()),
             doubled,
@@ -952,6 +956,7 @@ pub fn rank(row: &Row, choices: &[String]) -> Result<Vec<Pick>> {
                 .ok_or_else(|| format!("No rule for {}", name(id)))?,
         );
     }
+    build.compare_cards(&mut picks);
     picks.sort_by_key(|p| std::cmp::Reverse(p.score));
     Ok(picks)
 }

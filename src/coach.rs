@@ -265,7 +265,10 @@ pub fn recommend(row: &Row) -> Option<Advice> {
         return None;
     }
     let rank = hero_rank(row, "PIPER");
-    let focus = crate::combat::focus(row);
+    let evidence = crate::combat::evidence(row);
+    let focus = evidence.as_ref().and_then(|e| e.focus(row));
+    let comparison =
+        crate::heroes::projection::Comparison::new(row, "Pied Piper", evidence.as_ref());
     let mut cards = Vec::new();
     for slot in 1..=count {
         let name = talent(row.get(&format!("offer_{slot}"))?.as_str()?)?;
@@ -276,12 +279,14 @@ pub fn recommend(row: &Row) -> Option<Advice> {
         }
         let tier = row.get(&format!("offer_tier_{slot}"))?.as_u64()?;
         let (points, reason) = score(row, &owned, name, tier)?;
-        let scored =
-            if let Some(f) = focus.filter(|f| crate::heroes::piper_matches(name, f.ability)) {
-                (points + u16::from(f.points()), f.reason())
-            } else {
-                (points, reason.to_owned())
-            };
+        let scored = if let Some((bonus, why)) = comparison.bonus(
+            name,
+            focus.filter(|f| crate::heroes::piper_matches(name, f.ability)),
+        ) {
+            (points + u16::from(bonus), why)
+        } else {
+            (points, reason.to_owned())
+        };
         cards.push((name, scored));
     }
     cards.sort_by_key(|(_, (points, _))| std::cmp::Reverse(*points));

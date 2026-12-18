@@ -189,8 +189,9 @@ impl App {
                 if self.confirm.is_some() {
                     ui.disable();
                 }
+                let height = if compact(ctx) { 54. } else { BAR_HEIGHT };
                 let (bar, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), BAR_HEIGHT), Sense::hover());
+                    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
                 let picker_rect =
                     Rect::from_center_size(bar.right_center() - vec2(89., 0.), vec2(150., 30.));
                 ui.scope_builder(UiBuilder::new().max_rect(picker_rect), |ui| {

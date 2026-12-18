@@ -40,7 +40,7 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
                 Err(e) => eprintln!("{e}"),
             }
         }
-        for r in Index::default().scan(&source.root)? {
+        for r in Index::new(source.all_devices).scan(&source.root)? {
             println!(
                 "{} {} {} {} {} frames, {} items, {} talents, {} markers",
                 r.id,
@@ -112,8 +112,10 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
     let (send, requests) = mpsc::channel();
     let (reply, receive) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut index = Index::default();
-        let preferences = if src.local || src.host.is_some() {
+        let mut index = Index::new(src.all_devices);
+        let preferences = if src.all_devices {
+            src.root.join("all-devices")
+        } else if src.local || src.host.is_some() {
             src.root.clone()
         } else {
             // Imported folders are read-only, including removable media.
@@ -131,7 +133,16 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
         let game = std::env::var_os("RW_BUDDY_GAME_DIR")
             .map(PathBuf::from)
             .or_else(|| src.host.as_ref().map(|_| src.root.join(".art")))
-            .or_else(|| state.as_ref()?.ancestors().nth(3).map(PathBuf::from));
+            .or_else(|| state.as_ref()?.ancestors().nth(3).map(PathBuf::from))
+            .or_else(|| {
+                if !src.all_devices {
+                    return None;
+                }
+                source::caches(&src.root)
+                    .into_iter()
+                    .map(|p| p.join(".art"))
+                    .find(|p| p.join("asset_map.json").is_file())
+            });
         if let Some(game) = game
             && let Ok(icons) = crate::hud::icons::Icons::load(&game)
         {
@@ -359,6 +370,7 @@ impl App {
     fn remember(&mut self) {
         let value = match &self.src.host {
             Some(host) => format!("ssh://{host}"),
+            None if self.src.all_devices => source::ALL_DEVICES.into(),
             None if self.src.local => String::new(),
             None => self.src.root.display().to_string(),
         };
@@ -373,6 +385,8 @@ impl App {
         self.address = if let Some(host) = &src.host {
             self.servers.add(host);
             host.clone()
+        } else if src.all_devices {
+            source::ALL_DEVICES.into()
         } else if src.local {
             String::new()
         } else {
@@ -458,14 +472,18 @@ impl App {
         }
     }
 }
+fn viewer_zoom(size: egui::Vec2) -> f32 {
+    // Handheld layouts can trade some whitespace for larger text.
+    let handheld = (size.x / 1200.).min(size.y / 675.).clamp(1., 1.08);
+    (size.x / 1570.).min(size.y / 885.).clamp(handheld, 3.)
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         // Game Mode gives an unscaled 4K surface even on a TV across the room.
         if cfg!(target_os = "linux") {
             let native_size = ctx.content_rect().size() * ctx.zoom_factor();
-            let scale = (native_size.x / 1570.)
-                .min(native_size.y / 885.)
-                .clamp(1., 3.);
+            let scale = viewer_zoom(native_size);
             if (ctx.zoom_factor() - scale).abs() > 0.02 {
                 ctx.set_zoom_factor(scale);
             }
@@ -501,6 +519,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn handheld_zoom_retains_room_for_the_build_and_chronicle() {
+        for height in [720., 800.] {
+            let size = egui::vec2(1280., height);
+            let scale = viewer_zoom(size);
+            assert!(scale > 1.);
+            assert!(size.x / scale >= 1199. && size.y / scale >= 674.);
+        }
+        assert_eq!(viewer_zoom(egui::vec2(760., 520.)), 1.);
+        assert_eq!(viewer_zoom(egui::vec2(3840., 2160.)), 2160. / 885.);
+    }
+
+    #[test]
     fn offline_retries_quietly_and_resumes_normal_sync() {
         let tmp = library::tests::Temp::new();
         let mut app = App::new(
@@ -509,6 +539,7 @@ mod tests {
                 root: tmp.0.clone(),
                 host: None,
                 local: true,
+                all_devices: false,
             },
             None,
             input::Controls::default(),

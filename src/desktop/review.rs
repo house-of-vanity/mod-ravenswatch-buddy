@@ -229,8 +229,12 @@ impl Run {
                     }
                 }
             }
-            if r.get("item_stacks") != prev.get("item_stacks")
-                || r.get("grant_totals") != prev.get("grant_totals")
+            // Confirming a form can restore saved stacks without a new grant.
+            let restored = r.contains_key("transformed_hero")
+                && text(r, "inventory_status") == "reconciled"
+                && text(prev, "inventory_status") == "registration_mismatch";
+            if r.get("grant_totals") != prev.get("grant_totals")
+                || (!restored && r.get("item_stacks") != prev.get("item_stacks"))
             {
                 let before = stacks(prev);
                 for (id, n) in stacks(r) {
@@ -257,9 +261,6 @@ impl Run {
 fn snapshot(mut row: Row, ms: u64) -> Frame {
     if !row.contains_key("hero_name") {
         heroes::annotate(&mut row);
-    }
-    if !row.contains_key("item_stacks") && row.contains_key("grant_totals") {
-        crate::grants::annotate(&mut row);
     }
     let others = row.remove("party_rows");
     let offers = if row.contains_key("offer_count") || row.contains_key("candidate_count") {
@@ -307,6 +308,8 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
                 | "hero_unresolved"
                 | "combat_run"
                 | "recording_parent"
+                | "recording_resume"
+                | "recording_fork"
                 | "resume_level"
                 | "resume_chapter"
                 | "resume_shards"
@@ -458,6 +461,12 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
                     run.frames.pop();
                     run.marks.pop_if(|m| m.kind == Kind::Gap);
                 }
+                if status == "ready"
+                    && let Some(hash) = row.get("recording_save")
+                {
+                    run.frames.last_mut().unwrap().party[0]
+                        .insert("recording_save".into(), hash.clone());
+                }
                 let chapter = num(run.last(), "chapter");
                 run.result = match status {
                     "ready" if text(&row, "run_outcome") == "defeat" => "Defeat",
@@ -502,6 +511,12 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         }
         let run = current.get_or_insert_with(|| base(end));
         timer.record(end - run.offset, &row);
+        if !row.contains_key("item_stacks") {
+            forms.reconcile(&mut row);
+        } else if hero(&row) == "Sun Wukong" {
+            // Validate future carry-over independently of recorded stacks.
+            forms.reconcile(&mut row.clone());
+        }
         run.observe(snapshot(row, end - run.offset));
     }
     if let Some(mut run) = current {
@@ -541,44 +556,78 @@ fn dependencies(path: &Path) -> [Option<FileStamp>; 2] {
     }
 }
 #[derive(Default)]
-pub struct Index(HashMap<PathBuf, Cached>, Option<Vec<Arc<Run>>>);
+pub struct Index {
+    files: HashMap<PathBuf, Cached>,
+    grouped: Option<Vec<Arc<Run>>>,
+    aliases: chapters::devices::Aliases,
+    all_devices: bool,
+}
 impl Index {
+    pub fn new(all_devices: bool) -> Self {
+        Self {
+            all_devices,
+            ..Default::default()
+        }
+    }
+
     pub fn scan(&mut self, root: &Path) -> Result<Vec<Arc<Run>>> {
         let mut paths = Vec::new();
-        super::source::collect(root, 4, &mut paths)?;
-        let count = self.0.len();
-        self.0.retain(|p, _| paths.contains(p));
-        if self.0.len() != count {
-            self.1 = None;
+        if self.all_devices {
+            super::source::recordings(root, &mut paths);
+            self.aliases.prune(&mut paths);
+        } else {
+            super::source::collect(root, 4, &mut paths)?;
+        }
+        let count = self.files.len();
+        self.files.retain(|p, _| paths.contains(p));
+        if self.files.len() != count {
+            self.grouped = None;
         }
         for p in paths {
             let Ok(m) = p.metadata() else { continue };
             let time = m.modified()?;
             let stamp = (time, m.len());
             let deps = dependencies(&p);
-            if self.0.get(&p).is_some_and(|v| v.0 == stamp && v.1 == deps) {
+            if self
+                .files
+                .get(&p)
+                .is_some_and(|v| v.0 == stamp && v.1 == deps)
+            {
                 continue;
             }
-            self.1 = None;
+            self.grouped = None;
             match load(&p, time) {
-                Ok(records) => {
-                    self.0.insert(p, (stamp, deps, records));
+                Ok(mut records) => {
+                    if self.all_devices {
+                        // Hosts can use the same filename for unrelated sessions.
+                        let folder = p.strip_prefix(root)?.parent().unwrap().display();
+                        for run in &mut records {
+                            let run = Arc::make_mut(run);
+                            run.id = format!("{folder}/{}", run.id);
+                            run.parts[0].clone_from(&run.id);
+                        }
+                    }
+                    self.files.insert(p, (stamp, deps, records));
                 }
                 Err(_) => {
-                    self.0.remove(&p);
+                    self.files.remove(&p);
                 }
             }
         }
-        if let Some(list) = &self.1 {
+        if let Some(list) = &self.grouped {
             return Ok(list.clone());
         }
         let list = self
-            .0
+            .files
             .values()
             .flat_map(|v| v.2.iter().cloned())
             .collect::<Vec<_>>();
-        let list = chapters::group(list);
-        self.1 = Some(list.clone());
+        let list = if self.all_devices {
+            chapters::devices::group(list)
+        } else {
+            chapters::group(list)
+        };
+        self.grouped = Some(list.clone());
         Ok(list)
     }
 }
@@ -797,6 +846,24 @@ mod tests {
             super::load(&p, p.metadata().unwrap().modified().unwrap()).unwrap()[0].end(),
             30001
         );
+    }
+
+    #[test]
+    fn identifying_a_resumed_form_does_not_award_saved_items_twice() {
+        let frame = |calls| {
+            json!({"chapter":1,"combat_run":1,"hero_name":"Sun Wukong",
+            "held_talents":"Skill Controller Ultimate Power 2","grant_observer":true,
+            "grant_history":"resumed","grant_totals":"Damage_Power=1",
+            "checkpoint_items":{"Damage_Attack":3},"item_registrations":calls,
+            "item_registrations_flagged":calls,"item_registrations_unknown":0})
+        };
+        let mut owner = frame(1);
+        owner["item_stacks"] = json!({"Damage_Attack":3,"Damage_Power":1});
+        let mut merlin = frame(4);
+        merlin["transformed_hero"] = "Merlin".into();
+        let run = timed(&[(0, owner), (500, frame(4)), (1000, merlin)]);
+        assert_eq!(stacks(run.last())["Damage_Attack"], 3);
+        assert!(!run.marks.iter().any(|m| m.kind == Kind::Item));
     }
 
     #[test]

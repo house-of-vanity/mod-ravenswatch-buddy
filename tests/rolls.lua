@@ -149,3 +149,42 @@ tick(2)
 cards = {2,3,4}
 assert(not tick(2).stock_probe)
 assert(tick(2).stock_probe == "Dash_Crit_Chance|Healing_Effect|Reduce_All_DS_Price")
+
+-- The menu retains the last complete offer across probe resets.
+local screens = require "screens"
+names[5], names[6], names[7], names[8] = "Damage_Attack", "Damage_Power", "Damage_Special", "Reduce_Dash_CD"
+local function replay_roll(size, spent)
+    screens.reset()
+    offers.clear()
+    local serial = 2
+    if size == 3 then screens.event("gameplay:WISHING_WELL_FILLED", {}, serial - 1) end
+    screens.event("ui:open", {class="SelectionMenu"}, serial)
+    local function frame(stars)
+        now = now + 1
+        local row = {rerolls=stars, item_menu=1, skill_menu=0}
+        screens.attach(row)
+        offers.attach(row, screens.current())
+        return row
+    end
+    cards = {}
+    for i = 1, size do cards[i] = i end
+    offers.sample("SelectionMenu", serial, 2, menu)
+    local original = table.concat(names, "|", 1, size)
+    assert(frame(2).stock_probe == original)
+    -- A free reroll may replace the holder while keeping all the same items.
+    holder = holder + 16
+    offers.sample("SelectionMenu", serial, 2)
+    assert(frame(2).stock_probe == original)
+
+    local balance = 2 - spent
+    offers.sample("SelectionMenu", serial, balance)
+    local pending = frame(balance)
+    assert(not pending.stock_probe and pending.stock_probe_status == "awaiting_reroll")
+    assert(not pending.stock_labels and not pending.stock_sources and not pending.stock_runtime)
+    for i = 1, size do cards[i] = i + 4 end
+    assert(not frame(balance).stock_probe)
+    assert(frame(balance).stock_probe == table.concat(names, "|", 5, size + 4))
+end
+replay_roll(3, 1)
+replay_roll(4, 1)
+replay_roll(4, 2)

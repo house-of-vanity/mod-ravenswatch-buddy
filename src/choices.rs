@@ -221,9 +221,13 @@ pub fn run(
     let mut previous = None;
     let mut start = None;
     let mut matched = false;
+    let mut forms = crate::heroes::Transfiguration::default();
     for event in events(input) {
         let mut event = event?;
         if let Snapshot::Fresh(row) = &mut event.snapshot {
+            if advice {
+                forms.observe(row);
+            }
             if let Some(saved) = checkpoint {
                 if row.get("grant_history").and_then(Value::as_str) == Some("partial") {
                     let matches = *start.get_or_insert_with(|| saved.matches_opening(row));
@@ -236,7 +240,7 @@ pub fn run(
                 matched |= saved.attach(row);
             }
             if advice {
-                crate::grants::annotate(row);
+                forms.reconcile(row);
             }
         } else if matches!(event.snapshot, Snapshot::Inactive) {
             start = None;

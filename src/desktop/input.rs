@@ -50,6 +50,32 @@ pub struct Input {
     pub player: bool,
 }
 
+impl Input {
+    fn navigate_settings(&mut self) {
+        if self.row == 0 && self.step == 0 {
+            [self.step, self.row] = self.inspect;
+        }
+        self.inspect = [0, 0];
+    }
+}
+
+#[test]
+fn settings_accept_the_stick_and_prioritize_the_dpad() {
+    let mut input = Input {
+        inspect: [0, 1],
+        ..Default::default()
+    };
+    input.navigate_settings();
+    assert_eq!((input.row, input.step, input.inspect), (1, 0, [0, 0]));
+    input.inspect = [-1, 0];
+    input.navigate_settings();
+    assert_eq!((input.row, input.step), (1, 0));
+    input.row = 0;
+    input.inspect = [-1, 0];
+    input.navigate_settings();
+    assert_eq!((input.row, input.step), (0, -1));
+}
+
 struct Sample {
     keys: [bool; 15],
     x: i16,
@@ -167,7 +193,7 @@ impl Controls {
         }
         if self.device.pad() {
             if settings {
-                input.inspect = [0, 0];
+                input.navigate_settings();
             }
             return input;
         }

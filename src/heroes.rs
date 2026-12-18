@@ -1,4 +1,5 @@
 mod pairs;
+pub(crate) mod projection;
 mod transfiguration;
 pub(crate) use transfiguration::Transfiguration;
 // Talent names and ability tags from buildmaker.ravenswatch.com.
@@ -631,7 +632,9 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
         .held(row)
         .filter(|t| held_names.insert(&t.name))
         .collect();
-    let focus = crate::combat::focus(row);
+    let evidence = crate::combat::evidence(row);
+    let focus = evidence.as_ref().and_then(|e| e.focus(row));
+    let comparison = projection::Comparison::new(row, &hero.name, evidence.as_ref());
     let lifesteal = attack_lifesteal(row);
     let healing_burst = lifesteal && hero.volcanic_shots(row).is_some();
     let rank = hero.rank(row);
@@ -715,9 +718,12 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
                 }
             }
         }
-        if let Some(f) = focus.filter(|f| t.stage == 1 && t.scales(f.ability)) {
-            points += u64::from(f.points());
-            reason = f.reason();
+        if let Some((bonus, why)) = comparison.bonus(
+            &t.name,
+            focus.filter(|f| t.stage == 1 && t.scales(f.ability)),
+        ) {
+            points += u64::from(bonus);
+            reason = why;
         }
         let mut combos = held
             .iter()
@@ -1058,5 +1064,17 @@ mod tests {
         assert!(after[0].2.contains("lifesteal"));
         r["offer_1"] = json!("DefenseReload");
         assert!(cards(&r)[0].2.contains("lifesteal"));
+    }
+}
+
+#[test]
+fn all_hero_descriptions_resolve_including_runtime_aliases() {
+    for h in HEROES.iter() {
+        for t in &h.talents {
+            let texts = crate::descriptions::talent(&h.name, &t.name)
+                .unwrap_or_else(|| panic!("{} / {}", h.name, t.name));
+            assert_eq!(texts.len(), if t.stage == 2 { 1 } else { 4 });
+            assert!(texts.iter().all(|text| !text.trim().is_empty()));
+        }
     }
 }

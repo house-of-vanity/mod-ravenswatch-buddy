@@ -1,0 +1,357 @@
+use super::*;
+use crate::desktop::source::archived_prefix;
+
+// Avoid parsing a large recording twice when multiple SSH aliases mirror it.
+// Compare bytes only for equal names and lengths, once per file revision.
+#[derive(Default)]
+pub(in crate::desktop::review) struct Aliases(HashMap<PathBuf, (FileStamp, blake3::Hash)>);
+
+impl Aliases {
+    pub(in crate::desktop::review) fn prune(&mut self, files: &mut Vec<PathBuf>) {
+        let mut candidates = BTreeMap::<_, Vec<_>>::new();
+        for path in files.iter() {
+            if let Ok(meta) = path.metadata()
+                && let Ok(time) = meta.modified()
+            {
+                candidates
+                    .entry((path.file_name(), meta.len()))
+                    .or_default()
+                    .push((path, (time, meta.len())));
+            }
+        }
+        let mut skip = std::collections::HashSet::new();
+        self.0.retain(|p, _| files.contains(p));
+        for copies in candidates.values().filter(|v| v.len() > 1) {
+            let mut seen = std::collections::HashSet::new();
+            for &(path, stamp) in copies {
+                let key = if let Some((old, hash)) = self.0.get(path)
+                    && *old == stamp
+                {
+                    *hash
+                } else {
+                    let mut hasher = blake3::Hasher::new();
+                    let Ok(mut file) = std::fs::File::open(path) else {
+                        continue;
+                    };
+                    if std::io::copy(&mut file, &mut hasher).ok() != Some(stamp.1) {
+                        continue;
+                    }
+                    let hash = hasher.finalize();
+                    self.0.insert(path.clone(), (stamp, hash));
+                    hash
+                };
+                if !seen.insert(key) {
+                    skip.insert(path.clone());
+                }
+            }
+        }
+        files.retain(|p| !skip.contains(p));
+    }
+}
+
+impl Run {
+    pub fn devices(&self) -> String {
+        let mut names = Vec::new();
+        for part in &self.parts {
+            let device = part
+                .strip_prefix("remote/")
+                .and_then(|p| p.split_once('/'))
+                .map_or("Local", |(name, _)| name);
+            if names.last() != Some(&device) {
+                names.push(device);
+            }
+        }
+        names.join(" / ")
+    }
+}
+
+// Two aliases can cache the same recording at different points in time.
+// Only discard a live prefix or a byte-identical archive with the same name.
+fn unique(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
+    let mut copies = BTreeMap::<_, Vec<_>>::new();
+    for run in list {
+        let name = run.id.rsplit('/').next().unwrap().to_owned();
+        copies.entry((name, run.offset)).or_default().push(run);
+    }
+    let mut sessions = Vec::new();
+    for mut group in copies.into_values() {
+        if group.len() > 1 {
+            group.sort_by_cached_key(|r| {
+                let raw = r.file.extension().is_some_and(|s| s == "jsonl");
+                let len = r.file.metadata().map_or(0, |m| m.len());
+                (raw, std::cmp::Reverse(len), r.file.clone())
+            });
+        }
+        let start = sessions.len();
+        for run in group {
+            if !sessions[start..]
+                .iter()
+                .any(|other: &Arc<Run>| archived_prefix(&run.file, &other.file).unwrap_or(false))
+            {
+                sessions.push(run);
+            }
+        }
+    }
+    sessions
+}
+
+fn adjacent(prev: &Run, next: &Run) -> bool {
+    let last = prev.last();
+    let first = &next.frames[0].party[0];
+    let parent = text(first, "recording_parent");
+    let name = text(last, "hero_name");
+    prev.result == "Recorded"
+        && prev.marks.last().is_some_and(|m| m.kind == Kind::Result)
+        && prev
+            .frames
+            .iter()
+            .chain(&next.frames)
+            .all(|f| f.party.len() == 1)
+        && !name.is_empty()
+        && next.frames.iter().find_map(|f| f.party[0].get("hero_name")) == last.get("hero_name")
+        && (parent.is_empty() || continuity::id(&prev.file) == Some(parent))
+        && text(first, "grant_history") == "resumed"
+        && num(first, "resume_chapter") == num(first, "chapter")
+        && matches!((num(last, "chapter"), num(first, "chapter")), (Some(a), Some(b)) if a < 2 && b == a + 1)
+        && num(last, "level").is_some()
+        && num(last, "level") == num(first, "resume_level")
+}
+
+#[derive(Default)]
+struct Boundary {
+    saved: Vec<usize>,
+    resumed: Vec<usize>,
+}
+
+pub fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
+    let sessions = unique(list);
+    let mut boundaries = HashMap::<blake3::Hash, Boundary>::new();
+    for (i, run) in sessions.iter().enumerate() {
+        if continuity::id(&run.file).is_none() {
+            continue;
+        }
+        let first = &run.frames[0].party[0];
+        if !first.contains_key("recording_fork")
+            && let Ok(hash) = blake3::Hash::from_hex(text(first, "recording_resume"))
+        {
+            boundaries.entry(hash).or_default().resumed.push(i);
+        }
+        if let Ok(hash) = blake3::Hash::from_hex(text(run.last(), "recording_save")) {
+            boundaries.entry(hash).or_default().saved.push(i);
+        }
+    }
+    let mut successors = vec![None; sessions.len()];
+    let mut roots = vec![true; sessions.len()];
+    for boundary in boundaries.values() {
+        if let ([a], [b]) = (boundary.saved.as_slice(), boundary.resumed.as_slice())
+            && adjacent(&sessions[*a], &sessions[*b])
+        {
+            successors[*a] = Some(*b);
+            roots[*b] = false;
+        }
+    }
+
+    // Before fingerprints, the recorder could still establish a same-device
+    // parent. Apply the original evidence checks only to consecutive local files.
+    let mut folders = BTreeMap::<_, Vec<usize>>::new();
+    for (i, run) in sessions.iter().enumerate() {
+        if continuity::id(&run.file).is_some() {
+            folders.entry(run.file.parent()).or_default().push(i);
+        }
+    }
+    for indices in folders.values_mut() {
+        indices.sort_by_key(|&i| &sessions[i].id);
+        for pair in indices.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let (prev, next) = (&sessions[a], &sessions[b]);
+            let opening = next
+                .frames
+                .iter()
+                .map(|f| &f.party[0])
+                .find(|r| r.contains_key("recording_parent") || r.contains_key("hero_name"));
+            if successors[a].is_none()
+                && roots[b]
+                && let Some(row) = opening
+                && !row.contains_key("recording_fork")
+                && !prev.last().contains_key("recording_save")
+                && adjacent(prev, next)
+                && continuity::follows(continuity::id(&prev.file).unwrap(), prev.last(), row)
+            {
+                successors[a] = Some(b);
+                roots[b] = false;
+            }
+        }
+    }
+
+    // Every link advances a chapter, regardless of clock skew between hosts.
+    let mut runs = Vec::new();
+    for (mut i, _) in roots.into_iter().enumerate().filter(|(_, root)| *root) {
+        let mut run = sessions[i].clone();
+        while let Some(next) = successors[i] {
+            Arc::make_mut(&mut run).append(&sessions[next], &[]);
+            i = next;
+        }
+        runs.push(run);
+    }
+    runs.sort_by_key(|r| std::cmp::Reverse(r.when));
+    runs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::segment;
+    use super::*;
+    use library::tests::Temp;
+    use serde_json::json;
+    use std::fs;
+
+    fn write(root: &Path, chapter: u64, before: &str, after: &str, fork: bool) -> PathBuf {
+        let dir = root.join("recordings");
+        fs::create_dir_all(&dir).unwrap();
+        let id = segment(&dir, chapter, Some(""), "");
+        let file = dir.join(format!("{id}.jsonl"));
+        let mut lines: Vec<Value> = fs::read_to_string(&file)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        let hash = |s: &str| json!(blake3::hash(s.as_bytes()).to_hex().as_str());
+        if !before.is_empty() {
+            lines[0]["snapshot"]["data"]["recording_resume"] = hash(before);
+        }
+        if fork {
+            lines[0]["snapshot"]["data"]["recording_fork"] = true.into();
+        }
+        if !after.is_empty() {
+            lines.last_mut().unwrap()["snapshot"]["data"]["recording_save"] = hash(after);
+        }
+        fs::write(
+            &file,
+            lines
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+        file
+    }
+
+    #[test]
+    fn cached_round_trip_backfills_a_missing_chapter_once() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let host = root.join("remote/deck");
+        let third = write(root, 2, "second", "", false);
+        let first = write(root, 0, "", "first", false);
+        let mut index = Index::new(true);
+        assert_eq!(index.scan(root).unwrap().len(), 2);
+        let second = write(&host, 1, "first", "second", false);
+        let alias = root.join("remote/user@deck/recordings");
+        fs::create_dir_all(&alias).unwrap();
+        let data = fs::read(&second).unwrap();
+        let path = alias.join(second.file_name().unwrap());
+        fs::write(&path, &data[..data.len() - 3]).unwrap();
+        fs::write(
+            second.with_extension("jsonl.zst"),
+            zstd::encode_all(data.as_slice(), 1).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(Index::default().scan(root).unwrap().len(), 2);
+        let runs = index.scan(root).unwrap();
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert_eq!(run.parts.len(), 3);
+        assert_eq!(run.devices().split(" / ").count(), 3);
+        assert_eq!(run.file, first);
+        assert_eq!(run.result, "Victory");
+        assert_eq!(run.end(), 3005);
+        assert_eq!(damage_before_resume(run.last())["attack"], 300.);
+        assert_eq!(stacks(run.last())["Damage_Attack"], 3);
+        assert!(Arc::ptr_eq(run, &index.scan(root).unwrap()[0]));
+        assert!(third.is_file() && second.is_file() && path.is_file());
+    }
+
+    #[test]
+    fn old_chapters_keep_local_links_only() {
+        for explicit in [false, true] {
+            let tmp = Temp::new();
+            let root = &tmp.0;
+            let pc = root.join("remote/pc/recordings");
+            let deck = root.join("remote/deck/recordings");
+            fs::create_dir_all(&pc).unwrap();
+            fs::create_dir_all(&deck).unwrap();
+            let a = segment(&pc, 0, explicit.then_some(""), "");
+            let b = segment(&pc, 1, explicit.then_some(&a), "");
+            segment(&deck, 2, explicit.then_some(&b), "victory");
+            let runs = Index::new(true).scan(root).unwrap();
+            assert_eq!(runs.len(), 2);
+            assert!(
+                runs.iter()
+                    .any(|r| r.parts.len() == 2 && r.devices() == "pc")
+            );
+        }
+    }
+
+    #[test]
+    fn alias_cache_falls_back_when_the_first_copy_disappears() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let first = write(root, 0, "", "a", false);
+        let second = write(&root.join("remote/pc"), 0, "", "a", false);
+        let mut index = Index::new(true);
+        assert_eq!(index.scan(root).unwrap()[0].file, first);
+        assert_eq!(index.files.len(), 1);
+        fs::remove_file(first).unwrap();
+        assert_eq!(index.scan(root).unwrap()[0].file, second);
+        assert_eq!(index.files.len(), 1);
+    }
+
+    #[test]
+    fn restored_fork_is_independent_and_conflicting_links_stay_unjoined() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let mut index = Index::new(true);
+        write(root, 0, "", "a", false);
+        write(&root.join("remote/deck"), 1, "a", "b", true);
+        write(&root.join("remote/pc"), 2, "b", "", false);
+        let runs = index.scan(root).unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(
+            runs.iter()
+                .any(|r| r.parts.len() == 2 && r.result == "Victory")
+        );
+        write(&root.join("remote/mirror"), 1, "a", "c", false);
+        assert_eq!(index.scan(root).unwrap().len(), 2);
+        write(&root.join("remote/other"), 1, "a", "d", false);
+        let runs = index.scan(root).unwrap();
+        assert_eq!(runs.len(), 4);
+        assert_eq!(
+            runs.iter()
+                .map(|r| &r.id)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            4
+        );
+    }
+
+    #[test]
+    fn duplicate_parents_and_non_adjacent_chapters_are_rejected() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let mut index = Index::new(true);
+        write(root, 0, "", "a", false);
+        write(&root.join("remote/other"), 2, "a", "", false);
+        assert_eq!(index.scan(root).unwrap().len(), 2);
+        write(&root.join("remote/other"), 2, "b", "", false);
+        write(&root.join("remote/b"), 1, "a", "b", false);
+        write(&root.join("remote/c"), 1, "a", "b", true);
+        let runs = index.scan(root).unwrap();
+        assert_eq!(runs.len(), 3);
+        assert!(
+            runs.iter()
+                .any(|r| r.parts.len() == 1 && r.result == "Victory")
+        );
+    }
+}
