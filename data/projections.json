@@ -175,7 +175,7 @@
     "Perfect Harmony": {"kind": "context", "condition": "Healing depends on Defense hits"},
     "Quintuplets": {"kind": "bonus", "sources": ["Power"], "values": [33.33333, 41.66667, 50, 58.33333], "condition": "All five notes connect"},
     "Sforzando": {"kind": "context", "condition": "Pull groups enemies for Special"},
-    "Sniper": {"kind": "bonus", "sources": ["Attack", "Power"], "values": [20, 25, 30, 35], "condition": "Notes travel beyond half range"},
+    "Sniper": {"kind": "bonus", "sources": ["Attack", "Power"], "values": [20, 25, 30, 35], "condition": "Notes hit past halfway"},
     "Spinning Solo": {"kind": "crit", "sources": ["Power"], "values": [40, 50, 60, 70], "condition": "Power follows a Dash"},
     "Stimulant Vibes": {"kind": "bonus", "sources": ["Trait"], "values": [20, 20, 20, 20], "condition": "Rats inside Special, excludes new rats"}
   },
@@ -232,7 +232,7 @@
     "Mind Fortress": {"kind": "context", "condition": "Extends Shield and Strength duration"},
     "One-Inch Punch": {"kind": "hit", "sources": ["Attack"], "values": [600, 750, 900, 1050], "condition": "Attack after a successful Defense"},
     "Resonance": {"kind": "bonus", "sources": ["Special"], "values": [20, 25, 30, 35]},
-    "Ringing Beads": {"kind": "bonus", "sources": ["Attack"], "values": [30, 35, 40, 45], "condition": "Beads hit with each Attack during Special"},
+    "Ringing Beads": {"kind": "bonus", "sources": ["Attack"], "values": [30, 35, 40, 45], "condition": "Every bead hits during Special"},
     "Sacred Seal": {"kind": "flat", "sources": ["Special"], "values": [100, 125, 150, 175], "condition": "Explosion hits after Special ends"},
     "Sprint": {"kind": "context", "condition": "Move speed and a longer Dash"},
     "Stick Twirl": {"kind": "hit", "sources": ["Attack"], "values": [300, 375, 450, 525], "condition": "All 5 strikes land after Dash"},
