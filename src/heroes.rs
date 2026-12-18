@@ -1066,3 +1066,15 @@ mod tests {
         assert!(cards(&r)[0].2.contains("lifesteal"));
     }
 }
+
+#[test]
+fn all_hero_descriptions_resolve_including_runtime_aliases() {
+    for h in HEROES.iter() {
+        for t in &h.talents {
+            let texts = crate::descriptions::talent(&h.name, &t.name)
+                .unwrap_or_else(|| panic!("{} / {}", h.name, t.name));
+            assert_eq!(texts.len(), if t.stage == 2 { 1 } else { 4 });
+            assert!(texts.iter().all(|text| !text.trim().is_empty()));
+        }
+    }
+}
