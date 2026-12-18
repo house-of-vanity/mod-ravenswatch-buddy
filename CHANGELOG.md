@@ -2,8 +2,26 @@
 
 ## [Unreleased]
 
+### Added
+
+- **All Devices** (`all://`) combines local runs and cached SSH recordings, skipping duplicate copies. Search by device, hero or date. Open each server to refresh its recordings. Favorites in this view stay separate.
+- New recordings can link consecutive chapters across devices when the save fingerprints and run details match. This works with automatic backups off. Restoring a backup in Buddy starts a separate run.
+- Use the D-pad or left stick in Settings to switch libraries and select saved servers.
+- Item tooltips now show combined effects for stacked Raven objects, Dreamcatcher, Dragon Hide, Goldilocks' Porridge, Green Armor, Moonstone and Ogre Blood.
+- `project` explains talent comparisons from a snapshot. `inspect --diagnostics` reports which optional SDK observers are available.
+- `regression` checks recorded offers, rerolls, inventory and damage offline. Use `--summary` to count duplicate recordings once or `--strict` to treat warnings as failures.
+
+### Changed
+
+- Talent recommendations across all 13 heroes now weigh rarity and recent enemy damage. When enough data is available, the overlay estimates how much a talent could increase total damage and explains when its effect applies.
+- When comparing Ace of Spades, King of Clubs and Jack of Diamonds, Buddy accounts for copies already held and how much damage each ability deals.
+- A more compact handheld layout leaves room for damage, talents, magical objects and the Chronicle together.
+
 ### Fixed
 
+- Sun Wukong's verified inventory now carries through recognized Transfiguration forms without logging the same items as new pickups.
+- Restored missing talent descriptions for Pied Piper and Kintarō.
+- Prevented chapter labels from overlapping or extending past the timeline.
 - Corrected oversized text and missing build details in Steam Deck Game Mode when X11 applies display scaling.
 
 ## [0.1.0] - 2026-12-18
