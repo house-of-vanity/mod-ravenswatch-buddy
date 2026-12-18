@@ -81,6 +81,24 @@ fn legacy_menu(row: &coach::Row) -> Option<(u64, &'static str)> {
     None
 }
 
+fn sandman_slots(raw: &str) -> Option<String> {
+    let names = raw
+        .split('|')
+        .map(|pair| {
+            let (id, sold) = pair.split_once('=')?;
+            if id.is_empty() {
+                return None;
+            }
+            match sold {
+                "0" => Some(items::name(id).to_owned()),
+                "1" => Some(format!("{} (sold)", items::name(id))),
+                _ => None,
+            }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (names.len() == 6).then(|| names.join(" / "))
+}
+
 fn describe(row: &coach::Row) -> Option<String> {
     let text = |key| row.get(key).and_then(Value::as_str);
     let number = |key| row.get(key).and_then(Value::as_u64);
@@ -191,6 +209,20 @@ fn describe(row: &coach::Row) -> Option<String> {
             parts.push(format!("{label}  {cards}"));
         } else if let Some(status) = text("stock_probe_status") {
             parts.push(status.to_owned());
+        }
+        if kind == "shop"
+            && let Some(status) = text("shop_slots_status")
+        {
+            if status == "sampled" {
+                if let Some(names) = text("shop_slots").and_then(sandman_slots) {
+                    parts.push(format!("slot probe  {names}"));
+                    if let Some(n) = number("shop_slots_matched").filter(|&n| n <= 6) {
+                        parts.push(format!("{n}/6 instance IDs confirmed"));
+                    }
+                }
+            } else {
+                parts.push(format!("slot probe  {status}"));
+            }
         }
         if let Some(refs) = text("shop_owner_refs") {
             parts.push(format!("owner references  {refs}"));
@@ -331,6 +363,25 @@ mod tests {
         let mut plain = vec![];
         run(input.as_bytes(), &mut plain, false, None).unwrap();
         assert_eq!(String::from_utf8(plain).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn report_stable_sandman_slots_in_order_including_duplicates_and_sold_stock() {
+        let mut row = json!({"selection_serial":9, "selection_kind":"shop",
+            "stock_probe":"Healing_Effect;Reduce_All_DS_Price", "shop_slots_status":"sampled",
+            "shop_slots_matched":4, "shop_slots":concat!("Reduce_All_DS_Price=1|Healing_Effect=0|",
+                "Healing_Effect=1|Healing_Effect=0|Healing_Effect=0|Healing_Effect=0")});
+        let text = describe(row.as_object().unwrap()).unwrap();
+        assert!(
+            text.contains("slot probe  Dreamcatcher (sold) / Mermaid Tears / Mermaid Tears (sold)")
+        );
+        assert!(text.contains("4/6 instance IDs confirmed"));
+        assert!(text.contains("pool  Mermaid Tears"));
+        row["shop_slots_status"] = json!("pending");
+        let text = describe(row.as_object().unwrap()).unwrap();
+        assert!(text.contains("slot probe  pending") && !text.contains("(sold)"));
+        assert!(sandman_slots("Healing_Effect=1").is_none());
+        assert!(sandman_slots("a=1|b=1|c=1|d=1|e=1|f=9").is_none());
     }
 
     #[test]

@@ -2,12 +2,14 @@
 local R = require "rsmm"
 local inventory = require "inventory"
 local runtime = require "runtime_items"
+local sandman = require "sandman"
 local M = {}
 local diagnostics, progress, watched, merchant
 local checked, retry_at, owners, owner_refs, resample
 local last, report, attempts, labels, sources
 
 function M.clear()
+    sandman.clear()
     checked, retry_at = nil, nil
     owners, owner_refs, resample = nil, nil, nil
     diagnostics, progress, watched, merchant = nil, nil, nil, nil
@@ -240,6 +242,7 @@ local function check_roll(row, menu)
 end
 
 function M.attach(snapshot, menu)
+    sandman.attach(snapshot)
     snapshot.shop_owner_refs = nil
     snapshot.stock_runtime, snapshot.merchant_refs = nil, nil
     snapshot.stock_probe, snapshot.stock_labels, snapshot.stock_sources = nil, nil, nil
