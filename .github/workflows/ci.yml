@@ -30,6 +30,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
+      RELEASE_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +44,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.4 python3-tk x11-utils xvfb xauth
+          sudo apt-get install -y lua5.4 python3-tk
           for suite in tests/*.lua; do lua5.4 "$suite"; done
           /usr/bin/python3 -m unittest -q test_overlay
       - name: Verify Rust
@@ -52,12 +53,12 @@ jobs:
           cargo clippy --locked --all-features --all-targets -- -D warnings
           cargo test --locked --all-features
       - name: Set up Python for the RSMM importer
-        if: runner.os == 'Linux'
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Linux'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Check out the RSMM importer
-        if: runner.os == 'Linux'
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Linux'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Ravenswatch-Modding/RavenswatchModManager
@@ -69,18 +70,20 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Package and test Linux
-        if: runner.os == 'Linux'
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Linux'
         run: |
+          sudo apt-get install -y x11-utils xvfb xauth
           bash package.sh
           export RSMM_SRC="$PWD/target/rsmm/src"
           xvfb-run -a -s '-screen 0 1920x1080x24' bash tests/package.sh
           bash packaging/release-notes.sh "$(cargo pkgid --locked | sed 's/.*[#@]//')" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and test the macOS disk image
-        if: runner.os == 'macOS'
+        if: env.RELEASE_TAG == 'true' && runner.os == 'macOS'
         run: |
           bash package.sh --macos
           bash tests/package.sh
       - name: Upload tested package and checksum
+        if: env.RELEASE_TAG == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ravenswatch-buddy-${{ matrix.platform }}
