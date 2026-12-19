@@ -89,7 +89,7 @@ local function sample_screen(current, opening_ptr)
     if opening_ptr then evidence.sample(current, opening_ptr)
     else pcall(evidence.refresh, current) end
     local ok, result = pcall(function()
-        return offers.sample(current.class, current.serial, R.reroll.get(), opening_ptr)
+        return offers.sample(current.class, current.serial, collector.rerolls(), opening_ptr)
     end)
     if not ok then
         offers.clear()

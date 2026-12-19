@@ -146,3 +146,38 @@ current = 100
 owner.confirm(100)
 current, maximum = 200, 100
 assert(not owner.matches(100))
+
+-- Scene values must independently agree with a live hero before a switch.
+sdk.game.keys = {reroll_count=true, current_dream_shards_count=true, game_session_size=true}
+local stars, shards = 0, 0
+sdk.reroll.get = function() return stars end
+sdk.shards.get = function() return shards end
+current, maximum = 100, 160
+owner.confirm(current)
+scene.reroll_count, scene.current_dream_shards_count = 0, 0
+collector.refresh_records()
+assert(resolved.reroll_count and resolved.current_dream_shards_count)
+assert(collector.sample().shards == 0)
+current, maximum, stars = 200, nil, -24874
+assert(not collector.rerolls() and not collector.sample().shards)
+current, maximum, stars, shards = 100, 160, 3, 573
+scene.reroll_count, scene.current_dream_shards_count = 3, 574
+row = collector.sample()
+assert(row.shards == 573 and not row.scene_shards)
+current, maximum, stars = 200, nil, 19502
+assert(collector.rerolls() == 3 and not collector.sample().shards)
+current, maximum, stars = 100, 160, 3
+scene.current_dream_shards_count = 573
+collector.sample()
+owner.confirm(current)
+current, maximum = 200, nil
+scene.reroll_count, scene.current_dream_shards_count = 0, 450
+row = collector.sample()
+assert(row.rerolls == 0 and row.scene_rerolls == 0 and collector.rerolls() == 0)
+assert(row.shards == 450 and row.scene_shards == 450)
+scene.reroll_count, scene.current_dream_shards_count = 19502, -1
+assert(not collector.rerolls() and not collector.sample().shards)
+scene.current_chapter, scene.reroll_count = 2, 1
+assert(not collector.rerolls() and not collector.sample().scene_shards)
+current, maximum, shards = 100, 160, 45.25
+assert(collector.sample().shards == 45.25)

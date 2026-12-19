@@ -53,7 +53,7 @@ local R = {
 package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
 package.loaded.item_ids = { "TestItem" }
 package.loaded.rsmm = R
-package.loaded.collector = { sample = function() return {} end }
+package.loaded.collector = { rerolls = function() return 3 end, sample = function() return {} end }
 dofile("mod/RavenswatchOverlay/init.lua")
 timers[2]()
 observe_tier(nil, 456, 0)

@@ -79,8 +79,12 @@ for _, slot in ipairs({"basic", "primary", "secondary", "defensive", "trait", "u
     end
 end
 local stats = {}
+local counters = {"reroll_count", "current_dream_shards_count"}
 function M.refresh_records()
     for _, name in ipairs(game_values) do R.game.get(name) end
+    for _, name in ipairs(counters) do
+        if R.game.keys and R.game.keys[name] then R.game.get(name) end
+    end
     for _, name in ipairs(scene_values) do
         if not R.game.keys or R.game.keys[name] then R.game.get(name) end
     end
@@ -108,6 +112,33 @@ function M.refresh_records()
     end
 end
 
+-- A projectile can have a plausible-looking balance in the wrong HUD mirror.
+-- Trust each scene counter only after a positive match on this solo roster.
+local function balance(name, read, limit, detached, checks)
+    if detached and not (checks and checks[name]) then return nil end
+    local value
+    if checks and R.game.keys and R.game.keys[name] then
+        value = math.tointeger((R.game.cached(name)))
+        if value and (value < 0 or value > limit) then value = nil end
+    end
+    if detached then return value end
+    local direct = read()
+    if type(direct) ~= "number" or not (direct >= 0 and direct <= limit) then direct = nil end
+    if checks then
+        if not value or not direct or value ~= math.floor(direct) then checks[name] = nil
+        elseif value > 0 then checks[name] = true end
+    end
+    return direct
+end
+
+function M.rerolls()
+    local hero = R.entity.hero()
+    if not hero then return nil end
+    local owner, checks = inventory_owner.current(hero)
+    if owner == hero and not R.hp.max() then return nil end
+    return balance("reroll_count", R.reroll.get, 999, owner ~= hero, checks)
+end
+
 function M.sample()
     if R.game.cached("is_in_main_menu") == 1 then
         if not saw_menu then registrations = {} end
@@ -119,7 +150,11 @@ function M.sample()
     local hero = R.entity.hero()
     if not hero then return nil end
 
-    local totals = inventory_available and registrations[inventory_owner.current(hero)]
+    local owner, checks = inventory_owner.current(hero)
+    local totals = inventory_available and registrations[owner]
+    local detached = owner ~= hero
+    local max_hp = R.hp.max()
+    local readable = detached or max_hp ~= nil
     local damage = R.damage.engine_totals()
     local seconds
     if R.game.cached("game_chrono_started") == 1
@@ -138,23 +173,26 @@ function M.sample()
         skill_menu = R.game.cached("is_skill_menu_open"),
         item_menu = R.game.cached("is_mos_menu_open"),
         shop = R.game.cached("is_in_sandman_shop"),
-        rerolls = R.reroll.get(),
+        rerolls = readable and balance("reroll_count", R.reroll.get, 999, detached, checks) or nil,
         revives = R.game.cached("revive_token"),
         armor = R.stat.cached("armor"),
         vitality = stats.max_health,
         power_cooldown_multiplier = stats.cooldown_reduction_primary,
         special_cooldown_multiplier = stats.cooldown_reduction_secondary,
         hp = R.hp.get(),
-        max_hp = R.hp.max(),
+        max_hp = max_hp,
         level = R.xp.level(),
         attack_power = R.stat.cached("attack_power"),
-        shards = R.shards.get(),
+        shards = readable and balance("current_dream_shards_count", R.shards.get, 1000000, detached, checks) or nil,
         damage = damage and damage.dealt,
         item_registrations = totals and totals.calls or nil,
         item_registrations_flagged = totals and totals.flagged or nil,
         item_registrations_unknown = totals and totals.unknown or nil,
         chapter_seconds = seconds,
     }
+    if detached then
+        row.scene_rerolls, row.scene_shards = row.rerolls, row.shards
+    end
     for key, value in pairs(stats) do row[key] = value end
     row.max_health, row.cooldown_reduction_primary, row.cooldown_reduction_secondary = nil, nil, nil
     scene(row)
