@@ -61,9 +61,15 @@ end
 
 -- Trade dialogues can consume a copy without sending REMOVE_*.
 -- Successful dialogue alone does not distinguish trading from declining.
+local trades = {
+    Refugee_Scenario_Woman_4 = true,   -- Maria
+    Refugee_Scenario_Child_2 = true,   -- Dodger
+    Refugee_Scenario_Old_Man_2 = true, -- Shylock
+}
+
 function M.refugee(ev)
     if ev.status ~= "success" or ev.type ~= "refugee" then return end
-    if ev.event_name == "Refugee_Scenario_Woman_4" or ev.event_name == "Refugee_Scenario_Child_2" then
+    if trades[ev.event_name] then
         probe.clear()
         interrupted = interrupted or "unresolved"
     end
