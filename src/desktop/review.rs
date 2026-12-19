@@ -3,7 +3,7 @@ mod legacy;
 mod pickups;
 mod recovery;
 mod timing;
-use crate::{Event, Result, Snapshot, coach::Row, heroes, items, library, vault};
+use crate::{Event, Result, Snapshot, coach::Row, combat, heroes, items, library, vault};
 use chrono::{DateTime, Local};
 use serde_json::Value;
 use std::{
@@ -560,6 +560,18 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             if let Some(mut run) = current.take() {
                 // Stop at the last gameplay sample, before the loading screen.
                 run.trim_tail_gap();
+                if matches!(status, "victory" | "defeat") && row.contains_key("final_run") {
+                    let last = &mut Arc::make_mut(&mut run.frames.last_mut().unwrap().party)[0];
+                    // A late hit invalidates the engine total, not the verified chapter baseline.
+                    let totals = combat::damage_totals(last);
+                    let baseline = totals.saved.filter(|_| totals.verified.is_some()).cloned();
+                    combat::apply_final(last, &row);
+                    if !last.contains_key("damage")
+                        && let Some(saved) = baseline
+                    {
+                        last.entry("saved_damage").or_insert(Value::Object(saved));
+                    }
+                }
                 if status == "ready"
                     && let Some(hash) = row.get("recording_save")
                 {
@@ -836,6 +848,45 @@ mod tests {
             .join("\n");
         std::fs::write(tmp.0.join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
+    }
+
+    #[test]
+    fn terminal_hit_updates_only_the_last_frame_and_preserves_verified_resume_damage() {
+        let frame = json!({"combat_run":4, "dealt_attack":40, "enemy_damage_attack":40,
+            "damage":140, "grant_history":"resumed","checkpoint_damage":{"total":100,"power":100}});
+        let result = json!({"buddy_status":"victory","final_run":4,
+            "final_dealt_attack":60,"final_damage_attack":60});
+        let run = timed(&[
+            (0, frame.clone()),
+            (500, frame),
+            (900, result.clone()),
+            (1000, result),
+        ]);
+        assert_eq!(run.frames.len(), 2);
+        assert_eq!(run.frames[0].party[0]["enemy_damage_attack"], 40);
+        assert_eq!(run.last()["enemy_damage_attack"], 60);
+        assert_eq!(run.last()["saved_damage"]["power"], 100);
+        assert!(!run.last().contains_key("damage"));
+        assert_eq!(
+            run.marks.iter().filter(|m| m.kind == Kind::Result).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn unpaired_stale_or_mismatched_results_keep_the_last_sample() {
+        let frame = json!({"combat_run":4,"dealt_attack":40,"enemy_damage_attack":40,"damage":40});
+        for result in [
+            json!({"buddy_status":"defeat","final_run":4,"final_damage_attack":60}),
+            json!({"buddy_status":"defeat","final_run":5,"final_dealt_attack":60,"final_damage_attack":60}),
+            json!({"buddy_status":"defeat","final_run":4,"final_dealt_attack":30,"final_damage_attack":30}),
+            json!({"buddy_status":"defeat","final_run":4,"final_dealt_attack":60,"final_damage_attack":80}),
+            json!({"buddy_status":"ready","final_run":4,"final_dealt_attack":60,"final_damage_attack":60}),
+        ] {
+            let run = timed(&[(0, frame.clone()), (500, result)]);
+            assert_eq!(run.last()["enemy_damage_attack"], 40);
+            assert_eq!(run.last()["damage"], 40);
+        }
     }
 
     #[test]
