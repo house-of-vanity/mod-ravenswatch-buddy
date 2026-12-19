@@ -2,8 +2,10 @@ local R = require "rsmm"
 local observers = require "observers"
 local combat = require "combat"
 local results = require "results"
+local modifiers = require "modifiers"
 local M = {}
 local registrations = {}
+local run_modifiers
 local saw_menu = false
 
 local inventory_available = observers.observe("registration", "MagicalObject_RegisterInstance", "vppu",
@@ -19,7 +21,8 @@ local inventory_available = observers.observe("registration", "MagicalObject_Reg
         registrations[hero] = totals
     end)
 
-R.on("run:start", function() registrations = {} end)
+R.on("run:start", function() registrations, run_modifiers = {}, nil end)
+R.on("run:end", function() run_modifiers = nil end)
 R.on("gameplay:GAME_END_FAILED", function() registrations = {} end)
 R.on("gameplay:GAME_END_SUCCESS_SKIP_NEXT", function() registrations = {} end)
 
@@ -81,7 +84,9 @@ function M.refresh_records()
     if R.game.get("is_in_victory_sequence") == 1 then results.signal("victory") end
     if R.game.get("is_in_defeat_sequence") == 1 then results.signal("defeat") end
     stats = {}
+    run_modifiers = nil
     if R.run.playing() and R.entity.hero() then
+        run_modifiers = modifiers.read()
         for _, name in ipairs(tracked_stats) do
             if not R.stat.keys or R.stat.keys[name] then
                 stats[name] = R.stat.get(name)
@@ -126,6 +131,7 @@ function M.sample()
         paused = R.game.cached("is_in_pause"),
         chapter = R.game.cached("current_chapter"),
         game_difficulty = R.game.cached("game_difficulty"),
+        run_modifiers = run_modifiers,
         skill_menu = R.game.cached("is_skill_menu_open"),
         item_menu = R.game.cached("is_mos_menu_open"),
         shop = R.game.cached("is_in_sandman_shop"),
