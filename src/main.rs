@@ -16,6 +16,7 @@ mod item_coach;
 mod items;
 mod library;
 mod melodies;
+mod modifiers;
 mod screens;
 mod steam;
 mod telemetry;

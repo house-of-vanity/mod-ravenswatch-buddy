@@ -26,6 +26,8 @@
 
 ### Changed
 
+- **Desktop + In-game** — Talent, object and Sandman advice now accounts for active run modifiers. Buddy weighs Dash triggers with Light Feet, extra charges with Hyperactive, and shorter runs when saving shards. Rain of Stars can prompt you to reroll only if the game shows it as free.
+- **Desktop + In-game** — Scarlet’s starting advice and damage projections respect Eternal Sun and Solar Eclipse. Healing, fountain and melody tips account for unavailable recovery options.
 - **In-game** — Enhanced telemetry samples the solo hero’s magical objects and possible stack counts for diagnostics. These readings do not change recommendations or saved inventories.
 - **CLI** — `inspect --diagnostics` shows experimental inventory readings. `regression` compares them with confirmed stacks and reports missing or conflicting values separately.
 - **Desktop + In-game** — Sandman advice weighs guaranteed Shaping copies, talent upgrade value and Dreamcatcher purchase order. Buddy can suggest saving a small shortfall for a stronger purchase and checks Inflation against observed prices.

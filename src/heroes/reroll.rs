@@ -12,11 +12,18 @@ pub(super) fn late(
     let n = |k: &str| row.get(k)?.as_u64();
     let count = n("talent_count")?;
     let stars = n("rerolls")?;
+    // A replacement index is local to this menu. A reopened choice may already
+    // have used Rain of Stars. Never promise a free roll or trust roll_cost_probe.
+    let check_free = crate::modifiers::Modifiers::read(row).rain
+        && n("roll_index") == Some(1)
+        && row.get("selection_kind").and_then(|v| v.as_str()) == Some("talent")
+        && !row.contains_key("candidates_cached")
+        && !row.contains_key("roll_stars_before");
     // Use the pending slot even if several levels are queued. Level 10
     // upgrades, starting talents and Ultimates have different pools.
     if !(6..=8).contains(&count)
         || n("level")? <= count
-        || stars < 9 - count
+        || (!check_free && stars < 9 - count)
         || row.get("talent_stage")?.as_str()? != "level_up"
         || n("skill_menu") != Some(1)
         || n("item_menu") == Some(1)
@@ -64,7 +71,13 @@ pub(super) fn late(
     let mut total = 0;
     let mut better = 0;
     // Demand at least two rarity tiers of headroom, three on the last Star.
-    let margin = if stars == 1 { 21 } else { 14 };
+    let margin = if check_free {
+        7
+    } else if stars == 1 {
+        21
+    } else {
+        14
+    };
     for talent in pool {
         total += 1;
         if score(talent).is_some_and(|s| s >= points + margin) {
@@ -73,6 +86,14 @@ pub(super) fn late(
     }
     if better < 2 || better * 4 < total {
         return None;
+    }
+    if check_free {
+        return Some(Advice {
+            kind: AdviceKind::Action,
+            pair: None,
+            title: format!("Reroll if free  ·  Or keep {best}"),
+            detail: format!("Rain of Stars · {better} stronger fits unlocked"),
+        });
     }
     Some(Advice {
         kind: AdviceKind::Action,
@@ -99,6 +120,27 @@ mod tests {
 
     fn action(v: &Value) -> Option<Advice> {
         coach::recommend(v.as_object()?).filter(|a| a.kind == AdviceKind::Action)
+    }
+
+    #[test]
+    fn rain_only_suggests_checking_a_first_roll_and_keeps_the_fallback() {
+        let mut row = juliet();
+        row["run_modifiers"] = json!("OneFreeReroll");
+        row["selection_kind"] = json!("talent");
+        row["rerolls"] = json!(0);
+        assert!(action(&row).is_none());
+        row["roll_index"] = json!(1);
+        assert_eq!(
+            action(&row).unwrap().title,
+            "Reroll if free  ·  Or keep Longshot"
+        );
+        row["candidates_cached"] = json!(true);
+        assert!(action(&row).is_none());
+        row.as_object_mut().unwrap().remove("candidates_cached");
+        row["roll_index"] = json!(2);
+        assert!(action(&row).is_none());
+        row["rerolls"] = json!(2);
+        assert!(action(&row).unwrap().detail.contains("2 Stars left"));
     }
 
     #[test]

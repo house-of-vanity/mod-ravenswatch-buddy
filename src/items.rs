@@ -1,5 +1,6 @@
 mod cards;
 mod economy;
+mod modifiers;
 mod synergy;
 use crate::inventory::{Catalog, Item};
 use crate::melodies::Melody;
@@ -119,11 +120,7 @@ pub(crate) fn global_price_factor(row: &Row) -> Option<f64> {
     // Older collectors reported zero. The scene reports one at normal prices.
     let scene = row.get("dream_shard_costs_modifier")?.as_f64()?;
     let all = row.get("reduce_all_dream_shard_prices")?.as_f64()?;
-    let inflation = row
-        .get("run_modifiers")
-        .and_then(|v| v.as_str())
-        .is_some_and(|s| s.split('|').any(|m| m == "HigherPrices"));
-    if inflation {
+    if crate::modifiers::Modifiers::read(row).inflation {
         // Require independent agreement before applying doubled prices.
         return (scene == 2. && all > 0. && all <= 1.).then_some(2. * all);
     }
@@ -237,6 +234,7 @@ pub(crate) fn complete(row: &Row, id: &str) -> bool {
 }
 
 struct Build<'a> {
+    rules: crate::modifiers::Modifiers,
     skills: Vec<&'static str>,
     defense_count: usize,
     row: &'a Row,
@@ -258,6 +256,7 @@ struct Build<'a> {
     attack: bool,
     volcanic_shots: Option<u8>,
     speed_talent: bool,
+    healing_talent: bool,
     healing_burst: bool,
     dash: bool,
     power: bool,
@@ -281,6 +280,7 @@ impl<'a> Build<'a> {
         let hero = crate::heroes::identify(row);
         let volcanic_shots = hero.and_then(|hero| hero.volcanic_shots(row));
         let affinity = crate::heroes::affinities(row, hero);
+        let rules = crate::modifiers::Modifiers::read(row);
         let n = |s: &str| row.get(s).and_then(|v| v.as_f64());
         let low = matches!((n("hp"),n("max_hp")),(Some(h),Some(m)) if m>0. && h/m<0.4);
         let talents = row
@@ -311,13 +311,14 @@ impl<'a> Build<'a> {
         let lucky = Melody::LuckyHans.completed(row);
         let evidence = crate::combat::evidence(row);
         let focus = evidence.as_ref().and_then(|e| e.focus(row));
+        let minimum_choices = if rules.fewer_choices { 2 } else { 3 };
         let doubled = if row.get("keyed_chest_inferred").and_then(|v| v.as_bool()) == Some(true)
             && n("hero_count") == Some(1.)
             && row.get("stock_probe_status").and_then(|v| v.as_str()) == Some("sampled")
         {
             crate::item_coach::verified_ids(row)
                 .filter(|ids| {
-                    ids.len() >= 3
+                    ids.len() >= minimum_choices
                         && ids.iter().all(|id| {
                             catalog_item(id)
                                 .is_some_and(|item| set_size(&item.rarity, lucky).is_some())
@@ -328,6 +329,7 @@ impl<'a> Build<'a> {
             Vec::new()
         };
         Self {
+            rules,
             piper_field_only: !focus.is_some_and(|f| f.ability == "Special")
                 && hero.is_some_and(|h| h.name == "Pied Piper")
                 && !affinity.damage.contains("Special")
@@ -356,8 +358,8 @@ impl<'a> Build<'a> {
             legendary_talents: tiers
                 .as_ref()
                 .map(|ts| ts.iter().filter(|&&t| t == 3).count()),
-            early: n("chapter") == Some(0.0),
-            late: n("chapter").is_some_and(|c| c >= 2.),
+            early: !rules.single_chapter && n("chapter") == Some(0.0),
+            late: rules.single_chapter || n("chapter").is_some_and(|c| c >= 2.),
             balance: row.get("active_items").and_then(|v| v.as_str()).map(|ids| {
                 ids.split('|')
                     .filter_map(catalog_item)
@@ -368,13 +370,14 @@ impl<'a> Build<'a> {
                     })
                     .sum()
             }),
-            extra_charges: [
-                "Primary_Gain_Charge",
-                "Secondary_Gain_Charge",
-                "All_Abilities_Gain_Charge",
-            ]
-            .iter()
-            .any(|id| crate::coach::item(row, id)),
+            extra_charges: rules.hyperactive
+                || [
+                    "Primary_Gain_Charge",
+                    "Secondary_Gain_Charge",
+                    "All_Abilities_Gain_Charge",
+                ]
+                .iter()
+                .any(|id| crate::coach::item(row, id)),
             other_cards: row
                 .get("active_items")
                 .and_then(serde_json::Value::as_str)
@@ -391,6 +394,7 @@ impl<'a> Build<'a> {
                 }),
             volcanic_shots,
             speed_talent: affinity.speed_talent,
+            healing_talent: affinity.healing_talent,
             healing_burst: volcanic_shots.is_some() && crate::heroes::attack_lifesteal(row),
             attack: affinity.damage.contains("Attack"),
             dash: affinity.casts.contains("Dash"),
@@ -399,7 +403,7 @@ impl<'a> Build<'a> {
             power_damage: affinity.damage.contains("Power"),
             special_damage: affinity.damage.contains("Special"),
             statuses: affinity.statuses,
-            fragile: low || n("revives").is_some_and(|v| v <= 1.),
+            fragile: rules.no_feathers || low || n("revives").is_some_and(|v| v <= 1.),
             power_reduced: n("power_cooldown_multiplier").is_some_and(|v| v > 0. && v < 1.),
             special_reduced: n("special_cooldown_multiplier").is_some_and(|v| v > 0. && v < 1.),
             defense: affinity.casts.contains("Defense"),
@@ -871,6 +875,11 @@ impl<'a> Build<'a> {
             points = floor;
             explanation = why;
         }
+        if let Some((score, why)) = self.modifier_fit(id, points) {
+            points = score;
+            explanation = why.into();
+            contextual = true;
+        }
         if let Some((limit, why)) = self.conflict(id) {
             points = points.min(limit);
             explanation = why.into();
@@ -887,12 +896,16 @@ impl<'a> Build<'a> {
         {
             // An unknown melody may have reduced the threshold by one.
             if needed - count <= copies && (!self.uncertain_set_size || count < needed - 1) {
-                points = (points + 24).min(99);
-                explanation = if self.uncertain_set_size {
-                    format!("Set complete · {effect}")
+                if self.coin_overlap(id) {
+                    explanation = "Rain of Stars already covers the first reroll".into();
                 } else {
-                    format!("Set {needed}/{needed} · {effect}")
-                };
+                    points = (points + 24).min(99);
+                    explanation = if self.uncertain_set_size {
+                        format!("Set complete · {effect}")
+                    } else {
+                        format!("Set {needed}/{needed} · {effect}")
+                    };
+                }
             } else if id == "AP_For_Dream_Shards_Stack" && needed - count == copies + 1 {
                 points += 5;
                 explanation = format!("{} Eggs · DMG from past spending", count + copies);
@@ -1333,6 +1346,11 @@ mod tests {
             assert_eq!(wing(&other).score + 24, wing(&r).score);
             assert!(!wing(&other).reason.contains("×2"));
         }
+        r["stock_probe"] = json!("Dash_Deal_Damage|Reduce_Dash_CD");
+        r["stock_sources"] = json!("owner_resource|owner_resource");
+        assert!(!wing(&r).reason.contains("×2"));
+        r["run_modifiers"] = json!("LessChoices");
+        assert!(wing(&r).reason.contains("×2"));
         r["item_stacks"]["Reduce_Dash_CD"] = json!(2);
         assert!(!wing(&r).reason.contains("Set"));
         r.as_object_mut().unwrap().remove("melody_seen");

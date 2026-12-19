@@ -1,3 +1,4 @@
+mod modifiers;
 mod pairs;
 pub(crate) mod projection;
 mod reroll;
@@ -54,6 +55,7 @@ pub(super) struct Affinities<'a> {
     pub names: Vec<&'a str>,
     pub defense_count: usize,
     pub speed_talent: bool,
+    pub healing_talent: bool,
 }
 
 pub struct Hero {
@@ -115,6 +117,8 @@ fn piper_talent(name: &str) -> Option<&'static Talent> {
 pub(crate) fn piper_combo(held: &str, offered: &str) -> Option<&'static str> {
     pairs::find("Pied Piper", held, offered)
 }
+
+pub(crate) use modifiers::piper_fit;
 
 pub(crate) fn piper_matches(name: &str, ability: &str) -> bool {
     piper_talent(name).is_some_and(|t| t.scales(ability))
@@ -197,17 +201,26 @@ impl Hero {
 // In that case accept only the legacy aliases, never another hero's roster.
 pub(super) fn affinities(row: &Row, hero: Option<&'static Hero>) -> Affinities<'static> {
     let mut result = Affinities::default();
+    let rules = hero
+        .map(|h| modifiers::for_talents(row, h))
+        .unwrap_or_default();
     let mut add = |t: &'static Talent| {
         if result.names.contains(&t.name.as_str()) {
             return;
         }
         result.names.push(&t.name);
-        result.damage.extend(t.damage().iter().map(String::as_str));
+        result.damage.extend(
+            t.damage()
+                .iter()
+                .filter(|tag| t.active_tag(rules, tag))
+                .map(String::as_str),
+        );
         result.casts.extend(t.casts().iter().map(String::as_str));
         result.statuses.extend(t.applies.iter().map(String::as_str));
         result.crit |= t.tags.iter().any(|tag| tag == "Crit");
         result.defense_count += usize::from(t.tags.iter().any(|tag| tag == "Defense"));
-        result.speed_talent |= grants_attack_speed(&t.name);
+        result.healing_talent |= heals_heroes(&t.name) && t.active_tag(rules, "Heal");
+        result.speed_talent |= grants_attack_speed(&t.name) && t.active_tag(rules, "Attack");
     };
     if let Some(h) = hero {
         h.held(row).for_each(add);
@@ -364,7 +377,8 @@ pub fn annotate(row: &mut Row) {
 fn infer_starters(hero: &Hero, row: &mut Row) {
     let number = |k: &str| row.get(k).and_then(|v| v.as_u64());
     let text = |k: &str| row.get(k).and_then(|v| v.as_str());
-    if number("level") != Some(1)
+    if crate::modifiers::Modifiers::read(row).fewer_choices
+        || number("level") != Some(1)
         || number("chapter") != Some(0)
         || number("talent_count") != Some(0)
         || text("held_talents") != Some("")
@@ -399,14 +413,22 @@ fn infer_starters(hero: &Hero, row: &mut Row) {
 
 fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
     let mut offered = HashSet::new();
-    if row
+    let rules = crate::modifiers::Modifiers::read(row);
+    let count = row
         .get("candidate_count")
         .and_then(|v| v.as_u64())
-        .is_some_and(|n| n != 4)
+        .unwrap_or(4);
+    if rules.fewer_choices
+        && row
+            .get("candidate_source")
+            .is_some_and(|v| v == "starter_roster")
     {
         return None;
     }
-    for i in 1..=4 {
+    if count != 4 && !(rules.fewer_choices && count == 3 && !row.contains_key("candidate_4")) {
+        return None;
+    }
+    for i in 1..=count {
         let t = hero.lookup(row.get(&format!("candidate_{i}"))?.as_str()?)?;
         if t.stage != 0 || !offered.insert(t.name.as_str()) {
             return None;
@@ -416,6 +438,14 @@ fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
     let (pick, why) = match hero.name.as_str() {
         "Pied Piper" if rank >= 5 => ("Virtuoso", "Move while attacking and build around Power"),
         "Pied Piper" => ("Horde", "Build around a larger swarm of rats"),
+        "Scarlet" if rules.day && rank >= 2 && offered.contains("Shadow Strikes") => (
+            "Shadow Strikes",
+            "Eternal Sun · Build crit chance during Human Defense",
+        ),
+        "Scarlet" if rules.day => (
+            "Distant Explosions",
+            "Eternal Sun · Boost Human Special at range",
+        ),
         "Scarlet" => ("Devourer", "Finish enemies with Werewolf Power to gain DMG"),
         "Juliet" => ("Volcanic Shots", "Attack right after Dash for a burst"),
         "Romeo" => (
@@ -594,7 +624,7 @@ pub fn tied_pair(row: &Row) -> Option<[coach::Card; 2]> {
 }
 
 // A Heal tag can also mean health costs or internal damage.
-pub(crate) fn heals_heroes(name: &str) -> bool {
+fn heals_heroes(name: &str) -> bool {
     matches!(
         name,
         "Adrenaline"
@@ -614,7 +644,12 @@ pub(crate) fn heals_heroes(name: &str) -> bool {
 
 // Only the strongest matching item contributes here. Cooldown and combat evidence
 // remain independent of a card or conversion effect.
-fn inventory_bonus(row: &Row, hero: &str, talent: &Talent) -> Option<(u64, &'static str)> {
+fn inventory_bonus(
+    row: &Row,
+    hero: &str,
+    talent: &Talent,
+    rules: crate::modifiers::Modifiers,
+) -> Option<(u64, &'static str)> {
     let has = |id| coach::item(row, id);
     let tag = |name| talent.tags.iter().any(|t| t == name);
     Some(match (hero, talent.name.as_str()) {
@@ -653,7 +688,11 @@ fn inventory_bonus(row: &Row, hero: &str, talent: &Talent) -> Option<(u64, &'sta
         (_, _) if talent.uses("Dash") && has("Clear_Dash_Cooldown_On_Defense") => {
             (7, "Seven-league Boots reset Dash")
         }
-        (_, _) if heals_heroes(&talent.name) && has("Healing_Effect") => {
+        (_, _)
+            if rules.healing(&talent.name)
+                && heals_heroes(&talent.name)
+                && has("Healing_Effect") =>
+        {
             (6, "Mermaid Tears boosts healing")
         }
         _ => return None,
@@ -689,6 +728,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
         statuses.insert("Vulnerable");
     }
     let pearl = crate::items::complete(row, "Primary_Gain_Charge");
+    let rules = modifiers::for_talents(row, hero);
     let score = |t: &Talent, tier: u64| {
         let mut points = tier * 7;
         let mut reason = String::new();
@@ -697,8 +737,16 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
             let common = t
                 .tags
                 .iter()
-                .find(|tag| other.tags.contains(tag))
-                .or_else(|| t.casts().iter().find(|tag| other.uses(tag)));
+                .find(|tag| {
+                    t.active_tag(rules, tag)
+                        && other.active_tag(rules, tag)
+                        && other.tags.contains(tag)
+                })
+                .or_else(|| {
+                    t.casts().iter().find(|tag| {
+                        t.active_tag(rules, tag) && other.active_tag(rules, tag) && other.uses(tag)
+                    })
+                });
             if let Some(tag) = common {
                 points += if other.stage == 0 { 16 } else { 8 };
                 if reason.is_empty() || other.stage == 0 {
@@ -706,7 +754,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                 }
             }
         }
-        if let Some((bonus, why)) = inventory_bonus(row, &hero.name, t) {
+        if let Some((bonus, why)) = inventory_bonus(row, &hero.name, t, rules) {
             points += bonus;
             reason = why.into();
         }
@@ -725,7 +773,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
             } else {
                 t.uses(tag)
             };
-            if helps && coach::item(row, id) {
+            if helps && t.active_tag(rules, tag) && coach::item(row, id) {
                 points += 6;
                 if reason.is_empty() {
                     reason = format!("{tag} with {}", crate::items::name(id));
@@ -750,7 +798,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
         }
         if let Some((bonus, why)) = comparison.bonus(
             &t.name,
-            focus.filter(|f| t.stage == 1 && t.scales(f.ability)),
+            focus.filter(|f| t.stage == 1 && t.active_tag(rules, f.ability) && t.scales(f.ability)),
         ) {
             points += u64::from(bonus);
             reason = why;
@@ -776,7 +824,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
             points = points.saturating_sub(6);
             reason = "Automatic attacks can delay Final Burst".into();
         }
-        if lifesteal && grants_attack_speed(&t.name) {
+        if lifesteal && grants_attack_speed(&t.name) && t.active_tag(rules, "Attack") {
             points += 6;
             reason = "Faster attacks can sustain lifesteal".into();
         }
@@ -788,6 +836,15 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                 "More ammo for Volcanic Shots lifesteal"
             }
             .into();
+        }
+        if let Some((delta, why)) = t.modifier_fit(rules) {
+            points = points.saturating_add_signed(i64::from(delta));
+            if reason.is_empty()
+                || delta <= 0
+                || matches!(t.name.as_str(), "Adrenaline" | "Angel and Demon")
+            {
+                reason = why.into();
+            }
         }
         if reason.is_empty() {
             reason = format!("{} · Higher rarity", hero.name);

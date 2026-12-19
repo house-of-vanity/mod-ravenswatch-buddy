@@ -1,4 +1,3 @@
-use super::review::text;
 use crate::coach::Row;
 use std::collections::HashMap;
 
@@ -86,10 +85,7 @@ impl Challenges {
         {
             self.difficulty = DIFFICULTIES.get(n as usize).copied();
         }
-        for id in text(row, "run_modifiers")
-            .split('|')
-            .filter(|id| !id.is_empty())
-        {
+        for id in crate::modifiers::ids(row) {
             if !self.modifiers.iter().any(|m| m.id == id)
                 && let Some(m) = MODIFIERS.iter().find(|m| m.id == id)
             {
@@ -106,6 +102,18 @@ fn game_definitions_have_distinct_art_and_collector_ids() {
     add_icons(&mut art);
     assert_eq!(art.len(), 26);
     for m in MODIFIERS {
+        let row = serde_json::json!({"run_modifiers":m.id});
+        let rules = crate::modifiers::Modifiers::read(row.as_object().unwrap());
+        let observed = matches!(
+            m.id,
+            "DreamShardsAtStart" | "MoreExperience" | "MoreStartingHp" | "OneLegendaryMOAtStart"
+        );
+        assert_eq!(
+            rules == crate::modifiers::Modifiers::default(),
+            observed,
+            "{}",
+            m.id
+        );
         assert!(source.contains(&format!("{{\"{}\",", m.id)), "{}", m.id);
     }
 }

@@ -220,7 +220,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                     if string("status") == Some("success")
                         && let Some(melody) = crate::melodies::Melody::parse(id) =>
                 {
-                    let info = melody.info();
+                    let info = melody.for_run(&row);
                     format!(
                         "{} ({} notes) · {}  [{id}]",
                         info.name, info.notes, info.effect

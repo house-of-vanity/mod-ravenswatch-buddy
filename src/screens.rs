@@ -52,12 +52,14 @@ pub fn classify(row: &Row) -> Screen {
         (Some(h), Some(m)) if m > 0. => h / m < 0.45,
         _ => false,
     };
-    let risky = low
+    let rules = crate::modifiers::Modifiers::read(row);
+    let risky = rules.no_feathers
+        || low
         || row
             .get("revives")
             .and_then(Value::as_u64)
             .is_some_and(|v| v <= 1);
-    let no_rolls = row.get("rerolls").and_then(Value::as_u64) == Some(0);
+    let no_rolls = !rules.rain && row.get("rerolls").and_then(Value::as_u64) == Some(0);
     if class == Some("MagicMirrorMenu") {
         return hint(
             "Magic Mirror · Duplicate",
@@ -113,7 +115,7 @@ pub fn classify(row: &Row) -> Screen {
                 .and_then(Melody::parse)
                 .filter(|m| m.completed(row))
         {
-            let info = melody.info();
+            let info = melody.for_run(row);
             return hint(info.name, info.effect);
         }
         return Screen::Normal;
@@ -180,7 +182,7 @@ pub fn classify(row: &Row) -> Screen {
             .or_else(|| Melody::parse(source))
             .filter(|m| m.completed(row))
         {
-            let info = melody.info();
+            let info = melody.for_run(row);
             return hint(info.name, info.effect);
         }
         // A newly started melody may still be hidden in the game.
@@ -198,6 +200,8 @@ pub fn classify(row: &Row) -> Screen {
             "Hourglass of Dreams",
             if Melody::Otohime.completed(row) {
                 "Otohime · The hourglass empties 25% slower"
+            } else if rules.explorer {
+                "Explorer · No boss wake-up timer"
             } else if Melody::Hansel.completed(row) {
                 "Awakening grants +8 DMG every 20s but costs rewards"
             } else {
@@ -206,6 +210,11 @@ pub fn classify(row: &Row) -> Screen {
         );
     }
     if context.contains("fountain") || context.contains("sacrificial_idol") {
+        if rules.dry_fountains
+            && (context.contains("health_fountain") || context.contains("healing_fountain"))
+        {
+            return hint("Dried-up Fountains", "No healing from this fountain");
+        }
         if Melody::Lady.completed(row)
             && (context.contains("health_fountain")
                 || context.contains("healing_fountain")
@@ -221,6 +230,10 @@ pub fn classify(row: &Row) -> Screen {
             );
         }
         if !risky
+            && !rules.day
+            && !rules.night
+            && !rules.disease
+            && !rules.bloodlust
             && Melody::Galahad.completed(row)
             && (context.contains("health_fountain") || context.contains("healing_fountain"))
         {
@@ -260,6 +273,23 @@ pub fn classify(row: &Row) -> Screen {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn run_rules_override_fountain_and_melody_hints() {
+        let mut r = json!({"selection_screen":"SelectionMenu","selection_context":"healing_fountain",
+            "completed_melodies":"Lady_Of_The_Lake_Melody|Galahad_Melody","run_modifiers":"NoFountains"});
+        let hint = |v: &Value| match classify(v.as_object().unwrap()) {
+            Screen::Hint(a) => a,
+            _ => panic!("missing context"),
+        };
+        assert_eq!(hint(&r).title, "Dried-up Fountains");
+        r["selection_context"] = json!("sacrificial_idol");
+        assert!(hint(&r).detail.contains("Double DMG"));
+        r["selection_context"] = json!("Galahad_Melody");
+        r["run_modifiers"] = json!("NoFeathers|NightOnly");
+        let text = hint(&r).detail;
+        assert!(!text.contains("+1") && !text.contains("dawn"));
+    }
+
     #[test]
     fn only_completed_melodies_change_contextual_hints() {
         for (context, melody, effect) in [
