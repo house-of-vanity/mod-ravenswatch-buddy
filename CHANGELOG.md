@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
+Windows x64 support debuts in this release with an experimental installer and a portable desktop viewer. Run History can now follow a run across devices, and Buddy weighs your recent damage, modifiers and Dream Shards when recommending picks.
+
 ### Added
 
 - **Desktop** — Run History shows Damage, Crit Chance and Crit Damage at the selected moment when recorded. The stat strip uses smaller text and wraps on narrow screens.
@@ -68,7 +72,6 @@
 - **Installer** — Windows can remove the application and shortcuts if the original game, RSMM profile or CLI is missing. Buddy asks before leaving the mod in place.
 - **Desktop** — The Windows viewer loads game icons from the folder selected during overlay setup.
 - **In-game** — Windows records observed offer replacements and Star changes without requiring the experimental reroll cost probe.
-
 - **Desktop + In-game** — Show level 10 Ultimate upgrades in offer order when the game mixes named and numbered IDs. Pied Piper no longer shows regular Virtuoso targets during upgrade selection.
 - **Desktop + In-game** — Read party size and shard price modifiers from the scene. Solo locked chests can qualify for double rewards again, and the Chronicle distinguishes a party member going down from a solo down. Record shield amounts alongside the original status.
 - **Desktop + In-game** — Recognize known Transfiguration forms from hero templates while waiting for the talent list. Existing inventory checks still apply.
@@ -93,5 +96,6 @@
 - **Installer** — Drag-to-install disk image for Apple silicon Macs.
 - **Desktop + In-game** — Opt-in chapter backups, local whole-profile recovery, and separate retention settings for runs and saves.
 
-[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pegasd/mod-ravenswatch-buddy/releases/tag/v0.1.0
