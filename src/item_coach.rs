@@ -128,17 +128,18 @@ fn reward_ids(row: &Row) -> Option<Vec<String>> {
     Some(ids)
 }
 
-pub fn reward_names(row: &Row) -> Option<String> {
+pub fn available_items(row: &Row) -> Option<Vec<(&'static str, &'static str)>> {
     let ids = reward_ids(row)?;
-    let mut names = Vec::new();
+    let mut entries = Vec::new();
     for id in &ids {
-        let name = crate::items::name(id);
-        if name == id || names.contains(&name) {
+        let item = crate::items::catalog_item(id)?;
+        let name = item.name.as_deref()?;
+        if name == id || entries.iter().any(|&(n, _)| n == name) {
             return None;
         }
-        names.push(name);
+        entries.push((name, item.rarity.as_str()));
     }
-    Some(names.join(" / "))
+    Some(entries)
 }
 
 pub fn reward_pick(row: &Row) -> Option<Advice> {

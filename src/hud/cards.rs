@@ -134,12 +134,80 @@ impl Renderer {
         lines
     }
 
+    fn card_icon(
+        &mut self,
+        img: &mut RgbaImage,
+        hero: &str,
+        name: &str,
+        pos: (u32, u32),
+        size: u32,
+        rarity: Option<&str>,
+    ) -> Option<()> {
+        let (icon, round) = self.icons.get(hero, name)?;
+        if round {
+            use image::imageops::{FilterType, overlay, resize};
+            overlay(
+                img,
+                &resize(icon, size, size, FilterType::Lanczos3),
+                pos.0.into(),
+                pos.1.into(),
+            );
+        } else {
+            icons::paint(img, icon, pos, size, rarity, &self.fonts);
+        }
+        Some(())
+    }
+
+    // Equal-sized rows preserve menu order without implying a preferred pick.
+    fn available_items(&mut self, panel: &Panel, label: &str) -> Option<RgbaImage> {
+        let entries = &panel.rarities;
+        if entries.is_empty()
+            || entries.len() > 6
+            || entries
+                .iter()
+                .any(|(name, _)| self.icons.get(&panel.hero, name).is_none())
+        {
+            return None;
+        }
+        let count = entries.len() as u32;
+        let stride = ((CARD_HEIGHT - HEADER - PADDING) / count).min(50);
+        let side = stride - 6;
+        let start = INSET + side + 10;
+        let longest = entries
+            .iter()
+            .map(|(name, _)| self.heading().measure(name, 17.).ceil() as u32)
+            .max()?;
+        let width = self.info_width(panel).max(start + longest.min(240) + INSET);
+        let mut img = self.frame(panel, width, HEADER + stride * count + PADDING);
+        let top = panel.info_height();
+        self.heading()
+            .centered(&mut img, (width / 2, top + 19), 13., MINT, label);
+        for (i, (name, _)) in entries.iter().enumerate() {
+            let y = top + HEADER + i as u32 * stride;
+            let pos = (self.px(INSET), self.px(y + 3));
+            let size = self.px(side);
+            self.card_icon(&mut img, &panel.hero, name, pos, size, None)?;
+            self.heading().text(
+                &mut img,
+                (start, y + stride / 2 + 6),
+                width - start - INSET,
+                17.,
+                super::WHITE,
+                name,
+            );
+        }
+        Some(img)
+    }
+
     pub(super) fn cards(
         &mut self,
         panel: &Panel,
         wording: &super::Wording<'_>,
     ) -> Option<RgbaImage> {
         let label = &wording.heading;
+        if panel.kind == super::AdviceKind::Available && !panel.highlight && panel.pair.is_none() {
+            return self.available_items(panel, label);
+        }
         let mut entries = Vec::new();
         if let Some(pair) = &panel.pair {
             for card in pair {
@@ -218,7 +286,6 @@ impl Renderer {
             if side > 0 {
                 let x = self.px(center) - side / 2;
                 let y = self.px(top + 29);
-                let (icon, round) = self.icons.get(&panel.hero, name)?;
                 let mut matches = panel
                     .rarities
                     .iter()
@@ -227,17 +294,7 @@ impl Renderer {
                     .next()
                     .filter(|_| matches.next().is_none())
                     .map(|r| r.1);
-                if round {
-                    use image::imageops::{FilterType, overlay, resize};
-                    overlay(
-                        &mut img,
-                        &resize(icon, side, side, FilterType::Lanczos3),
-                        x.into(),
-                        y.into(),
-                    );
-                } else {
-                    icons::paint(&mut img, icon, (x, y), side, rarity, &self.fonts);
-                }
+                self.card_icon(&mut img, &panel.hero, name, (x, y), side, rarity)?;
             }
             self.heading()
                 .centered(&mut img, (center, name_y), 20., [244, 234, 195], name);
