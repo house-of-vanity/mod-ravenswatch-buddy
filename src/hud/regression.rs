@@ -27,6 +27,8 @@ struct Report {
     absent_at_confirmation: usize,
     unchanged_after_spend: usize,
     inventory_frames: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    inventory_probe_frames: BTreeMap<&'static str, usize>,
     runs: Vec<Run>,
     failures: BTreeSet<String>,
     warnings: BTreeSet<String>,
@@ -378,6 +380,13 @@ impl Replay {
     }
 
     fn check(&mut self, row: &Row, elapsed: u64) {
+        if let Some(probe) = crate::inventory::probe::read(row) {
+            *self
+                .report
+                .inventory_probe_frames
+                .entry(probe.compare(row))
+                .or_default() += 1;
+        }
         if let Some(status) = text(row, "inventory_status") {
             let status = if status == "registration_mismatch" && self.legacy_chapter_reload(row) {
                 "legacy_chapter_reload"
@@ -523,6 +532,50 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         audit(input.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn inventory_probe_compares_against_verified_copies_without_repairing_gaps() {
+        let mut frame = json!({"hero_count":1,"game_session_size":1,
+            "hero_name":"Pied Piper","level":9,"chapter":2,"grant_history":"resumed",
+            "grant_observer":true,"checkpoint_items":{"Reduce_Primary_CD":2,"Damage_Power":3},
+            "grant_totals":"Reduce_All_DS_Price=1","item_registrations":1,
+            "inventory_probe_status":"sampled"});
+        for (probe, expected) in [
+            (
+                "Damage_Power=3|Reduce_All_DS_Price=1|Reduce_Primary_CD=2",
+                "matches_stacks",
+            ),
+            (
+                "Damage_Power=1|Reduce_All_DS_Price=0|Reduce_Primary_CD=2",
+                "different_values",
+            ),
+            (
+                "Damage_Power=?|Reduce_All_DS_Price=1|Reduce_Primary_CD=2",
+                "missing_values",
+            ),
+            ("Damage_Power=3|Reduce_All_DS_Price=1", "different_objects"),
+            ("Damage_Power=3|Damage_Power=1", "invalid"),
+            ("Damage_Power=999", "invalid"),
+            ("Unknown=1", "invalid"),
+        ] {
+            frame["inventory_probe"] = json!(probe);
+            let report = check(&[frame.clone()]);
+            assert_eq!(report.inventory_probe_frames[expected], 1);
+            assert_eq!(report.inventory_frames["reconciled"], 1);
+            assert!(report.failures.is_empty() && report.warnings.is_empty());
+        }
+        frame["inventory_probe"] = json!("Reduce_All_DS_Price=1");
+        frame["grant_history"] = json!("first_chapter");
+        assert_eq!(
+            check(&[frame.clone()]).inventory_probe_frames["matches_singletons"],
+            1
+        );
+        frame["grant_history"] = json!("removal");
+        let report = check(&[frame]);
+        assert_eq!(report.inventory_probe_frames["no_reference"], 1);
+        assert_eq!(report.inventory_frames["removal"], 1);
+        assert!(report.failures.is_empty());
     }
 
     #[test]

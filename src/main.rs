@@ -158,7 +158,7 @@ enum Command {
     },
     /// Print the current telemetry status and any fresh hero data.
     Inspect {
-        /// Explain SDK observer availability instead of printing the JSON snapshot.
+        /// Explain SDK observer availability and show experimental inventory readings.
         #[arg(long)]
         diagnostics: bool,
         #[arg(long)]

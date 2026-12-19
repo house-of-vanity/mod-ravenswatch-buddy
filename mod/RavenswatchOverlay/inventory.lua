@@ -3,6 +3,7 @@ local observers = require "observers"
 local ids = require "item_ids"
 local identity = require "identity"
 local runtime = require "runtime_items"
+local probe = require "inventory_probe"
 local screens = require "screens"
 local grant_serial = 0
 local M = {}
@@ -42,6 +43,7 @@ end
 local copies, origin, interrupted, resume
 local previous, chapter_registrations, grant_calls, unresolved
 function M.reset(started)
+    probe.clear()
     previous, chapter_registrations = nil, 0
     grant_calls, unresolved = 0, 0
     resume = nil
@@ -52,6 +54,7 @@ end
 M.reset()
 
 function M.invalidate()
+    probe.clear()
     interrupted = "removal"
 end
 
@@ -60,6 +63,7 @@ end
 function M.refugee(ev)
     if ev.status ~= "success" or ev.type ~= "refugee" then return end
     if ev.event_name == "Refugee_Scenario_Woman_4" or ev.event_name == "Refugee_Scenario_Child_2" then
+        probe.clear()
         interrupted = interrupted or "unresolved"
     end
 end
@@ -111,6 +115,7 @@ end
 local grant_armed = observers.observe("grant", "Hero_GrantMagicalObject", "vppuup",
     function(_, hero, def, count, duplicate)
         if not hero or hero == 0 or hero ~= R.entity.hero() then return end
+        probe.clear()
         grant_calls = grant_calls + 1
         local key = definitions[def]
         local entry = { key = key, label = M.label(def),
@@ -168,6 +173,7 @@ local function track_chapter(snapshot, distinct, count)
 end
 
 function M.attach(snapshot, events)
+    probe.attach(snapshot)
     snapshot.grant_observer = grant_armed
     if origin == "starting" then
         if snapshot.chapter == 0 then
