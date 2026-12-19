@@ -60,6 +60,7 @@ impl Build<'_> {
                     copy.score
                 },
                 contextual: true,
+                copy: Some(target),
                 reason: format!("{} · {}", name(target), copy.reason),
             });
         }
@@ -77,6 +78,7 @@ impl Build<'_> {
             score,
             reason: reason.into(),
             contextual: true,
+            copy: None,
         })
     }
 
