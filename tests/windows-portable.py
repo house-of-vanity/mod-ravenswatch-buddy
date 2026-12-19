@@ -1,0 +1,48 @@
+"""Exercise the tagged Windows ZIP in isolation, including a folder move."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import tomllib
+import zipfile
+
+root = Path(__file__).resolve().parents[1]
+version = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+archive = root / "target" / f"ravenswatch-buddy-desktop-{version}-windows-x86_64.zip"
+digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+if Path(f"{archive}.sha256").read_text() != f"{digest}  {archive.name}\n":
+    raise RuntimeError("Portable ZIP checksum mismatch")
+
+expected = [
+    "Buddy.portable.txt",
+    "licenses/GermaniaOne-OFL.txt",
+    "licenses/ThirdPartyNotices.txt",
+    "ravenswatch-buddy.exe",
+]
+with tempfile.TemporaryDirectory(prefix="Buddy portable ") as tmp:
+    folder = Path(tmp) / "Desktop Buddy"
+    with zipfile.ZipFile(archive) as payload:
+        if sorted(payload.namelist()) != expected or any(not f.file_size for f in payload.infolist()):
+            raise RuntimeError("Unexpected portable ZIP contents")
+        payload.extractall(folder)
+
+    installed = Path(tmp) / "installed"
+    env = dict(os.environ, XDG_STATE_HOME=str(installed), LOCALAPPDATA=str(installed))
+
+    def run(*args, check=True):
+        return subprocess.run([folder / "ravenswatch-buddy.exe", *args], env=env, cwd=tmp,
+                              capture_output=True, check=check, timeout=30)
+
+    if run("overlay", "--help", check=False).returncode == 0:
+        raise RuntimeError("Portable app exposed the overlay command")
+    run("--check")
+    sample = folder / "Data/recordings/sample.jsonl"
+    sample.write_text(json.dumps({"version": 1, "elapsed_ms": 0, "snapshot": {
+        "status": "fresh", "data": {"hero_name": "Merlin", "level": 1, "chapter": 0}}}) + "\n")
+    folder = folder.rename(Path(tmp) / "Другая папка")
+    if b"sample Recorded Merlin" not in run("--check").stdout:
+        raise RuntimeError("Portable app lost its library after being moved")
+    if (installed / "ravenswatch-overlay").exists():
+        raise RuntimeError("Portable app wrote to the installed library")

@@ -41,6 +41,20 @@ struct Cli {
     command: Command,
 }
 
+#[cfg(feature = "desktop")]
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Browse recorded runs and saved chapters in Desktop Buddy"
+)]
+struct DesktopArgs {
+    /// Library directory, ssh://user@host or all:// for local and cached recordings
+    #[arg(long)]
+    source: Option<String>,
+    #[arg(long)]
+    check: bool,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Record every run in the current game session.
@@ -50,13 +64,7 @@ enum Command {
     },
     #[cfg(feature = "desktop")]
     /// Browse recorded runs and saved chapters.
-    Desktop {
-        /// Library directory, ssh://user@host or all:// for local and cached recordings
-        #[arg(long)]
-        source: Option<String>,
-        #[arg(long)]
-        check: bool,
-    },
+    Desktop(DesktopArgs),
     /// Render a passive HUD over the game.
     #[cfg(any(target_os = "linux", windows))]
     Overlay {
@@ -304,6 +312,12 @@ fn main() -> Result<()> {
 }
 
 fn run() -> Result<()> {
+    #[cfg(all(feature = "desktop", windows))]
+    if library::init_portable()? {
+        let args = DesktopArgs::parse();
+        std::fs::create_dir_all(library::root()?.join("recordings"))?;
+        return desktop::open(args.source, args.check);
+    }
     #[cfg(feature = "desktop")]
     if std::env::args_os().len() == 1 {
         return desktop::open(None, false);
@@ -311,7 +325,7 @@ fn run() -> Result<()> {
     match Cli::parse().command {
         Command::Capture { state } => library::capture(&state_path(state)?)?,
         #[cfg(feature = "desktop")]
-        Command::Desktop { source, check } => desktop::open(source, check)?,
+        Command::Desktop(args) => desktop::open(args.source, args.check)?,
         #[cfg(target_os = "linux")]
         Command::Overlay {
             state,
@@ -463,6 +477,18 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn portable_accepts_viewer_options_only() {
+        let args = DesktopArgs::try_parse_from(["buddy", "--source", "all://", "--check"]).unwrap();
+        assert_eq!(args.source.as_deref(), Some("all://"));
+        assert!(args.check);
+        for action in ["overlay", "capture", "restore"] {
+            assert!(DesktopArgs::try_parse_from(["buddy", action]).is_err());
+        }
+        assert!(Cli::try_parse_from(["buddy", "desktop", "--check"]).is_ok());
+    }
+
     #[test]
     fn replay_checks_format_and_order() {
         let event = r#"{"version":1,"elapsed_ms":5,"snapshot":{"status":"inactive"}}"#;
