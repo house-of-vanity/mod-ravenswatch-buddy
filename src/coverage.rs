@@ -1,5 +1,5 @@
 // Count menu openings independently of the events emitted when a choice is made.
-use crate::{Result, Snapshot, coach::Row, events, heroes, history, items};
+use crate::{Result, Snapshot, coach::Row, heroes, history, items, player_events};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -64,12 +64,27 @@ impl Window {
             return;
         };
         self.kind = kind.into();
+        if kind == "shop"
+            && row
+                .get("shop_purchases")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n > 0)
+        {
+            self.finished = true;
+            return;
+        }
         self.cached = row.get("candidates_cached").and_then(Value::as_bool) == Some(true);
         if let Some(context) = text("selection_context").or_else(|| text("interaction_source")) {
             self.context = context.into();
         }
         let mut cards = Vec::new();
         self.evidence = match kind {
+            // Count an opening once, even if a later refresh is pending.
+            "shop"
+                if self.evidence == "verified shop slots" || items::shop_offers(row).is_some() =>
+            {
+                "verified shop slots"
+            }
             "shop" | "mirror"
                 if self.evidence == "pool only"
                     || text("stock_probe").is_some_and(|s| s.contains([';', '|'])) =>
@@ -149,7 +164,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut missing = BTreeSet::new();
     let mut comparisons = BTreeMap::new();
     let (mut session, mut last) = (0, 0);
-    for event in events(input) {
+    for event in player_events(input) {
         let Snapshot::Fresh(row) = event?.snapshot else {
             continue;
         };
@@ -192,6 +207,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 continue;
             };
             match kind {
+                Some("sandman_buy") => w.finished = true,
                 Some("skill_proposed") => {
                     w.finished = true;
                     w.expected = field("skill_count")
@@ -352,6 +368,37 @@ mod tests {
         let s = report(&[open, end.clone(), end]);
         assert!(s.contains("#5  other  [no cards]  outcome Wayland") && !s.contains("late"));
         assert_eq!(s.matches("Wayland").count(), 1);
+    }
+
+    #[test]
+    fn coverage_requires_visible_slots_before_the_first_purchase() {
+        let open = json!({"shop":1,"selection_screen":"SandmanMenu","selection_kind":"shop",
+            "selection_serial":7,"stock_probe":"Extra_MO_Choice;Power_Up_Sandman_Minor_Reroll",
+            "shop_slots_status":"pending"});
+        let mut verified = open.clone();
+        verified["shop_slots_status"] = json!("sampled");
+        verified["shop_slots_matched"] = json!(6);
+        verified["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Minor_Reroll=0|Power_Up_Sandman_Minor_Heal=1|",
+            "Power_Up_Sandman_Medium_Duplicate_Rare_Object=0|Reduce_All_DS_Price=0|",
+            "Power_Up_Sandman_Major_Duplicate_Epic_Object=0|Dash_Gain_Charge=0"
+        ));
+        let s = report(&[open.clone(), verified.clone(), open.clone()]);
+        assert!(s.contains("verified shop slots: 1") && !s.contains("pool only"));
+        for (k, v) in [
+            ("shop_slots_matched", json!(5)),
+            ("shop_purchases", json!(1)),
+            ("selection_blocked", json!(true)),
+            ("shop_slots", json!("unknown=0")),
+            ("selection_kind", json!("mirror")),
+        ] {
+            let mut row = verified.clone();
+            row[k] = v;
+            assert!(report(&[open.clone(), row]).contains("pool only: 1"), "{k}");
+        }
+        let purchase =
+            json!({"choice_1_event":"sandman_buy","choice_1_screen_serial":7,"choice_1_serial":8});
+        assert!(report(&[open, purchase, verified]).contains("pool only: 1"));
     }
 
     #[test]

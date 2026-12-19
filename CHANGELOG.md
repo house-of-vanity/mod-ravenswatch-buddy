@@ -43,6 +43,7 @@
 
 ### Fixed
 
+- **CLI** — Coverage distinguishes verified Sandman slots from the hidden pool before a purchase. History and coverage resolve numbered talent upgrades using the recorded solo hero.
 - **Desktop + In-game** — Run History counts both copies of a solo locked-chest pick when the key, two-Star cost, cards and opening agree. A single hero in a multiplayer session no longer implies double loot.
 - **Desktop + In-game** — Recognize Beowulf’s Explosive Fire under its in-game controller name.
 - **Desktop** — Early process-wide recordings split separate attempts after a confirmed restart. Complete starter menus and the equipped pick can identify heroes with shared starting talents.
