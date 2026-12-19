@@ -236,6 +236,10 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
         score += 10;
         reason = "Special damage boosts this zone hit";
     }
+    if let Some((delta, why)) = crate::heroes::piper_fit(row, name) {
+        score = score.saturating_add_signed(i16::from(delta));
+        reason = why;
+    }
     Some((score, reason))
 }
 

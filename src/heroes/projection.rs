@@ -111,6 +111,7 @@ impl Comparison {
         }
         let h = super::HEROES.iter().find(|h| h.name == hero)?;
         let rules = RULES.get(hero)?;
+        let modifiers = super::modifiers::for_talents(row, h);
         let mut cards = Vec::new();
         let mut estimates = Vec::new();
         for i in 1..=n {
@@ -120,10 +121,11 @@ impl Comparison {
                 return None;
             }
             let rule = rules.get(&t.name)?;
-            let value = rule.values.map(|v| v[tier]);
+            let enabled = rule.sources.iter().all(|s| t.active_tag(modifiers, s));
+            let value = rule.values.filter(|_| enabled).map(|v| v[tier]);
             let potential = evidence.and_then(|e| rule.potential(row, e, value?));
             let share = evidence
-                .filter(|_| !rule.sources.is_empty())
+                .filter(|_| enabled && !rule.sources.is_empty())
                 .map(|e| 100. * rule.sources.iter().map(|s| e.share(s)).sum::<f64>());
             // Broad marks and global crit windows lack reliable uptime. Never give
             // them a full-coverage advantage over a single ability.
@@ -139,7 +141,13 @@ impl Comparison {
                 tier,
                 kind: rule.kind,
                 sources: &rule.sources,
-                condition: rule.condition.as_deref(),
+                condition: if !enabled {
+                    Some("Eternal Sun · Human form heals instead")
+                } else if t.name == "Angel and Demon" && modifiers.day {
+                    Some("Eternal Sun · Trait heals instead of granting Strength")
+                } else {
+                    rule.condition.as_deref()
+                },
                 value,
                 potential_total_percent: potential,
                 source_share_percent: share,

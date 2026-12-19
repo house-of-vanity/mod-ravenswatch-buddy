@@ -318,3 +318,16 @@ fn projected_values_match_the_companion_tooltips() {
         }
     }
 }
+
+#[test]
+fn human_only_adrenaline_has_no_attack_speed_projection() {
+    let mut r = row("Scarlet", "PassiveComboUseBonus", "TraitBetterForms");
+    r.insert("run_modifiers".into(), json!("DayOnly"));
+    let c = Comparison::read(&r, "Scarlet", combat::evidence(&r).as_ref()).unwrap();
+    assert!(c.cards[0].value.is_none() && c.cards[0].potential_total_percent.is_none());
+    r.insert("held_talents".into(), json!("TraitActive"));
+    assert_eq!(
+        Comparison::read(&r, "Scarlet", None).unwrap().cards[0].value,
+        Some(12.)
+    );
+}

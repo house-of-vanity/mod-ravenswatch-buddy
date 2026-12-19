@@ -1,4 +1,3 @@
-use super::review::text;
 use crate::coach::Row;
 use std::collections::HashMap;
 
@@ -86,10 +85,7 @@ impl Challenges {
         {
             self.difficulty = DIFFICULTIES.get(n as usize).copied();
         }
-        for id in text(row, "run_modifiers")
-            .split('|')
-            .filter(|id| !id.is_empty())
-        {
+        for id in crate::modifiers::ids(row) {
             if !self.modifiers.iter().any(|m| m.id == id)
                 && let Some(m) = MODIFIERS.iter().find(|m| m.id == id)
             {
