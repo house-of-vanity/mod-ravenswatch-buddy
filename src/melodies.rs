@@ -42,6 +42,24 @@ impl Melody {
         completed(row).any(|m| m == self)
     }
 
+    pub fn for_run(self, row: &Row) -> Info {
+        let mut info = self.info();
+        let m = crate::modifiers::Modifiers::read(row);
+        info.effect = match self {
+            Self::Galahad if m.no_feathers && (m.day || m.night) => {
+                "No Feathers · Check for healing before taking risks"
+            }
+            Self::Galahad if m.no_feathers => "Dawn and dusk healing · No Feathers this run",
+            Self::Galahad if m.day || m.night => "+1 Feather · Don’t count on a phase change",
+            Self::Galahad if m.disease => "+1 Feather · Healing at dawn and dusk",
+            Self::LongJohnSilver if m.fog => "Shadowy Fog hides the map",
+            Self::Lady if m.dry_fountains => "Double idol DMG · Fountains are empty",
+            Self::Hansel if m.explorer => "Damage bonus requires the boss to awaken",
+            _ => info.effect,
+        };
+        info
+    }
+
     pub fn info(self) -> Info {
         use Melody::*;
         let (name, notes, effect) = match self {

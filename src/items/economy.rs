@@ -174,7 +174,10 @@ pub(crate) fn sandman(row: &Row) -> Option<Advice> {
         (left.is_some(), score, Reverse(*cost))
     })?;
     let mut discount_first = None;
-    if !build.fragile && matches!(row.get("chapter").and_then(|v| v.as_u64()), Some(0 | 1)) {
+    if !build.fragile
+        && !build.late
+        && matches!(row.get("chapter").and_then(|v| v.as_u64()), Some(0 | 1))
+    {
         // A temporary buff can put a near-affordable set or upgrade out of reach.
         if best.1 <= cash
             && best.0.score < 80
@@ -430,6 +433,9 @@ mod tests {
         let (title, detail) = advice(&row).unwrap();
         assert_eq!(title, "Save for · Grandiose Shaping");
         assert!(detail.contains("20 more needed") && detail.contains("Raven Claw"));
+        row["run_modifiers"] = json!("OneChapter");
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Dream of Power");
+        row.as_object_mut().unwrap().remove("run_modifiers");
         row["hp"] = json!(20);
         assert_eq!(advice(&row).unwrap().0, "Sandman · Gingerbread Man");
         row["hp"] = json!(160);
@@ -492,6 +498,10 @@ mod tests {
         row["dream_shard_costs_modifier"] = json!(2);
         row["reduce_all_dream_shard_prices"] = json!(0.9);
         assert!(advice(&row).unwrap().1.contains("~90 shards"));
+        row["shards"] = json!(180);
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Sandman · Dreamcatcher");
+        assert!(detail.contains("~180 shards") && detail.contains("inflated"));
         row["run_modifiers"] = json!("DayOnly");
         assert!(advice(&row).is_none());
     }

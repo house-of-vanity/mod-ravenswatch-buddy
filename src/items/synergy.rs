@@ -37,7 +37,7 @@ impl Build<'_> {
             if let Some(size) = set_size(&item.rarity, self.lucky) {
                 eligible += 1;
                 target = Some(item.id.as_str());
-                if !self.uncertain_set_size && count == size - 1 {
+                if !self.uncertain_set_size && count == size - 1 && !self.coin_overlap(key) {
                     finishes += 1;
                 }
             }
@@ -399,10 +399,11 @@ impl Build<'_> {
             "Healing_Effect" if has("Curse_Life_On_Hit") => (82, "Boost Black Lotus lifesteal"),
             "Healing_Effect"
                 if has("Defense_Heal")
-                    || self
-                        .skills
-                        .iter()
-                        .any(|name| crate::heroes::heals_heroes(name)) =>
+                    || self.skills.iter().any(|name| {
+                        crate::heroes::heals_heroes(name)
+                            && (self.rules.healing(name)
+                                || (*name == "Adrenaline" && skill("Shapeshifter")))
+                    }) =>
             {
                 (80, "Boost healing from your abilities")
             }
@@ -484,7 +485,9 @@ impl Build<'_> {
             .and_then(|s| s.get(id))
             .and_then(|v| v.as_u64())
             .unwrap_or_default();
-        count.saturating_add(u64::from(self.has("All_Abilities_Gain_Charge")))
+        count.saturating_add(
+            u64::from(self.has("All_Abilities_Gain_Charge")) + u64::from(self.rules.hyperactive),
+        )
     }
 
     pub(super) fn conflict(&self, id: &str) -> Option<(u8, &'static str)> {
@@ -501,7 +504,8 @@ impl Build<'_> {
                 if self.piper_field_only
                     && self.has("Secondary_Gain_Charge")
                     && !self.has("Primary_Gain_Charge")
-                    && !self.has("All_Abilities_Gain_Charge") =>
+                    && !self.has("All_Abilities_Gain_Charge")
+                    && !self.rules.hyperactive =>
             {
                 (15, "Lose field charges without direct Special DMG")
             }
