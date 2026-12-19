@@ -24,7 +24,9 @@ Run the new installer again to update. To uninstall, remove Buddy's wrapper and 
 
 The overlay appears above the minimap during gameplay. Buddy reads icons from the installed game. Recommendations are experimental, especially in co-op. The panel shows up to three damage sources during play and all eight on the results screen.
 
-## Install on Windows x64 (experimental)
+## Install on Windows x64
+
+**Experimental.** Live gameplay verification is still in progress.
 
 1. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) (RSMM) to set up a profile, then close both. The viewer works on its own.
 2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe` from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) or [build it locally](packaging/windows/README.md#build-and-test). Choose the viewer (default), overlay or both. Setup runs as the current user and includes its own Python runtime for the overlay.
@@ -35,7 +37,7 @@ The Windows launcher uses standard telemetry and leaves Steam launch options alo
 
 Setup looks in Steam libraries and `%APPDATA%\rsmm\mods\profiles`. For custom paths set `RW_BUDDY_GAME_DIR`, `RSMM_MODS_DIR` and `RSMM_CLI` (absolute path to `rsmm.exe`). For unattended installation use `/VERYSILENT /COMPONENTS="viewer,overlay" /GAME="..." /PROFILE="..."` with the game and active profile folders.
 
-Run Setup again to update or to restore files after a vanilla launch. To remove the overlay or switch profiles, close the game and RSMM and uninstall Buddy in **Settings → Apps** first. Keep RSMM available for removal. Saves, recordings, mod settings and the shared loader stay in place. Save restoration requires Linux.
+Run Setup again to update or to restore files after a vanilla launch. To remove the overlay or switch profiles, close the game and RSMM and uninstall Buddy in **Settings → Apps** first. If the game, profile or RSMM is missing, you can remove just the application and shortcuts. The mod may remain active until you remove it in RSMM. Saves, recordings, mod settings and the shared loader stay in place. Save restoration requires Linux.
 
 RSMM can disable public matchmaking while gameplay mods are active. See the [Windows build and troubleshooting notes](packaging/windows/README.md) for version checks, launch logs and instructions for testing on a current game build.
 
@@ -43,7 +45,7 @@ RSMM can disable public matchmaking while gameplay mods are active. See the [Win
 
 - **Linux** — Open **Ravenswatch Buddy** from the applications menu or run `ravenswatch-buddy` directly.
 - **Mac with Apple silicon** — Open the DMG from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), drag **Ravenswatch Buddy** into **Applications**, then eject the disk image. The app is ad-hoc signed and has not been notarized.
-- **Windows x64** — Open **Ravenswatch Buddy** from Start after [installing the viewer](#install-on-windows-x64). The default library is `%LOCALAPPDATA%\ravenswatch-overlay`.
+- **Windows x64** — Open **Ravenswatch Buddy** from Start after [installing the viewer](#install-on-windows-x64). The default library is `%LOCALAPPDATA%\ravenswatch-overlay`. With both components installed, the viewer reads icons from the game folder you selected.
 
 The viewer can open existing libraries without the game or mod. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
 

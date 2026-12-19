@@ -30,6 +30,10 @@
 
 ### Fixed
 
+- **Installer** — Windows can remove the application and shortcuts if the original game, RSMM profile or CLI is missing. Buddy asks before leaving the mod in place.
+- **Desktop** — The Windows viewer loads game icons from the folder selected during overlay setup.
+- **In-game** — Windows records observed offer replacements and Star changes without requiring the experimental reroll cost probe.
+
 - **Desktop + In-game** — Show level 10 Ultimate upgrades in offer order when the game mixes named and numbered IDs. Pied Piper no longer shows regular Virtuoso targets during upgrade selection.
 - **Desktop + In-game** — Read party size and shard price modifiers from the scene. Solo locked chests can qualify for double rewards again, and the Chronicle distinguishes a party member going down from a solo down. Record shield amounts alongside the original status.
 - **Desktop + In-game** — Recognize known Transfiguration forms from hero templates while waiting for the talent list. Existing inventory checks still apply.
