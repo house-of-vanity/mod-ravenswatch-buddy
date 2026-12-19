@@ -142,7 +142,7 @@ impl Source {
 
     pub fn art_ready(&self) -> bool {
         self.root.join(".art/asset_map.json").is_file()
-            && self.root.join(".art/controls-v1").is_file()
+            && self.root.join(".art/challenges-v1").is_file()
     }
 
     pub fn art(&self) -> Result<PathBuf> {
@@ -223,7 +223,7 @@ impl Source {
             }
         }
         library::atomic(&map_file, &serde_json::to_vec(&files)?)?;
-        library::atomic(&root.join("controls-v1"), b"1")?;
+        library::atomic(&root.join("challenges-v1"), b"1")?;
         Ok(root)
     }
     pub fn compact_cache(&self) -> Result<()> {

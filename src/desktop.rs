@@ -1,3 +1,4 @@
+pub(crate) mod challenges;
 mod input;
 mod review;
 mod source;
@@ -20,6 +21,22 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+// Windowed Linux applies viewer_zoom (1.05 at this width).
+const INITIAL_SIZE: egui::Vec2 = egui::vec2(
+    1260.,
+    if cfg!(target_os = "linux") {
+        882.
+    } else {
+        864.
+    },
+);
+const MIN_SIZE: egui::Vec2 = egui::vec2(760., 520.);
+
+fn fit_window(size: egui::Vec2, screen: egui::Vec2) -> egui::Vec2 {
+    // Reserve room for the title bar and desktop panels on the launch display.
+    size.min((screen - egui::vec2(20., 80.)).max(MIN_SIZE))
+}
 
 pub fn open(value: Option<String>, check: bool) -> Result<()> {
     let preference = library::root()?.join("desktop-source");
@@ -64,8 +81,8 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(eframe::icon_data::from_png_bytes(icon)?)
-            .with_inner_size([1260., 800.])
-            .with_min_inner_size([760., 520.])
+            .with_inner_size(INITIAL_SIZE)
+            .with_min_inner_size(MIN_SIZE)
             .with_fullscreen(game_mode),
         renderer: eframe::Renderer::Glow,
         run_and_return: false,
@@ -220,13 +237,12 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                         .is_some()
                     && !vault::running(&src.root).unwrap_or(true);
                 let _ = reply.send(Reply::Library(records, settings, ready));
-                if load_art {
+                if load_art
+                    && let Ok(path) = src.art()
+                    && let Ok(icons) = crate::hud::icons::Icons::load(&path)
+                {
                     attempted_art = true;
-                    if let Ok(path) = src.art()
-                        && let Ok(icons) = crate::hud::icons::Icons::load(&path)
-                    {
-                        let _ = reply.send(Reply::Artwork(Box::new(icons)));
-                    }
+                    let _ = reply.send(Reply::Artwork(Box::new(icons)));
                 }
                 Ok(())
             };
@@ -305,6 +321,7 @@ struct App {
     ready: bool,
     tab: Tab,
     selected: Option<(String, u64)>,
+    challenge_focus: Option<Instant>,
     cursor: u64,
     player: usize,
     search: String,
@@ -356,6 +373,7 @@ impl App {
             ready: false,
             tab: Tab::Runs,
             selected: None,
+            challenge_focus: None,
             cursor: 0,
             player: 0,
             search: String::new(),
@@ -426,6 +444,7 @@ impl App {
         }
     }
     fn select(&mut self, run: &Run) {
+        self.challenge_focus = None;
         self.selected = Some((run.id.clone(), run.offset));
         self.cursor = run.end();
         self.follow = true;
@@ -498,6 +517,20 @@ fn apply_viewer_zoom(ctx: &egui::Context, game_mode: bool) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if !self.game_mode
+            && ctx.cumulative_frame_nr() == 0
+            && let Some(screen) = ctx.input(|i| {
+                let v = i.viewport();
+                v.monitor_size
+                    .filter(|_| v.fullscreen != Some(true) && v.maximized != Some(true))
+            })
+        {
+            let size = ctx.content_rect().size();
+            let fitted = fit_window(size, screen);
+            if fitted != size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(fitted));
+            }
+        }
         if cfg!(target_os = "linux") {
             apply_viewer_zoom(ctx, self.game_mode);
         }
@@ -530,6 +563,26 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_window_leaves_room_for_the_footer_and_desktop() {
+        let large = fit_window(INITIAL_SIZE, egui::vec2(1512., 982.));
+        assert_eq!(large, INITIAL_SIZE);
+        let zoom = if cfg!(target_os = "linux") {
+            viewer_zoom(large)
+        } else {
+            1.
+        };
+        assert!(large.y / zoom >= 840.);
+        assert_eq!(
+            fit_window(INITIAL_SIZE, egui::vec2(1280., 800.)),
+            egui::vec2(1260., 720.)
+        );
+        assert_eq!(
+            fit_window(INITIAL_SIZE, egui::vec2(1024., 600.)),
+            egui::vec2(1004., 520.)
+        );
+    }
 
     #[test]
     fn handheld_zoom_retains_room_for_the_build_and_chronicle() {

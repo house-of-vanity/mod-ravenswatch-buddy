@@ -130,6 +130,7 @@ pub struct Mark {
 }
 #[derive(Clone)]
 pub struct Run {
+    pub challenges: super::challenges::Challenges,
     pub id: String,
     pub parts: Vec<String>,
     pub file: PathBuf,
@@ -161,6 +162,7 @@ impl Run {
     fn observe(&mut self, frame: Frame) {
         let ms = frame.ms;
         let r = &frame.party[0];
+        self.challenges.observe(r);
         let last = self.frames.last();
         let old = last.map(|f| &f.party[0]);
         let mut changes = Vec::new();
@@ -300,6 +302,7 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
             k.as_str(),
             "chapter"
                 | "game_difficulty"
+                | "run_modifiers"
                 | "level"
                 | "hero_rank"
                 | "hp"
@@ -393,6 +396,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             .to_string()
     };
     let base = |offset| Run {
+        challenges: Default::default(),
         id: id.clone(),
         parts: vec![id.clone()],
         file: path.to_owned(),
@@ -667,6 +671,32 @@ mod tests {
             .join("\n");
         std::fs::write(tmp.0.join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
+    }
+
+    #[test]
+    fn run_badges_keep_observed_settings_across_partial_samples() {
+        let old = timed(&[
+            (0, json!({"game_difficulty":-1, "free_reroll":1})),
+            (1000, json!({"game_difficulty":4,"run_modifiers":"unknown"})),
+        ]);
+        assert!(old.challenges.difficulty.is_none() && old.challenges.modifiers.is_empty());
+        let run = timed(&[
+            (
+                0,
+                json!({"game_difficulty":0.0, "run_modifiers":"OneFreeReroll|NoMinimap"}),
+            ),
+            (1000, json!({"run_modifiers":"NoMinimap|DayOnly|Unknown"})),
+            (2000, json!({})),
+        ]);
+        assert_eq!(run.challenges.difficulty, Some("Adventure"));
+        assert_eq!(
+            run.challenges
+                .modifiers
+                .iter()
+                .map(|m| m.name)
+                .collect::<Vec<_>>(),
+            ["Rain of Stars", "Shadowy Fog", "Eternal Sun"]
+        );
     }
 
     #[test]

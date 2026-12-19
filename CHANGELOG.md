@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Desktop + In-game** — Run History shows difficulty and modifier badges beside each run when recorded. Hover over the badges or browse with the D-pad to see modifier effects.
 - **Desktop** — A portable Windows x64 ZIP lets you browse runs and saves without installing Buddy. Move the folder to take your library, preferences and favorites with you.
 - **Desktop + In-game** — At Sandman, Buddy compares confirmed unsold items against your Dream Shards. It shows the estimated price and remaining balance, or how much more to save. Run History shows the available stock and advice for supported recordings.
 - **In-game** — Weigh Chapter of Dreams against your purchasing power and Aladdin’s Dream Wish cost. Golden Egg estimates use observed Sandman spending in the current chapter.
@@ -25,6 +26,7 @@
 
 ### Changed
 
+- **Desktop** — Buddy opens a little taller on larger displays to give the footer more padding.
 - **Installer** — On a fresh interactive Windows installation, Setup preselects Desktop Buddy and the overlay when it detects the RSMM CLI. Otherwise it selects Desktop Buddy alone.
 - **Installer** — Releases include a single `SHA256SUMS` file covering all four downloads.
 - **In-game** — Talent recommendations across all 13 heroes now weigh rarity and recent enemy damage. When enough data is available, the overlay estimates how much a talent could increase total damage and explains when its effect applies.

@@ -55,6 +55,12 @@ assert(not row.item_count and row.item_registrations == 3)
 assert(row.item_registrations_flagged == 1 and row.item_registrations_unknown == 1)
 handlers["run:start"]()
 assert(not collector.sample().item_registrations)
+scene.gamemodifier_night_only = 1
+collector.refresh_records()
+assert(collector.sample().run_modifiers == "NightOnly")
+handlers["run:end"]()
+assert(not collector.sample().run_modifiers)
+scene.gamemodifier_night_only = nil
 
 package.loaded.rsmm.stat.keys = {crit_chance_secondary=true, cooldown_reduction_secondary=true}
 stats.cooldown_reduction_secondary = 0.75

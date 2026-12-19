@@ -103,6 +103,8 @@ impl Icons {
 pub(crate) fn catalog() -> HashMap<String, String> {
     let mut art: HashMap<String, String> =
         serde_json::from_str(include_str!("../../data/icons.json")).expect("embedded icon paths");
+    #[cfg(feature = "desktop")]
+    crate::desktop::challenges::add_icons(&mut art);
     for (key, file) in [
         ("@ButtonsPC", "Controls/ButtonControlsPcMouseKeyboard"),
         ("@ButtonsPS4", "Controls/ButtonControlsPs4"),
@@ -164,18 +166,15 @@ fn decode(data: &[u8]) -> Option<RgbaImage> {
         return None;
     }
     let (w, h, format) = (word(137)?, word(141)?, word(149)?);
-    let stride = match (w, h, format) {
-        (114, 114, 0) => 4,   // Uncompressed HUD frames.
-        (1024, 512, 5) => 16, // Controller sheets.
-        (40 | 128 | 132 | 164 | 192 | 232 | 256 | 384, _, 4 | 5) if w == h => {
-            if format == 4 {
-                8
-            } else {
-                16
+    let stride =
+        match (w, h, format) {
+            (114, 114, 0) => 4,   // Uncompressed HUD frames.
+            (1024, 512, 5) => 16, // Controller sheets.
+            (40 | 100 | 128 | 132 | 164 | 192 | 232 | 256 | 384, _, 4 | 5) if w == h => {
+                if format == 4 { 8 } else { 16 }
             }
-        }
-        _ => return None,
-    };
+            _ => return None,
+        };
     let size = if format == 0 {
         (w * h * 4) as usize
     } else {
@@ -264,6 +263,7 @@ mod tests {
         for (format, stride, w) in [
             (4u32, 8, 128u32),
             (5, 16, 40),
+            (5, 16, 100),
             (4, 8, 384),
             (5, 16, 128),
             (5, 16, 132),
