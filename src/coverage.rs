@@ -14,6 +14,7 @@ struct Window {
     outcome: String,
     finished: bool,
     stars: Option<u64>,
+    hero: Option<&'static heroes::Hero>,
     cards: Vec<String>,
     repeated: bool,
     cached: bool,
@@ -24,8 +25,10 @@ struct Window {
     grants: BTreeMap<u64, String>,
 }
 
-fn skill_key(id: &str, tier: u64) -> String {
-    format!("{}@{tier}", id.replace(' ', ""))
+fn skill_key(hero: Option<&heroes::Hero>, id: &str, tier: u64) -> String {
+    // The preview may use a named controller and the confirmation a numbered one.
+    let name = hero.and_then(|h| h.talent_name(id)).unwrap_or(id);
+    format!("{}@{tier}", name.replace(' ', ""))
 }
 
 impl Window {
@@ -92,6 +95,7 @@ impl Window {
                 "pool only"
             }
             "talent" => {
+                self.hero = heroes::identify(row);
                 let key = if row.contains_key("candidate_count") {
                     "candidate"
                 } else {
@@ -110,7 +114,7 @@ impl Window {
                             && (tier < 4 || text("talent_stage") == Some("ultimate"))
                         {
                             named &= heroes::display(row, id).is_some();
-                            cards.push(skill_key(id, tier));
+                            cards.push(skill_key(self.hero, id, tier));
                         }
                     }
                 }
@@ -225,7 +229,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                         }
                     };
                     w.proposals
-                        .push(skill_key(text("skill_name").unwrap_or("?"), tier));
+                        .push(skill_key(w.hero, text("skill_name").unwrap_or("?"), tier));
                 }
                 Some("object_proposed") => {
                     w.finished = true;
@@ -412,6 +416,18 @@ mod tests {
         ]);
         assert!(s.contains("3 menu openings") && s.contains("single offer: 1"));
         assert!(s.contains("pool only: 1") && s.contains("no earlier sample: 1"));
+    }
+
+    #[test]
+    fn numbered_upgrade_aliases_match_only_at_the_observed_rarity() {
+        let open = json!({"selection_serial":3,"selection_kind":"talent","hero_name":"Pied Piper",
+            "candidate_count":1,"candidate_1":"Skill Controller Ultimate 2 Explosion","candidate_tier_1":1});
+        let mut result = json!({"choice_1_serial":4,"choice_1_screen_serial":3,
+            "choice_1_event":"skill_proposed","choice_1_skill_name":"SkillControllerUltimate2Upgrade1",
+            "choice_1_skill_rarity":"Rare","choice_1_skill_count":1});
+        assert!(report(&[open.clone(), result.clone()]).contains("proposals: match"));
+        result["choice_1_skill_rarity"] = json!("Common");
+        assert!(report(&[open, result]).contains("different cards or tiers"));
     }
 
     #[test]
