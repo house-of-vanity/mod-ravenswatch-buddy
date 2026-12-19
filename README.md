@@ -26,10 +26,18 @@ The overlay appears above the minimap during gameplay. Buddy reads icons from th
 
 ## Install on Windows x64
 
-**Experimental.** Live gameplay verification is still in progress.
+**Experimental.** Both Windows downloads are unsigned. Live gameplay verification is still in progress. [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) include one `SHA256SUMS` file for all downloads.
+
+### Portable Desktop Buddy
+
+Extract `ravenswatch-buddy-desktop-<version>-windows-x86_64.zip` to a writable folder. Keep `Buddy.portable.txt` beside `ravenswatch-buddy.exe` and open the EXE. No setup, game, Python or RSMM is required.
+
+Copy recordings into `Data\recordings` and click **Refresh**, or use **Add server**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. SSH credentials stay on the PC. For in-game suggestions and recording, use Setup.
+
+### Windows Setup
 
 1. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) (RSMM) to set up a profile, then close both. The viewer works on its own.
-2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe` from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) or [build it locally](packaging/windows/README.md#build-and-test). Choose the viewer (default), overlay or both. Setup runs as the current user and includes its own Python runtime for the overlay.
+2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe`. Choose Desktop Buddy, the overlay or both. On a fresh interactive install, Setup selects both when it detects the RSMM CLI and Desktop Buddy alone otherwise. Setup runs as the current user and includes a private Python runtime for the overlay.
 3. Confirm the game folder and **active RSMM profile**. Setup applies all enabled mods in that profile and checks the shared loader. If RSMM's local data is out of date, Setup asks RSMM for an update matching your game. If no match is available, install just the viewer or update the game and RSMM before retrying.
 4. Open **Ravenswatch with Buddy** from Start to play and record. The shortcut launches the game or attaches to a running copy that already has the mod loaded. Use windowed or borderless mode. The panel hides when you switch away and the recorder stops when the game closes.
 
@@ -77,4 +85,4 @@ Use stable Rust, Python 3 and a C compiler. Run `bash package.sh` on x86-64 Linu
 
 On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and overlay. The script verifies pinned Inno Setup and embedded Python downloads. Follow the [Windows test instructions](packaging/windows/README.md#build-and-test) to exercise Setup, capture a sample run and check the mod against RSMM.
 
-All builds write the package and SHA-256 checksum to `target/`. Run `ravenswatch-buddy --help` for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.
+Local builds write packages and SHA-256 checksums to `target/`. Windows builds produce both Setup and the portable ZIP. Run `ravenswatch-buddy --help` on an installed copy for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.

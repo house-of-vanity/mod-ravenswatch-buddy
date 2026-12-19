@@ -17,16 +17,17 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 DisableReadyPage=no
+AlwaysShowComponentsList=yes
 
 [Types]
-Name: "viewer"; Description: "Desktop viewer only"
-Name: "both"; Description: "Desktop viewer and in-game overlay"
+Name: "viewer"; Description: "Desktop Buddy only"
+Name: "both"; Description: "Desktop Buddy and in-game overlay"
 Name: "overlay"; Description: "In-game overlay and recording only"
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
-Name: "viewer"; Description: "Desktop run viewer"; Types: viewer both
-Name: "overlay"; Description: "In-game overlay and automatic recording (requires RSMM)"; Types: overlay both
+Name: "viewer"; Description: "Desktop Buddy - browse local or remote runs and saves"; Types: viewer both
+Name: "overlay"; Description: "Overlay - get suggestions and record runs (requires RSMM)"; Types: overlay both
 
 [Files]
 Source: "..\..\target\python-3.14.4\*"; DestDir: "{app}\overlay"; Components: overlay; Flags: ignoreversion; Excludes: "*.cat"
@@ -78,8 +79,30 @@ begin
   end;
 end;
 
+function RecommendOverlay: Boolean;
+var
+  Cli: String;
+begin
+  Result := False;
+  if WizardSilent or
+     RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{AD860892-56E4-4382-BCED-86E0A72A158D}_is1') or
+     (ExpandConstant('{param:TYPE}') <> '') or
+     (ExpandConstant('{param:COMPONENTS}') <> '') or
+     (ExpandConstant('{param:LOADINF}') <> '') then exit;
+  Cli := GetEnv('RSMM_CLI');
+  if Cli <> '' then
+    Result := FileExists(Cli) and (Lowercase(ExtractFileExt(Cli)) = '.exe')
+  else
+    Result := FileExists(ExpandConstant('{localappdata}\dev.rsmm.desktop\cli\current\rsmm.exe')) or
+              FileExists(ExpandConstant('{localappdata}\Ravenswatch Mod Manager\rsmm.exe'));
+end;
+
 procedure InitializeWizard;
 begin
+  if RecommendOverlay then begin
+    WizardSelectComponents('viewer,overlay');
+    WizardForm.TypesCombo.ItemIndex := 1;  { both }
+  end;
   Paths := CreateInputDirPage(wpSelectComponents, 'Set up the in-game overlay',
     'Close the game and Ravenswatch Mod Manager (RSMM) before installing.',
     'Select the active RSMM profile. Setup applies all enabled mods and may install the shared loader and matching game data.',
