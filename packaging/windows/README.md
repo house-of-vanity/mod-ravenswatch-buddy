@@ -42,7 +42,7 @@ The [desktop app](https://github.com/Ravenswatch-Modding/RavenswatchModManager/r
 - Setup honors `RSMM_CLI` first, then checks the desktop app's updated CLI and finally `%LOCALAPPDATA%\Ravenswatch Mod Manager\rsmm.exe`. Select the active profile explicitly when there are several. Keep the game and manager closed during installation and removal.
 - Setup runs Doctor against the selected executable. If the local patterns are stale or missing, it calls `update-data --check --json` and only requests an update when `exe_match` is true. It checks again after loader installation. A mismatch stops overlay installation before import. No game hash is hardcoded.
 - RSMM can report a successful Doctor result with a missing or outdated loader. Setup also checks the individual loader codes, runtime files, enabled mod and hero capture flag. RSMM's shared loader and game data remain after uninstall.
-- The Windows ZIP uses standard telemetry. RSMM reserves the pointer toolkit used by the experimental marker trace, reroll probe and Sandman slot modules for its SDK. The Windows build packages their inactive interfaces and leaves the Linux payload unchanged. Setup does not enable raw native access or edit Steam launch options.
+- The Windows ZIP uses standard telemetry. RSMM reserves the pointer toolkit used by the experimental marker trace, reroll cost probe and Sandman slot modules for its SDK. The Windows build packages their inactive interfaces. It still records offer replacements and Star changes when the cards are identifiable. Linux retains all three probes. Setup does not enable raw native access or edit Steam launch options.
 
 ## Verify a live game
 
