@@ -1,4 +1,5 @@
 mod build;
+mod challenges;
 mod commands;
 use super::{
     App, Request, Tab,
@@ -426,6 +427,16 @@ impl App {
                 if !self.matches(&list[index]) {
                     self.select(&list[index]);
                 }
+                if self.tab == Tab::Runs && (input.action || input.row != 0) {
+                    self.challenge_focus = Some(Instant::now() + std::time::Duration::from_secs(4));
+                } else if input.back
+                    || input.step != 0
+                    || input.accept
+                    || input.inspect != [0, 0]
+                    || self.controls.device == super::input::Device::Mouse
+                {
+                    self.challenge_focus = None;
+                }
                 pick = Some(list[index].clone());
                 ScrollArea::vertical()
                     .id_salt(("entries", self.tab == Tab::Runs))
@@ -480,30 +491,15 @@ impl App {
                                     if chosen { GOLD } else { DUST },
                                 );
                             }
-                            let at = rect.min + vec2(53., 9.);
-                            p.text(
-                                at,
-                                Align2::LEFT_TOP,
-                                outcome(r),
-                                face(18.),
-                                if chosen { GOLD } else { PAPER },
-                            );
                             if star {
                                 p.text(
-                                    rect.right_top() + vec2(-10., 10.),
+                                    rect.right_top() + vec2(-5., 8.),
                                     Align2::RIGHT_TOP,
                                     "★",
                                     FontId::proportional(14.),
                                     GOLD,
                                 );
                             }
-                            p.text(
-                                at + vec2(0., 25.),
-                                Align2::LEFT_TOP,
-                                r.when.format("%b %d   ·   %H:%M").to_string(),
-                                FontId::proportional(12.),
-                                DUST,
-                            );
                             let label = if r.save.is_none() {
                                 format!(
                                     "{}   ·   {}{}",
@@ -528,13 +524,10 @@ impl App {
                             } else {
                                 "Recovery".to_string()
                             };
-                            p.text(
-                                at + vec2(0., 43.),
-                                Align2::LEFT_TOP,
-                                label,
-                                FontId::proportional(12.),
-                                result_color(&r.result),
-                            );
+                            challenges::row_text(p, rect, r, star, chosen, label);
+                            if r.save.is_none() {
+                                self.run_badges(ui, &response, &r.challenges, chosen);
+                            }
                             if response.clicked() {
                                 self.select(r);
                                 pick = Some(r.clone());
@@ -691,7 +684,12 @@ impl App {
                 [img.width() as usize, img.height() as usize],
                 img.as_raw(),
             );
-            let texture = ui.ctx().load_texture(&key, pixels, TextureOptions::LINEAR);
+            let options = if hero == "@Challenge" {
+                TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear))
+            } else {
+                TextureOptions::LINEAR
+            };
+            let texture = ui.ctx().load_texture(&key, pixels, options);
             self.textures.insert(key.clone(), texture);
         }
         key

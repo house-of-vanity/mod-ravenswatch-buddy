@@ -1,3 +1,4 @@
+pub(crate) mod challenges;
 mod input;
 mod review;
 mod source;
@@ -220,13 +221,12 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                         .is_some()
                     && !vault::running(&src.root).unwrap_or(true);
                 let _ = reply.send(Reply::Library(records, settings, ready));
-                if load_art {
+                if load_art
+                    && let Ok(path) = src.art()
+                    && let Ok(icons) = crate::hud::icons::Icons::load(&path)
+                {
                     attempted_art = true;
-                    if let Ok(path) = src.art()
-                        && let Ok(icons) = crate::hud::icons::Icons::load(&path)
-                    {
-                        let _ = reply.send(Reply::Artwork(Box::new(icons)));
-                    }
+                    let _ = reply.send(Reply::Artwork(Box::new(icons)));
                 }
                 Ok(())
             };
@@ -305,6 +305,7 @@ struct App {
     ready: bool,
     tab: Tab,
     selected: Option<(String, u64)>,
+    challenge_focus: Option<Instant>,
     cursor: u64,
     player: usize,
     search: String,
@@ -356,6 +357,7 @@ impl App {
             ready: false,
             tab: Tab::Runs,
             selected: None,
+            challenge_focus: None,
             cursor: 0,
             player: 0,
             search: String::new(),
@@ -426,6 +428,7 @@ impl App {
         }
     }
     fn select(&mut self, run: &Run) {
+        self.challenge_focus = None;
         self.selected = Some((run.id.clone(), run.offset));
         self.cursor = run.end();
         self.follow = true;
