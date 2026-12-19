@@ -162,11 +162,22 @@ timers.publish()
 assert(row.hero_controllers:find("Skill_Defense_Reload",1,true))
 assert(row.held_talents == "Skill Controller Attack Controller Burst")
 
+-- A rarity change can arrive without a separate skill or purchase event.
+observed, held_tier = nil, 2
+observe_tier(nil, 99, held_tier)
+assert(not observed)
+timers[2]()
+timers.publish()
+assert(row.talent_tiers == "Skill Controller Attack Controller Burst=2")
+observe_tier(nil, 99, held_tier)
+timers[2]()
+assert(scans == 2)
+
 -- A projectile replaces the SDK actor between the roster scan and the roll.
 actor, maximum = 7, nil
 handlers["skill_selected"]({seq=35})
 timers[2]()
-assert(scans == 1)
+assert(scans == 2)
 handlers["ui:open"]({class="SelectionMenu",flow="talent"})
 observe_tier(nil, 101, 0)
 observe_tier(nil, 102, 1)
