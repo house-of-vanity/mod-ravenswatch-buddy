@@ -261,6 +261,55 @@ fn describe(row: &coach::Row) -> Option<String> {
     Some(parts.join("  "))
 }
 
+// Older collectors sometimes published the previous cards after charging Stars.
+#[derive(Default)]
+pub(crate) struct RecordedRoll {
+    serial: Option<u64>,
+    stars: Option<u64>,
+    cards: Vec<String>,
+    waiting: bool,
+}
+
+impl RecordedRoll {
+    pub(crate) fn observe(&mut self, row: &mut coach::Row) {
+        let serial = row.get("selection_serial").and_then(Value::as_u64);
+        if serial.is_none() || !crate::item_coach::item_menu(row) {
+            *self = Self::default();
+            return;
+        }
+        if self.serial != serial {
+            *self = Self {
+                serial,
+                ..Self::default()
+            };
+        }
+        if let Some(stars) = row.get("rerolls").and_then(Value::as_u64) {
+            self.waiting |= !self.cards.is_empty() && self.stars.is_some_and(|n| stars < n);
+            self.stars = Some(stars);
+        }
+        let pending =
+            row.get("stock_probe_status").and_then(Value::as_str) == Some("awaiting_reroll");
+        if !pending
+            && let Some(cards) = crate::item_coach::verified_ids(row)
+            && (!self.waiting || (cards.len() == self.cards.len() && cards != self.cards))
+        {
+            self.cards = cards;
+            self.waiting = false;
+        }
+        if pending || self.waiting {
+            for key in [
+                "stock_probe",
+                "stock_labels",
+                "stock_sources",
+                "stock_runtime",
+            ] {
+                row.remove(key);
+            }
+            row.insert("stock_probe_status".into(), "awaiting_reroll".into());
+        }
+    }
+}
+
 pub fn run(
     input: impl BufRead,
     mut out: impl Write,
@@ -271,10 +320,12 @@ pub fn run(
     let mut start = None;
     let mut matched = false;
     let mut player = crate::heroes::Player::default();
+    let mut roll = RecordedRoll::default();
     for event in events(input) {
         let mut event = event?;
         if let Snapshot::Fresh(row) = &mut event.snapshot {
             player.observe(row);
+            roll.observe(row);
             if let Some(saved) = checkpoint {
                 if row.get("grant_history").and_then(Value::as_str) == Some("partial") {
                     let matches = *start.get_or_insert_with(|| saved.matches_opening(row));
@@ -293,6 +344,7 @@ pub fn run(
             player.gap(&event.snapshot);
             if matches!(event.snapshot, Snapshot::Inactive) {
                 start = None;
+                roll = RecordedRoll::default();
             }
         }
         let current = match &event.snapshot {
@@ -329,6 +381,36 @@ pub fn run(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn paid_roll_waits_for_a_complete_replacement_in_the_same_menu() {
+        let mut roll = RecordedRoll::default();
+        let mut sample = |stars: u64, probe: &str, sources: &str, serial: u64| {
+            let mut row = json!({"selection_kind":"item_or_reward","selection_serial":serial,
+                "selection_screen":"SelectionMenu","item_menu":1,"stock_sources":sources,
+                "stock_probe":probe,"stock_labels":"1|2","rerolls":stars});
+            roll.observe(row.as_object_mut().unwrap());
+            row
+        };
+        let pair = "owner_resource|owner_resource";
+        assert_eq!(sample(3, "a|b", pair, 4)["stock_probe"], "a|b");
+        let stale = sample(1, "a|b", pair, 4);
+        assert!(stale.get("stock_probe").is_none() && stale.get("stock_labels").is_none());
+        assert_eq!(stale["stock_probe_status"], "awaiting_reroll");
+        assert!(
+            sample(1, "c", "owner_resource", 4)
+                .get("stock_probe")
+                .is_none()
+        );
+        assert!(sample(1, "a|b", pair, 4).get("stock_probe").is_none());
+        assert_eq!(sample(1, "c|d", pair, 4)["stock_probe"], "c|d");
+        assert_eq!(sample(1, "e|f", pair, 4)["stock_probe"], "e|f");
+        assert_eq!(sample(0, "g|h", pair, 4)["stock_probe"], "g|h");
+        assert_eq!(sample(2, "g|h", pair, 5)["stock_probe"], "g|h");
+        assert!(sample(1, "g|h", pair, 5).get("stock_probe").is_none());
+        assert_eq!(sample(1, "g|h", pair, 6)["stock_probe"], "g|h");
+    }
+
     #[test]
     fn juliet_starter_restrictions() {
         let mut row = serde_json::json!({"hero_name":"Juliet","hero_rank":4,"candidate_count":4,
