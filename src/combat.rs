@@ -5,6 +5,10 @@ pub(crate) const KINDS: [&str; 8] = [
     "attack", "power", "special", "defense", "trait", "ultimate", "dash", "other",
 ];
 
+// RSMM reports bonuses on top of these hero-wide base values.
+pub(crate) const BASE_CRIT_CHANCE: f64 = 0.05;
+pub(crate) const BASE_CRIT_DAMAGE: f64 = 0.50;
+
 const WINDOW: u64 = 100;
 const MIN_HITS: u64 = 40;
 const MIN_DAMAGE: f64 = 1000.;

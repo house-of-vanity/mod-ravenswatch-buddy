@@ -1,6 +1,7 @@
 mod build;
 mod challenges;
 mod commands;
+mod stats;
 use super::{
     App, Request, Tab,
     input::Input,
@@ -814,7 +815,7 @@ impl App {
                         return;
                     }
                     if self.player == 0 {
-                        stats(ui, row);
+                        stats::show(ui, row);
                         if !frame.offers.is_empty() {
                             paper(ui.ctx()).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -834,7 +835,7 @@ impl App {
                         self.damage(ui, row);
                         return;
                     } else {
-                        stats(ui, row);
+                        stats::show(ui, row);
                     }
                     self.damage(ui, row);
                     self.build(ui, row, input);
@@ -943,59 +944,6 @@ fn chronicle_stops_growing_on_wide_windows() {
     }
 }
 
-fn stats(ui: &mut Ui, row: &Row) {
-    let mut list = Vec::new();
-    if let Some(n) = num(row, "chapter") {
-        list.push((
-            "Chapter",
-            if n == 3 {
-                "Epilogue".into()
-            } else {
-                n.saturating_add(1).to_string()
-            },
-        ));
-    }
-    for (field, key) in [
-        ("level", "Level"),
-        ("hero_rank", "Rank"),
-        ("hp", "Health"),
-        ("armor", "Armor"),
-        ("shards", "Shards"),
-        ("rerolls", "Stars"),
-        ("revives", "Feathers"),
-    ] {
-        if let Some(n) = row.get(field).and_then(Value::as_f64) {
-            if n < 0. && matches!(field, "rerolls" | "revives" | "shards") {
-                continue;
-            }
-            let value = if field == "hp"
-                && let Some(max) = row.get("max_hp").and_then(Value::as_f64)
-            {
-                format!("{n:.0}/{max:.0}")
-            } else {
-                format!("{n:.0}")
-            };
-            list.push((key, value));
-        }
-    }
-    let columns = if ui.available_width() < 550. {
-        4
-    } else {
-        list.len().max(1)
-    };
-    for chunk in list.chunks(columns) {
-        ui.columns(chunk.len(), |cols| {
-            for (ui, (key, value)) in cols.iter_mut().zip(chunk) {
-                ui.vertical_centered(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.;
-                    ui.label(small(*key));
-                    ui.label(title(value, 18.).color(if *key == "Health" { MINT } else { PAPER }));
-                });
-            }
-        });
-    }
-    ui.add_space(4.);
-}
 fn server_row(
     ui: &mut Ui,
     host: &str,

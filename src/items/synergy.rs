@@ -113,8 +113,8 @@ impl Build<'_> {
             return None;
         }
         let bonus = |key| self.row.get(key)?.as_f64().filter(|v| *v >= 0.);
-        let global = 0.05 + bonus("crit_chance")?;
-        let extra = 0.50 + bonus("crit_damage")?;
+        let global = crate::combat::BASE_CRIT_CHANCE + bonus("crit_chance")?;
+        let extra = crate::combat::BASE_CRIT_DAMAGE + bonus("crit_damage")?;
         let mut chance = global;
         let mut target = None;
         if let Some(f) = self.focus {

@@ -50,8 +50,8 @@ fn crit_gain(row: &Row, source: &str, points: f64) -> Option<f64> {
     } else {
         0.
     };
-    let chance = (0.05 + stat("crit_chance")? + local).min(1.);
-    let extra = 0.50 + stat("crit_damage")?;
+    let chance = (combat::BASE_CRIT_CHANCE + stat("crit_chance")? + local).min(1.);
+    let extra = combat::BASE_CRIT_DAMAGE + stat("crit_damage")?;
     (extra <= 10.).then(|| points.min(100. * (1. - chance)) * extra / (1. + chance * extra))
 }
 
