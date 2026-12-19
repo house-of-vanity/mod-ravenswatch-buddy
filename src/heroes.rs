@@ -167,6 +167,10 @@ impl Hero {
         matches.next().is_none().then_some(first)
     }
 
+    pub(crate) fn talent_name(&self, id: &str) -> Option<&str> {
+        self.lookup(id).map(|t| t.name.as_str())
+    }
+
     fn rank(&self, row: &Row) -> Option<u64> {
         let key = if self.name == "Pied Piper" {
             "PIPER".into()
@@ -349,7 +353,7 @@ pub fn restriction(row: &Row, id: &str) -> Option<String> {
 
 pub fn display(row: &Row, id: &str) -> Option<&'static str> {
     if let Some(h) = identify(row) {
-        return h.lookup(id).map(|t| t.name.as_str());
+        return h.talent_name(id);
     }
     if row.contains_key("hero_unresolved") {
         return None;

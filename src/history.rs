@@ -1,6 +1,6 @@
 mod mirror;
 
-use crate::{Result, Snapshot, coach, events};
+use crate::{Result, Snapshot, coach, player_events};
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -81,7 +81,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut generation = None;
     let mut last_vitals: Option<Vitals> = None;
     let mut idol: Option<Vitals> = None;
-    for event in events(input) {
+    for event in player_events(input) {
         let event = event?;
         let Snapshot::Fresh(row) = event.snapshot else {
             feathers = None;
@@ -332,6 +332,31 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn solo_identity_resolves_sandman_upgrades_only_within_the_same_chapter() {
+    let line = |data: Value| {
+        serde_json::json!({"version":1,"elapsed_ms":500,
+            "snapshot":{"status":"fresh","data":data}})
+    };
+    let hero = line(
+        serde_json::json!({"hero_name":"Pied Piper","combat_run":2,"chapter":1,
+        "level":10,"hp":70,"hero_count":1,"game_session_size":1}),
+    );
+    let buy = |chapter| {
+        line(serde_json::json!({"combat_run":2,"chapter":chapter,
+        "level":10,"hero_count":1,"game_session_size":1,"choice_1_serial":4,
+        "choice_1_event":"sandman_buy","choice_1_article_name":"SkillControllerUltimate1Upgrade1"}))
+    };
+    for (chapter, label) in [(1, "Jig"), (2, "SkillControllerUltimate1Upgrade1")] {
+        let mut out = vec![];
+        run(format!("{hero}\n{}", buy(chapter)).as_bytes(), &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("00:00  Sandman  {label}\n")
+        );
+    }
 }
 
 #[test]

@@ -1,5 +1,5 @@
 // Count menu openings independently of the events emitted when a choice is made.
-use crate::{Result, Snapshot, coach::Row, events, heroes, history, items};
+use crate::{Result, Snapshot, coach::Row, heroes, history, items, player_events};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,6 +14,7 @@ struct Window {
     outcome: String,
     finished: bool,
     stars: Option<u64>,
+    hero: Option<&'static heroes::Hero>,
     cards: Vec<String>,
     repeated: bool,
     cached: bool,
@@ -24,8 +25,10 @@ struct Window {
     grants: BTreeMap<u64, String>,
 }
 
-fn skill_key(id: &str, tier: u64) -> String {
-    format!("{}@{tier}", id.replace(' ', ""))
+fn skill_key(hero: Option<&heroes::Hero>, id: &str, tier: u64) -> String {
+    // The preview may use a named controller and the confirmation a numbered one.
+    let name = hero.and_then(|h| h.talent_name(id)).unwrap_or(id);
+    format!("{}@{tier}", name.replace(' ', ""))
 }
 
 impl Window {
@@ -64,12 +67,27 @@ impl Window {
             return;
         };
         self.kind = kind.into();
+        if kind == "shop"
+            && row
+                .get("shop_purchases")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n > 0)
+        {
+            self.finished = true;
+            return;
+        }
         self.cached = row.get("candidates_cached").and_then(Value::as_bool) == Some(true);
         if let Some(context) = text("selection_context").or_else(|| text("interaction_source")) {
             self.context = context.into();
         }
         let mut cards = Vec::new();
         self.evidence = match kind {
+            // Count an opening once, even if a later refresh is pending.
+            "shop"
+                if self.evidence == "verified shop slots" || items::shop_offers(row).is_some() =>
+            {
+                "verified shop slots"
+            }
             "shop" | "mirror"
                 if self.evidence == "pool only"
                     || text("stock_probe").is_some_and(|s| s.contains([';', '|'])) =>
@@ -77,6 +95,7 @@ impl Window {
                 "pool only"
             }
             "talent" => {
+                self.hero = heroes::identify(row);
                 let key = if row.contains_key("candidate_count") {
                     "candidate"
                 } else {
@@ -95,7 +114,7 @@ impl Window {
                             && (tier < 4 || text("talent_stage") == Some("ultimate"))
                         {
                             named &= heroes::display(row, id).is_some();
-                            cards.push(skill_key(id, tier));
+                            cards.push(skill_key(self.hero, id, tier));
                         }
                     }
                 }
@@ -149,7 +168,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut missing = BTreeSet::new();
     let mut comparisons = BTreeMap::new();
     let (mut session, mut last) = (0, 0);
-    for event in events(input) {
+    for event in player_events(input) {
         let Snapshot::Fresh(row) = event?.snapshot else {
             continue;
         };
@@ -192,6 +211,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 continue;
             };
             match kind {
+                Some("sandman_buy") => w.finished = true,
                 Some("skill_proposed") => {
                     w.finished = true;
                     w.expected = field("skill_count")
@@ -209,7 +229,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                         }
                     };
                     w.proposals
-                        .push(skill_key(text("skill_name").unwrap_or("?"), tier));
+                        .push(skill_key(w.hero, text("skill_name").unwrap_or("?"), tier));
                 }
                 Some("object_proposed") => {
                     w.finished = true;
@@ -355,6 +375,37 @@ mod tests {
     }
 
     #[test]
+    fn coverage_requires_visible_slots_before_the_first_purchase() {
+        let open = json!({"shop":1,"selection_screen":"SandmanMenu","selection_kind":"shop",
+            "selection_serial":7,"stock_probe":"Extra_MO_Choice;Power_Up_Sandman_Minor_Reroll",
+            "shop_slots_status":"pending"});
+        let mut verified = open.clone();
+        verified["shop_slots_status"] = json!("sampled");
+        verified["shop_slots_matched"] = json!(6);
+        verified["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Minor_Reroll=0|Power_Up_Sandman_Minor_Heal=1|",
+            "Power_Up_Sandman_Medium_Duplicate_Rare_Object=0|Reduce_All_DS_Price=0|",
+            "Power_Up_Sandman_Major_Duplicate_Epic_Object=0|Dash_Gain_Charge=0"
+        ));
+        let s = report(&[open.clone(), verified.clone(), open.clone()]);
+        assert!(s.contains("verified shop slots: 1") && !s.contains("pool only"));
+        for (k, v) in [
+            ("shop_slots_matched", json!(5)),
+            ("shop_purchases", json!(1)),
+            ("selection_blocked", json!(true)),
+            ("shop_slots", json!("unknown=0")),
+            ("selection_kind", json!("mirror")),
+        ] {
+            let mut row = verified.clone();
+            row[k] = v;
+            assert!(report(&[open.clone(), row]).contains("pool only: 1"), "{k}");
+        }
+        let purchase =
+            json!({"choice_1_event":"sandman_buy","choice_1_screen_serial":7,"choice_1_serial":8});
+        assert!(report(&[open, purchase, verified]).contains("pool only: 1"));
+    }
+
+    #[test]
     fn single_offers_pools_and_missing_samples_stay_distinct() {
         let s = report(&[
             json!({"selection_kind":"shop","selection_serial":4,"stock_probe":"Healing_Effect;Copy_Card"}),
@@ -365,6 +416,18 @@ mod tests {
         ]);
         assert!(s.contains("3 menu openings") && s.contains("single offer: 1"));
         assert!(s.contains("pool only: 1") && s.contains("no earlier sample: 1"));
+    }
+
+    #[test]
+    fn numbered_upgrade_aliases_match_only_at_the_observed_rarity() {
+        let open = json!({"selection_serial":3,"selection_kind":"talent","hero_name":"Pied Piper",
+            "candidate_count":1,"candidate_1":"Skill Controller Ultimate 2 Explosion","candidate_tier_1":1});
+        let mut result = json!({"choice_1_serial":4,"choice_1_screen_serial":3,
+            "choice_1_event":"skill_proposed","choice_1_skill_name":"SkillControllerUltimate2Upgrade1",
+            "choice_1_skill_rarity":"Rare","choice_1_skill_count":1});
+        assert!(report(&[open.clone(), result.clone()]).contains("proposals: match"));
+        result["choice_1_skill_rarity"] = json!("Common");
+        assert!(report(&[open, result]).contains("different cards or tiers"));
     }
 
     #[test]

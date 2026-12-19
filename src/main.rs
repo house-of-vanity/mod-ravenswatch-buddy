@@ -287,6 +287,19 @@ fn events(input: impl BufRead) -> impl Iterator<Item = Result<Event>> {
         })
 }
 
+// Resolve player identity for reports without altering recorded offer evidence.
+fn player_events(input: impl BufRead) -> impl Iterator<Item = Result<Event>> {
+    let mut player = heroes::Player::default();
+    events(input).map(move |event| {
+        let mut event = event?;
+        match &mut event.snapshot {
+            Snapshot::Fresh(row) => player.observe(row),
+            other => player.gap(other),
+        }
+        Ok(event)
+    })
+}
+
 fn replay(input: impl BufRead, instant: bool, mut output: impl Write) -> Result<()> {
     let start = Instant::now();
     for event in events(input) {
