@@ -1,4 +1,5 @@
 local R = require "rsmm"
+local inventory_owner = require "inventory_owner"
 local observers = require "observers"
 local inventory_probe = require "inventory_probe"
 local combat = require "combat"
@@ -11,7 +12,7 @@ local saw_menu = false
 
 local inventory_available = observers.observe("registration", "MagicalObject_RegisterInstance", "vppu",
     function(_, hero, _, add_to_active)
-        if not hero or hero ~= R.entity.hero() then return end
+        if not inventory_owner.matches(hero) then return end
         inventory_probe.clear()
         local totals = registrations[hero] or {calls=0, flagged=0, unknown=0}
         totals.calls = totals.calls + 1
@@ -118,7 +119,7 @@ function M.sample()
     local hero = R.entity.hero()
     if not hero then return nil end
 
-    local totals = inventory_available and registrations[hero]
+    local totals = inventory_available and registrations[inventory_owner.current(hero)]
     local damage = R.damage.engine_totals()
     local seconds
     if R.game.cached("game_chrono_started") == 1

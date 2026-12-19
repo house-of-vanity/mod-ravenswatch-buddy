@@ -112,3 +112,37 @@ assert(row.status_shield == 1112014848 and row.shield_amount == 50)
 sdk.stat.keys.status_shield.kind, stats.status_shield = "f32", 0.6
 collector.refresh_records()
 assert(collector.sample().shield_amount == 0.6)
+
+-- A projectile replaces the SDK handle but never owns the hero's inventory.
+local owner = require "inventory_owner"
+local current, maximum = 100, 160
+sdk.entity.hero = function() return current end
+sdk.hp.max = function() return maximum end
+sdk.game.cached = function(key) return scene[key] end
+scene.hero_count, scene.game_session_size, scene.current_chapter = 1, 1, 1
+scene.is_in_loading_screen, scene.is_in_main_menu = 0, 0
+owner.confirm(current)
+current, maximum = 200, nil
+register(nil, 100, 1, 1)
+register(nil, 200, 2, 1)
+register(nil, 300, 3, 1)
+assert(collector.sample().item_registrations == 1)
+current, maximum = 100, 160
+assert(collector.sample().item_registrations == 1)
+current, maximum = 200, nil
+scene.current_chapter = 2
+assert(not owner.matches(100))
+scene.current_chapter = 1
+assert(not owner.matches(100))
+for _, key in ipairs({"hero_count","game_session_size","is_in_loading_screen","is_in_main_menu"}) do
+    current = 100
+    owner.confirm(100)
+    current = 200
+    scene[key] = scene[key] + 1
+    assert(not owner.matches(100))
+    scene[key] = scene[key] - 1
+end
+current = 100
+owner.confirm(100)
+current, maximum = 200, 100
+assert(not owner.matches(100))

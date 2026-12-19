@@ -173,6 +173,23 @@ timers.publish()
 assert(row.grant_1_resource == "TestItem" and row.grant_1_kind == "oCEntity")
 assert(row.grant_1_id == "unknown")
 
+-- Only accept the confirmed solo owner during a detached hero scan.
+local scene = {hero_count=1,game_session_size=1,is_in_loading_screen=0,is_in_main_menu=0,current_chapter=1}
+R.game = {cached=function(key) return scene[key] end}
+R.hp = {max=function() return nil end}
+require("inventory_owner").confirm(2)
+R.entity.hero = function() return 7 end
+grant(nil, 7, 555, 1, 0)
+grant(nil, 2, 555, 2, 0)
+timers.publish()
+assert(row.grant_calls == 2 and row.grant_totals == "TestItem=3")
+handlers["run:end"]()
+grant(nil, 2, 555, 1, 0)
+timers.publish()
+assert(row.grant_calls == 0)
+R.game, R.hp = nil, nil
+R.entity.hero = function() return 2 end
+
 -- Closing inventory must resample the live parent, not the closing pointer.
 handlers["run:end"]()
 local sampled = {}

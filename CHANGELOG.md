@@ -42,6 +42,8 @@
 
 ### Fixed
 
+- **In-game** — Keep counting solo item grants and registrations when the SDK temporarily follows a projectile instead of the hero.
+
 - **Desktop** — Run History recovers missing solo items from confirmed picks and purchases, orders talents newest first when recorded, and skips redundant “Learned” entries when rebuilding a hero.
 
 - **Desktop + In-game** — Pied Piper's projectiles no longer cause Buddy to lose his identity and ability icons mid-chapter in solo runs.

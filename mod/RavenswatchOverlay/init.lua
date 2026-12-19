@@ -1,4 +1,5 @@
 local R = require "rsmm"
+local inventory_owner = require "inventory_owner"
 local observers = require "observers"
 local collector = require "collector"
 local results = require "results"
@@ -70,11 +71,16 @@ local function reset(started)
     pickup_requests = 0
     life = {}
     offers.clear()
+    inventory_owner.reset()
     inventory.reset(started)
 end
 R.on("run:start", function() results.reset(); reset(true) end)
 R.on("run:end", function(ev) results.finish(ev); reset(false) end)
-R.on("gameplay:MAP_GENERATION_DONE", results.reset)
+R.on("gameplay:MAP_GENERATION_DONE", function()
+    inventory_owner.reset()
+    captured, candidates, roster, last_count = nil, {}, nil, nil
+    results.reset()
+end)
 R.on("gameplay:GAME_END_FAILED", function() results.terminal("defeat") end)
 R.on("gameplay:GAME_END_SUCCESS_SKIP_NEXT", function() results.terminal("victory") end)
 
@@ -216,7 +222,11 @@ local function refresh_held()
         captured, held, tiers, last_count, candidates, roster = hero, nil, nil, nil, {}, nil
     end
     local count = R.talent.owned()
-    if not count or (count == last_count and roster) then return end
+    if not count then return end
+    if count == last_count and roster then
+        inventory_owner.confirm(hero)
+        return
+    end
     local names, levels, unheld, controllers = {}, {}, {}, {}
     for _, talent in ipairs(R.talent.controllers()) do
         if type(talent.name) == "string" and (talent.name:match("^Skill%s*Controller[%w ]+$")
@@ -230,6 +240,7 @@ local function refresh_held()
         end
     end
     if #controllers >= 8 then
+        inventory_owner.confirm(hero)
         table.sort(controllers)
         roster = table.concat(controllers, "|")
     end
