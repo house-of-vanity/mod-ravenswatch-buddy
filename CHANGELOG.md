@@ -43,6 +43,8 @@
 
 ### Fixed
 
+- **CLI** — Ignore stale or inconsistent end counters when reporting damage.
+- **Desktop** — Run History counts the last hit between the final sample and the result screen when the combat counters agree. Earlier frames and verified damage from previous chapters stay intact.
 - **Desktop** — All Devices now uses available pause logs and matching checkpoint clocks so duplicate caches and resumed chapters show the same play time as individual libraries.
 - **Desktop** — Small and high-DPI windows fit the controls and footer. Resizing the Chronicle keeps the selected event in view, and off-screen rows skip text and icon rendering.
 - **Desktop** — Chronicle combines simultaneous revival signals, skips unchanged cards during menu refreshes and stops treating sold shop slots as fresh rolls. New menus and rerolls stay visible.
