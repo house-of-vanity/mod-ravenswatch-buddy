@@ -1,5 +1,6 @@
 mod pairs;
 pub(crate) mod projection;
+mod reroll;
 mod solo;
 mod transfiguration;
 pub(crate) use solo::Solo;
@@ -524,7 +525,10 @@ pub fn recommend(hero: &Hero, row: &Row) -> Option<Advice> {
     if matches!(stage, Some("ultimate" | "unverified")) {
         return None;
     }
-    let cards = ranked_offers(hero, row)?;
+    let Ranking { cards, reroll } = ranked_offers(hero, row)?;
+    if reroll.is_some() {
+        return reroll;
+    }
     if cards[0].0 == cards[1].0 {
         return None;
     }
@@ -542,7 +546,7 @@ pub fn tied_pair(row: &Row) -> Option<[coach::Card; 2]> {
         return None;
     }
     let hero = identify(row)?;
-    let cards = ranked_offers(hero, row)?;
+    let cards = ranked_offers(hero, row)?.cards;
     if cards[0].0 != cards[1].0 || cards.get(2).is_some_and(|c| c.0 == cards[0].0) {
         return None;
     }
@@ -629,7 +633,12 @@ fn inventory_bonus(row: &Row, hero: &str, talent: &Talent) -> Option<(u64, &'sta
     })
 }
 
-fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, String)>> {
+struct Ranking<'a> {
+    cards: Vec<(u64, &'a Talent, String)>,
+    reroll: Option<Advice>,
+}
+
+fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
     let n = row.get("offer_count")?.as_u64()?;
     if !(2..=6).contains(&n) {
         return None;
@@ -653,20 +662,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
         statuses.insert("Vulnerable");
     }
     let pearl = crate::items::complete(row, "Primary_Gain_Charge");
-    let mut seen = HashSet::new();
-    let mut cards = Vec::new();
-    for i in 1..=n {
-        let t = hero.lookup(row.get(&format!("offer_{i}"))?.as_str()?)?;
-        let tier = row.get(&format!("offer_tier_{i}"))?.as_u64()?;
-        if tier > 3
-            || !matches!(t.stage, 1 | 3)
-            || t.partner.is_some()
-            || rank.is_some_and(|r| t.rank > r)
-            || !seen.insert(&t.name)
-            || held_names.contains(&t.name)
-        {
-            return None;
-        }
+    let score = |t: &Talent, tier: u64| {
         let mut points = tier * 7;
         let mut reason = String::new();
         // Count each supporting talent once, giving the starting choice extra weight.
@@ -769,10 +765,46 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Vec<(u64, &'a Talent, 
         if reason.is_empty() {
             reason = format!("{} · Higher rarity", hero.name);
         }
+        (points, reason)
+    };
+    let mut seen = HashSet::new();
+    let mut cards = Vec::new();
+    for i in 1..=n {
+        let t = hero.lookup(row.get(&format!("offer_{i}"))?.as_str()?)?;
+        let tier = row.get(&format!("offer_tier_{i}"))?.as_u64()?;
+        if tier > 3
+            || !matches!(t.stage, 1 | 3)
+            || t.partner.is_some()
+            || rank.is_some_and(|r| t.rank > r)
+            || !seen.insert(&t.name)
+            || held_names.contains(&t.name)
+        {
+            return None;
+        }
+        let (points, reason) = score(t, tier);
         cards.push((points, t, reason));
     }
     cards.sort_by_key(|c| std::cmp::Reverse(c.0));
-    Some(cards)
+    let (points, best, _) = &cards[0];
+    let reroll = if *points <= 24 {
+        reroll::late(hero, row, &best.name, *points, |t| Some(score(t, 0).0))
+    } else {
+        None
+    };
+    Some(Ranking { cards, reroll })
+}
+
+pub(crate) fn virtuoso_reroll(
+    row: &Row,
+    best: &str,
+    points: u16,
+    score: impl Fn(&str) -> Option<u64>,
+) -> Option<Advice> {
+    let hero = identify(row)?;
+    if hero.name != "Pied Piper" || points > 60 {
+        return None;
+    }
+    reroll::late(hero, row, best, u64::from(points), |t| score(&t.name))
 }
 
 #[cfg(test)]
@@ -887,7 +919,7 @@ mod tests {
         let hero = identify(row.as_object().unwrap()).unwrap();
         assert!(ranked_offers(hero, row.as_object().unwrap()).is_none());
         row["hero_rank"] = json!(7);
-        let cards = ranked_offers(hero, row.as_object().unwrap()).unwrap();
+        let cards = ranked_offers(hero, row.as_object().unwrap()).unwrap().cards;
         assert_eq!(cards[0].1.name, "Blind Shots");
         assert_eq!(cards[1].1.name, "Heartbeat");
         assert_eq!(hero.lookup("DefenseMoreShots").unwrap().name, "Blind Shots");
@@ -1090,7 +1122,7 @@ mod tests {
             "offer_2":"AttackIgnite","offer_tier_2":0});
         let cards = |v: &serde_json::Value| {
             let row = v.as_object().unwrap();
-            ranked_offers(identify(row).unwrap(), row).unwrap()
+            ranked_offers(identify(row).unwrap(), row).unwrap().cards
         };
         let before = cards(&r);
         assert_eq!(before[0].0, before[1].0);

@@ -207,7 +207,7 @@ fn every_pair_is_order_independent_and_improving_a_tier_cannot_lower_its_margin(
                 r.insert("crit_chance".into(), json!(0.25));
                 r.insert("crit_damage".into(), json!(0.15));
                 let margin = |r: &Row| {
-                    let result = super::super::ranked_offers(h, r).unwrap();
+                    let result = super::super::ranked_offers(h, r).unwrap().cards;
                     let get =
                         |which: &str| result.iter().find(|c| c.1.name == which).unwrap().0 as i64;
                     get(&a.name) - get(&b.name)

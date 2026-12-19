@@ -26,6 +26,7 @@
 
 ### Changed
 
+- **Desktop + In-game** — For regular talent picks at levels 7–9, Buddy weighs your remaining Stars against stronger unlocked options. Reroll advice includes a fallback from the current offer and reserves Stars for later picks.
 - **Desktop** — Buddy opens a little taller on larger displays to give the footer more padding.
 - **Installer** — On a fresh interactive Windows installation, Setup preselects Desktop Buddy and the overlay when it detects the RSMM CLI. Otherwise it selects Desktop Buddy alone.
 - **Installer** — Releases include a single `SHA256SUMS` file covering all four downloads.
