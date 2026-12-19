@@ -427,6 +427,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     let mut current: Option<Run> = None;
     let mut timer = timing::Clock::default();
     let mut player = heroes::Player::default();
+    let mut roll = crate::choices::RecordedRoll::default();
     let mut recovery = recovery::Build::default();
     let mut end = 0;
     let mut last_boss = None;
@@ -446,6 +447,9 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
             player.gap(&ev.snapshot);
+            if matches!(ev.snapshot, Snapshot::Inactive) {
+                roll = Default::default();
+            }
             recovery = Default::default();
             if let Some(run) = &mut current
                 && let Some(last) = run.frames.last()
@@ -462,6 +466,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             continue;
         };
         player.observe(&mut row);
+        roll.observe(&mut row);
         if let Some(serial) = library::continuity::boss(&row) {
             let chapter = num(&row, "chapter");
             if last_boss.is_none_or(|(seen, _)| seen != serial) {
@@ -657,6 +662,23 @@ impl Index {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn history_drops_outdated_advice_after_spending_a_star() {
+        let open = json!({"selection_kind":"item_or_reward","selection_serial":4,
+            "selection_screen":"SelectionMenu","item_menu":1,"stock_sources":"owner_resource|owner_resource",
+            "stock_probe":"Damage_Attack|Damage_Power","rerolls":3});
+        let mut stale = open.clone();
+        stale["rerolls"] = json!(2);
+        let mut fresh = stale.clone();
+        fresh["stock_probe"] = json!("Damage_Special|Damage_Power");
+        let run = timed(&[(0, open), (1000, stale), (2000, fresh)]);
+        assert!(run.frames[0].offers.contains("Ace of Spades"));
+        assert!(!run.frames[0].advice.is_empty());
+        assert!(run.frames[1].offers.is_empty() && run.frames[1].advice.is_empty());
+        assert!(run.frames[2].offers.contains("Jack of Diamonds"));
+        assert!(!run.frames[2].advice.is_empty());
+    }
+
     fn timed(samples: &[(u64, Value)]) -> Arc<Run> {
         let tmp = library::tests::Temp::new();
         let body = samples
