@@ -1,4 +1,5 @@
 local R = require "rsmm"
+local inventory_owner = require "inventory_owner"
 local observers = require "observers"
 local ids = require "item_ids"
 local identity = require "identity"
@@ -114,7 +115,7 @@ end
 -- sources separate until a recorded selection corroborates them.
 local grant_armed = observers.observe("grant", "Hero_GrantMagicalObject", "vppuup",
     function(_, hero, def, count, duplicate)
-        if not hero or hero == 0 or hero ~= R.entity.hero() then return end
+        if not inventory_owner.matches(hero) then return end
         probe.clear()
         grant_calls = grant_calls + 1
         local key = definitions[def]
