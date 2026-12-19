@@ -59,6 +59,8 @@ struct Summary {
     absent_at_confirmation: usize,
     picked_suggestion: usize,
     inventory_frames: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    inventory_probe_frames: BTreeMap<&'static str, usize>,
     outcomes: BTreeMap<&'static str, usize>,
     warnings: BTreeMap<String, BTreeSet<String>>,
     failures: BTreeMap<String, BTreeSet<String>>,
@@ -78,6 +80,9 @@ impl Summary {
         self.picked_suggestion += report.picked_suggestion;
         for (k, v) in report.inventory_frames {
             *self.inventory_frames.entry(k).or_default() += v;
+        }
+        for (k, v) in report.inventory_probe_frames {
+            *self.inventory_probe_frames.entry(k).or_default() += v;
         }
         for r in report.runs {
             *self.outcomes.entry(r.outcome).or_default() += 1;
@@ -183,7 +188,7 @@ mod tests {
     fn summary_finds_local_and_cached_aliases_and_keeps_failures() {
         let tmp = library::tests::Temp::new();
         let data =
-            br#"{"version":1,"elapsed_ms":1,"snapshot":{"status":"fresh","data":{"level":1,"hero_count":1}}}"#;
+            br#"{"version":1,"elapsed_ms":1,"snapshot":{"status":"fresh","data":{"level":1,"hero_count":1,"inventory_probe_status":"pending"}}}"#;
         for dir in [
             "recordings",
             "remote/test/recordings",
@@ -216,6 +221,7 @@ mod tests {
         assert_eq!(total["duplicates"], 1);
         assert_eq!(total["frames"], 1);
         assert_eq!(total["recordings_with_signal"]["solo"], 1);
+        assert_eq!(total["inventory_probe_frames"]["pending"], 1);
         assert_eq!(total["failures"].as_object().unwrap().len(), 1);
     }
 }

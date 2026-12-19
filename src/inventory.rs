@@ -1,4 +1,5 @@
 mod checkpoint;
+pub(crate) mod probe;
 pub use checkpoint::Checkpoint;
 #[cfg(test)]
 pub(crate) use checkpoint::tests::profile as test_profile;

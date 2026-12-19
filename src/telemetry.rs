@@ -77,8 +77,14 @@ fn report(snapshot: &Snapshot, meta: &Value) -> String {
         "Some observers could not be verified. Check RSMM compatibility with this game build and review the Buddy entries in the RSMM log."
     };
     let [tier, grant, registration] = states;
+    let probe = match snapshot {
+        Snapshot::Fresh(row) => crate::inventory::probe::read(row)
+            .map(|p| format!("{}\n", p.describe()))
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
     format!(
-        "Live telemetry\nTalent tiers       {tier}\nItem grants        {grant}\nItem registration  {registration}\n{advice}"
+        "Live telemetry\nTalent tiers       {tier}\nItem grants        {grant}\nItem registration  {registration}\n{probe}{advice}"
     )
 }
 
@@ -152,6 +158,23 @@ mod tests {
             assert_eq!(row["name"], "a\tb");
         }
     }
+    #[test]
+    fn inventory_diagnostics_accept_only_catalog_ids_and_bounded_values() {
+        let mut row = serde_json::json!({"inventory_probe_status":"sampled",
+            "inventory_probe":"Reduce_Primary_CD=2|Damage_Power=?"});
+        let describe = |r: &Value| {
+            report(
+                &Snapshot::Fresh(r.as_object().unwrap().clone()),
+                &Value::Null,
+            )
+        };
+        let text = describe(&row);
+        assert!(text.contains("Raven Claw = 2") && text.contains("King of Clubs Card = ?"));
+        row["inventory_probe"] = "unknown_resource=0xfeed".into();
+        let invalid = describe(&row);
+        assert!(invalid.contains("invalid") && !invalid.contains("unknown_resource"));
+    }
+
     #[test]
     fn diagnostics_only_use_fresh_metadata() {
         let input = "s\toverlay.meta\t{\"heartbeat\":100,\"sdk_tier\":\"restricted\",\"sdk_grant\":\"armed\",\"sdk_registration\":\"unavailable\"}\ns\toverlay.rows\t[{\"hp\":42}]";
