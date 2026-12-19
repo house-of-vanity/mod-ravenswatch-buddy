@@ -32,10 +32,11 @@ const INITIAL_SIZE: egui::Vec2 = egui::vec2(
     },
 );
 const MIN_SIZE: egui::Vec2 = egui::vec2(760., 520.);
+const MIN_WINDOW: egui::Vec2 = egui::vec2(480., 320.);
 
 fn fit_window(size: egui::Vec2, screen: egui::Vec2) -> egui::Vec2 {
     // Reserve room for the title bar and desktop panels on the launch display.
-    size.min((screen - egui::vec2(20., 80.)).max(MIN_SIZE))
+    size.min((screen - egui::vec2(20., 80.)).max(MIN_WINDOW))
 }
 
 pub fn open(value: Option<String>, check: bool) -> Result<()> {
@@ -82,7 +83,7 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_icon(eframe::icon_data::from_png_bytes(icon)?)
             .with_inner_size(INITIAL_SIZE)
-            .with_min_inner_size(MIN_SIZE)
+            .with_min_inner_size(MIN_WINDOW)
             .with_fullscreen(game_mode),
         renderer: eframe::Renderer::Glow,
         run_and_return: false,
@@ -494,7 +495,17 @@ impl App {
         }
     }
 }
+fn fit_scale(size: egui::Vec2) -> f32 {
+    (size.x / MIN_SIZE.x)
+        .min(size.y / MIN_SIZE.y)
+        .clamp(0.5, 1.)
+}
+
 fn viewer_zoom(size: egui::Vec2) -> f32 {
+    let fit = fit_scale(size);
+    if fit < 1. {
+        return fit;
+    }
     // Handheld layouts can trade some whitespace for larger text.
     let handheld = (size.x / 1200.).min(size.y / 675.).clamp(1., 1.08);
     (size.x / 1570.).min(size.y / 885.).clamp(handheld, 3.)
@@ -509,8 +520,23 @@ fn apply_viewer_zoom(ctx: &egui::Context, game_mode: bool) {
         1.
     };
     let size = ctx.content_rect().size() * (ctx.zoom_factor() * native);
-    let zoom = viewer_zoom(size) / native;
-    if (ctx.zoom_factor() - zoom).abs() > 0.02 {
+    if !size.is_finite() || size.min_elem() <= 0. {
+        return;
+    }
+    let zoom = if game_mode || cfg!(target_os = "linux") {
+        viewer_zoom(size) / native
+    } else {
+        // Preserve desktop zoom preferences when switching between displays.
+        let fit = fit_scale(size);
+        let id = egui::Id::new("desktop-fit");
+        let previous = ctx.data_mut(|d| {
+            let old = d.get_temp::<f32>(id).unwrap_or(1.);
+            d.insert_temp(id, fit);
+            old
+        });
+        (ctx.zoom_factor() / previous) * fit
+    };
+    if (ctx.zoom_factor() - zoom).abs() > 0.0001 {
         ctx.set_zoom_factor(zoom);
     }
 }
@@ -531,9 +557,7 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(fitted));
             }
         }
-        if cfg!(target_os = "linux") {
-            apply_viewer_zoom(ctx, self.game_mode);
-        }
+        apply_viewer_zoom(ctx, self.game_mode);
         self.refresh();
         if self.restoring {
             if ctx.input(|i| i.viewport().close_requested()) {
@@ -585,6 +609,21 @@ mod tests {
     }
 
     #[test]
+    fn compact_windows_keep_room_for_the_footer_and_sidebar() {
+        for w in [480., 640., 760., 960., 1280., 1920., 3840.] {
+            for h in [320., 400., 520., 675., 800., 1080., 2160.] {
+                let size = egui::vec2(w, h);
+                let layout = size / viewer_zoom(size);
+                assert!(layout.x >= MIN_SIZE.x - 0.1 && layout.y >= MIN_SIZE.y - 0.1);
+            }
+        }
+        assert_eq!(
+            fit_window(INITIAL_SIZE, egui::vec2(640., 480.)),
+            egui::vec2(620., 400.)
+        );
+    }
+
+    #[test]
     fn handheld_zoom_retains_room_for_the_build_and_chronicle() {
         for height in [720., 800.] {
             let size = egui::vec2(1280., height);
@@ -602,7 +641,7 @@ mod tests {
         for (game_mode, native, expected) in [
             (true, 26. / 12., egui::vec2(1200., 750.)),
             (true, 1., egui::vec2(1200., 750.)),
-            (false, 2., egui::vec2(640., 400.)),
+            (false, 2., egui::vec2(832., 520.)),
         ] {
             let ctx = egui::Context::default();
             for pass in 0..3 {

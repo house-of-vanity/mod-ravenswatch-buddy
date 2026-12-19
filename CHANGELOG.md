@@ -43,6 +43,7 @@
 
 ### Fixed
 
+- **Desktop** — Small and high-DPI windows fit the controls and footer. Resizing the Chronicle keeps the selected event in view, and off-screen rows skip text and icon rendering.
 - **Desktop** — Chronicle combines simultaneous revival signals, skips unchanged cards during menu refreshes and stops treating sold shop slots as fresh rolls. New menus and rerolls stay visible.
 - **In-game** — Talent rolls can still be recognized when the SDK briefly switches away from the solo hero. Buddy retries partial roster reads and refreshes held rarities after upgrades that leave the talent count unchanged.
 - **CLI** — Coverage distinguishes verified Sandman slots from the hidden pool before a purchase. History and coverage resolve numbered talent upgrades using the recorded solo hero.

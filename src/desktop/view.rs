@@ -445,7 +445,6 @@ impl App {
                     .show(ui, |ui| {
                         for r in &list {
                             let chosen = self.matches(r);
-                            let star = r.favorite(&self.settings);
                             let (rect, response) = ui.allocate_exact_size(
                                 vec2(ui.available_width(), 76.),
                                 Sense::click(),
@@ -454,6 +453,10 @@ impl App {
                                 response.scroll_to_me(Some(Align::Center));
                                 self.scroll = false;
                             }
+                            if !ui.is_rect_visible(rect) {
+                                continue;
+                            }
+                            let star = r.favorite(&self.settings);
                             let p = ui.painter();
                             let bg = if chosen {
                                 Color32::from_rgb(63, 49, 39)
@@ -853,10 +856,11 @@ impl App {
             section(ui, "Chronicle", Some(r.marks.len()));
             let index = r.marks.partition_point(|m| m.ms <= self.cursor);
             let id = ui.id().with(("chronicle", &r.id, r.offset));
+            let selection = (index, sidebar, ui.available_height().round() as i32);
             let changed = ui.data_mut(|d| {
-                let old = d.get_temp::<usize>(id);
-                d.insert_temp(id, index);
-                old != Some(index)
+                let old = d.get_temp::<(usize, bool, i32)>(id);
+                d.insert_temp(id, selection);
+                old != Some(selection)
             });
             let follow = if sidebar { changed } else { input.step != 0 };
             let mut rows = |ui: &mut Ui| {
@@ -870,6 +874,9 @@ impl App {
                     let p = ui.painter();
                     if input.scroll == 0. && follow && i + 1 == index.max(1) {
                         response.scroll_to_me(Some(Align::Center));
+                    }
+                    if !ui.is_rect_visible(rect) {
+                        continue;
                     }
                     if response.hovered() || i + 1 == index {
                         p.rect_filled(rect, 2., EDGE);
