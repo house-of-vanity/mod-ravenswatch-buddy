@@ -251,9 +251,11 @@ local function refresh_held()
         inventory_owner.confirm(hero)
         table.sort(controllers)
         roster = table.concat(controllers, "|")
+    else
+        roster = nil
     end
     by_controller = lookup
-    if #names == count then last_count = count end
+    last_count = #names == count and count or nil
     local previous = tiers
     table.sort(names)
     table.sort(levels)

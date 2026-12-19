@@ -142,13 +142,14 @@ assert(not row.choice_1_dispatcher and not row.choice_3_reveal_index)
 -- Prefer the full roster over the small set of held talents for hero identity.
 handlers["run:end"]()
 local scene = {hero_count=1,game_session_size=1,is_in_loading_screen=0,is_in_main_menu=0,current_chapter=1}
-local actor, maximum, scans, held_tier = 1, 160, 0, 0
+local actor, maximum, scans, held_tier, partial = 1, 160, 0, 0, false
 R.game = {cached=function(key) return scene[key] end}
 R.entity.hero = function() return actor end
 R.hp = {max=function() return maximum end}
 R.talent.controllers = function()
     scans = scans + 1
     local all = {{name="Skill Controller Attack Controller Burst",ptr=99,held=true,tier=held_tier}}
+    if partial then return all end
     for _, name in ipairs({"Skill_Defense_Reload", "Skill Controller Passive More Ammo",
         "Skill Controller Passive Bonus Object", "Skill Controller Power Quest Explode",
         "Skill Controller Special Quest Dream Shard", "Skill Controller Attack Rose AOE",
@@ -173,11 +174,22 @@ observe_tier(nil, 99, held_tier)
 timers[2]()
 assert(scans == 2)
 
+-- A short scan must not make a partial lookup permanent.
+handlers["skill_selected"]({seq=35})
+partial = true
+timers[2]()
+timers.publish()
+assert(not row.hero_controllers)
+partial = false
+timers[2]()
+timers.publish()
+assert(scans == 4 and row.hero_controllers)
+
 -- A projectile replaces the SDK actor between the roster scan and the roll.
 actor, maximum = 7, nil
-handlers["skill_selected"]({seq=35})
+handlers["skill_selected"]({seq=36})
 timers[2]()
-assert(scans == 2)
+assert(scans == 4)
 handlers["ui:open"]({class="SelectionMenu",flow="talent"})
 observe_tier(nil, 101, 0)
 observe_tier(nil, 102, 1)
