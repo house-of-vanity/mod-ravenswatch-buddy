@@ -318,6 +318,43 @@ mod tests {
     }
 
     #[test]
+    fn only_a_single_eligible_object_is_named_for_shaping() {
+        let mut row = shop();
+        row["shards"] = json!(300);
+        row["item_stacks"] = json!({"Reduce_Primary_CD":2,"Damage_Attack":1});
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Sandman · Grandiose Shaping");
+        assert!(detail.contains("Raven Claw") && detail.contains("+40% Power"));
+        row["item_stacks"]["Reduce_Dash_CD"] = json!(1);
+        let (_, detail) = advice(&row).unwrap();
+        assert!(!detail.contains("Raven Claw"));
+    }
+
+    #[test]
+    fn two_epics_can_outperform_one_legendary_upgrade() {
+        let mut row = shop();
+        row["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Medium_Upgrade_2_Talent=0|Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary=0|",
+            "Damage_Power=1|Damage_Attack=1|Damage_Special=1|Dash_Gain_Charge=1"
+        ));
+        row["shards"] = json!(300);
+        row["talent_count"] = json!(4);
+        row["talent_tiers"] =
+            json!("AttackMoveSpeed=2|PrimaryWideSpread=2|DashTrap=3|UltimatePower1=4");
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Sandman · Sand of Knowledge");
+        assert!(detail.contains("two Epics"));
+        row["item_stacks"]["Damage_Per_Legendary_Skill"] = json!(1);
+        assert!(advice(&row).unwrap().1.contains("+20 DMG"));
+        row["talent_tiers"] =
+            json!("AttackMoveSpeed=0|PrimaryWideSpread=2|DashTrap=3|UltimatePower1=4");
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Sand of Enlightenment");
+        row["talent_tiers"] =
+            json!("AttackMoveSpeed=3|PrimaryWideSpread=3|DashTrap=3|UltimatePower1=4");
+        assert!(advice(&row).is_none());
+    }
+
+    #[test]
     fn grimoire_weights_buying_power_without_promising_diverted_income() {
         let mut row = shop();
         let reward = |r: &Value| {

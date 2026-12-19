@@ -262,6 +262,7 @@ struct Build<'a> {
     crit: bool,
     talents: Option<u64>,
     upgradeable: Option<u64>,
+    epic_talents: Option<u64>,
 }
 impl<'a> Build<'a> {
     fn from(row: &'a Row) -> Self {
@@ -337,6 +338,9 @@ impl<'a> Build<'a> {
             upgradeable: tiers
                 .as_ref()
                 .map(|ts| ts.iter().filter(|&&t| t < 3).count() as u64),
+            epic_talents: tiers
+                .as_ref()
+                .map(|ts| ts.iter().filter(|&&t| t == 2).count() as u64),
             legendary_talents: tiers
                 .as_ref()
                 .map(|ts| ts.iter().filter(|&&t| t == 3).count()),
@@ -572,15 +576,25 @@ impl<'a> Build<'a> {
                 if n == 0 {
                     (0, "No upgradeable talents")
                 } else if id.ends_with("Legendary") {
-                    (87, "Raise a talent to Legendary")
+                    if self.epic_talents == Some(n) {
+                        (76, "Raise one Epic to Legendary")
+                    } else {
+                        (87, "Raise a talent to Legendary")
+                    }
                 } else if n == 1 {
                     (53, "Only one talent can improve")
+                } else if self.epic_talents == Some(n) {
+                    if self.has("Damage_Per_Legendary_Skill") {
+                        (98, "Two Legendaries · +20 DMG via Excalibur")
+                    } else {
+                        (91, "Raise two Epics to Legendary")
+                    }
                 } else {
                     (84, "Upgrade two random talents")
                 }
             }
             _ if id.starts_with("Power_Up_Sandman_") && id.contains("Duplicate") => {
-                self.shaping(id)?
+                return self.shaping(id);
             }
             "Power_Up_Armor" => (if self.fragile { 95 } else { 61 }, "Increase armor"),
             "Ultimate_Gain_Charge" => (76, "Save an extra Ultimate charge"),
