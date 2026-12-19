@@ -659,14 +659,14 @@ mod tests {
         let mut watcher = Watcher::new(&state);
         let bytes = test_profile();
         let mut row = Checkpoint::parse(&bytes).unwrap().summary();
-        let mut solo = crate::heroes::Solo::default();
+        let mut player = crate::heroes::Player::default();
         row.extend(json!({"hero_count":1,"game_session_size":1,"combat_run":1,"chapter":0,"hp":44,"backup_enabled":true}).as_object().unwrap().clone());
-        solo.observe(&mut row);
+        player.observe(&mut row);
         watcher.begin(root, "first", &mut row).unwrap();
         watcher.observe(&row);
         row.remove("hero_name");
         row.remove("hp");
-        solo.observe(&mut row);
+        player.observe(&mut row);
         assert_eq!(row["hero_binding_lost"], true);
         watcher.observe(&row);
         fs::write(&path, &bytes).unwrap();

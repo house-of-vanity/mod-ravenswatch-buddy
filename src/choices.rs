@@ -270,13 +270,11 @@ pub fn run(
     let mut previous = None;
     let mut start = None;
     let mut matched = false;
-    let mut forms = crate::heroes::Transfiguration::default();
+    let mut player = crate::heroes::Player::default();
     for event in events(input) {
         let mut event = event?;
         if let Snapshot::Fresh(row) = &mut event.snapshot {
-            if advice {
-                forms.observe(row);
-            }
+            player.observe(row);
             if let Some(saved) = checkpoint {
                 if row.get("grant_history").and_then(Value::as_str) == Some("partial") {
                     let matches = *start.get_or_insert_with(|| saved.matches_opening(row));
@@ -289,10 +287,13 @@ pub fn run(
                 matched |= saved.attach(row);
             }
             if advice {
-                forms.reconcile(row);
+                player.reconcile(row);
             }
-        } else if matches!(event.snapshot, Snapshot::Inactive) {
-            start = None;
+        } else {
+            player.gap(&event.snapshot);
+            if matches!(event.snapshot, Snapshot::Inactive) {
+                start = None;
+            }
         }
         let current = match &event.snapshot {
             Snapshot::Fresh(row) => describe(row).map(|mut line| {
@@ -432,6 +433,47 @@ mod tests {
         row["roll_stars_before"] = Value::Null;
         row["roll_cost_probe"] = Value::Null;
         assert_eq!(read(&row), "#7 item_or_reward  replacement 2");
+    }
+
+    #[test]
+    fn lost_hero_does_not_report_a_star_spend_or_score_the_menu() {
+        let data = json!({"hero_count":1,"game_session_size":1,"level":7,"chapter":1,"combat_run":1,
+            "selection_kind":"item_or_reward","selection_serial":7,"item_menu":1,
+            "selection_screen":"SelectionMenu","stock_sources":"owner_resource","stock_probe":"Damage_Power"});
+        let mut good = data.clone();
+        good["hero_name"] = json!("Pied Piper");
+        good["hp"] = json!(50);
+        good["rerolls"] = json!(2);
+        let mut gap = data;
+        gap["rerolls"] = json!(0);
+        gap["roll_index"] = json!(2);
+        gap["roll_stars_before"] = json!(2);
+        gap["roll_stars_after"] = json!(0);
+        let mut zero = good.clone();
+        zero["rerolls"] = json!(0);
+        let input = [good, gap, zero]
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                json!({"version":1,"elapsed_ms":i*1000,"snapshot":{"status":"fresh","data":row}})
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for advice in [true, false] {
+            let mut out = Vec::new();
+            run(input.as_bytes(), &mut out, advice, None).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            let lines = text.lines().collect::<Vec<_>>();
+            assert_eq!(lines.len(), 3);
+            assert!(lines[0].contains("stars 2"));
+            assert!(lines[1].contains("Pied Piper") && lines[1].contains("King of Clubs Card"));
+            assert!(!lines[1].to_lowercase().contains("stars"));
+            assert!(lines[2].contains("stars 0"));
+            if advice {
+                assert!(lines[1].ends_with("current advice  none"));
+            }
+        }
     }
 
     #[test]

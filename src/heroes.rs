@@ -3,8 +3,6 @@ pub(crate) mod projection;
 mod reroll;
 mod solo;
 mod transfiguration;
-pub(crate) use solo::Solo;
-pub(crate) use transfiguration::Transfiguration;
 // Talent names and ability tags from buildmaker.ravenswatch.com.
 // Stages and unlocks checked against each hero's /Talents page on ravenswatch.wiki.gg.
 use crate::coach::{self, Advice, AdviceKind, Row};
@@ -321,6 +319,35 @@ pub fn display(row: &Row, id: &str) -> Option<&'static str> {
         return None;
     }
     coach::talent(id)
+}
+
+// Use the same identity checks before checkpoint attachment and scoring
+// in the live sampler, Run History and offline reports.
+#[derive(Default)]
+pub(crate) struct Player {
+    forms: transfiguration::Transfiguration,
+    solo: solo::Solo,
+}
+
+impl Player {
+    pub fn observe(&mut self, row: &mut Row) {
+        if row.contains_key("hero_controllers") {
+            annotate(row);
+        }
+        self.forms.observe(row);
+        self.solo.observe(row);
+    }
+
+    pub fn reconcile(&mut self, row: &mut Row) {
+        self.forms.reconcile(row);
+    }
+
+    pub fn gap(&mut self, snapshot: &crate::Snapshot) {
+        self.solo = Default::default();
+        if matches!(snapshot, crate::Snapshot::Inactive) {
+            self.forms = Default::default();
+        }
+    }
 }
 
 pub fn annotate(row: &mut Row) {

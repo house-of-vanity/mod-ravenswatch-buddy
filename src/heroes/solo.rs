@@ -77,7 +77,15 @@ impl Solo {
             }
         }
         row.insert("hero_binding_lost".into(), true.into());
-        for key in ["shards", "rerolls", "armor", "held_talents", "talent_tiers"] {
+        for key in [
+            "shards",
+            "rerolls",
+            "roll_stars_before",
+            "roll_stars_after",
+            "armor",
+            "held_talents",
+            "talent_tiers",
+        ] {
             row.remove(key);
         }
     }
