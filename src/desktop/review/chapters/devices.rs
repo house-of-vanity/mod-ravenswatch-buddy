@@ -90,7 +90,13 @@ fn unique(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
                 let raw = r.file.extension().is_some_and(|s| s == "jsonl");
                 let len = r.file.metadata().map_or(0, |m| m.len());
                 let timed = timing::load_pauses(r).is_some_and(|pauses| !pauses.is_empty());
-                (raw, !timed, std::cmp::Reverse(len), r.file.clone())
+                // A stale live prefix can have its own valid (shorter) pause log.
+                (
+                    raw,
+                    std::cmp::Reverse(if raw { len } else { 0 }),
+                    !timed,
+                    r.file.clone(),
+                )
             });
         }
         let start = sessions.len();
@@ -407,6 +413,16 @@ mod tests {
         assert_eq!(runs[0].end(), 30000);
         fs::write(&b, r#"{"wall_ms":123,"pauses":[[0,123]]}"#).unwrap();
         assert_eq!(index.scan(&tmp.0).unwrap()[0].end(), 90000);
+        fs::write(&b, r#"{"wall_ms":90000,"pauses":[[1000,61000]]}"#).unwrap();
+        let more = body.lines().last().unwrap().replace("90000", "95000");
+        fs::write(
+            tmp.0.join("remote/a/recordings/recovered-test.jsonl"),
+            format!("{body}\n{more}"),
+        )
+        .unwrap();
+        let runs = index.scan(&tmp.0).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].end(), 95000);
     }
 
     #[test]
