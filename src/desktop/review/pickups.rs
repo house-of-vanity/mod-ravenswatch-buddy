@@ -8,6 +8,8 @@ pub(super) struct Pickups {
     totals: String,
     anchored: bool,
     removed: bool,
+    menu: Option<Trade>,
+    sold: BTreeMap<&'static str, u64>,
 }
 
 impl Pickups {
@@ -35,13 +37,25 @@ impl Pickups {
         self.record(screen, id, true, 1);
     }
 
+    pub fn sale(&mut self, row: &Row, i: usize) {
+        if let Some(menu) = self.menu.take()
+            && let Some(id) = menu.sold_raven(row, i)
+            && self.counts.get(id).copied().unwrap_or_default()
+                > self.sold.get(id).copied().unwrap_or_default()
+        {
+            *self.sold.entry(id).or_default() += 1;
+        }
+    }
+
     pub fn removal(&mut self) {
         self.removed = true;
         self.counts.clear();
         self.screens.clear();
+        self.sold.clear();
     }
 
     pub fn update(&mut self, row: &mut Row) {
+        self.menu = Trade::open(row);
         if text(row, "grant_history") == "removal" {
             self.removal();
         }
@@ -64,7 +78,12 @@ impl Pickups {
             self.anchored = true;
             self.removed = false;
             totals.clone_into(&mut self.totals);
-            return;
+            // Old recordings briefly reported cumulative grants as reconciled
+            // after a trade, before the next registration callback.
+            if self.sold.is_empty() || text(row, "grant_history") != "first_chapter" {
+                self.sold.clear();
+                return;
+            }
         }
         if self.removed {
             return;
@@ -77,10 +96,72 @@ impl Pickups {
             totals.clone_into(&mut self.totals);
         }
         if !self.counts.is_empty() {
-            row.insert("review_stacks".into(), serde_json::json!(self.counts));
+            let shown: Row = self
+                .counts
+                .iter()
+                .filter_map(|(id, &earned)| {
+                    let sold = self.sold.get(id.as_str()).copied().unwrap_or_default();
+                    let n = earned.saturating_sub(sold);
+                    (n > 0).then(|| (id.clone(), n.into()))
+                })
+                .collect();
+            row.insert("review_stacks".into(), shown.into());
             if self.anchored {
                 row.insert("review_includes_save".into(), true.into());
             }
         }
+    }
+}
+
+// A Shylock sale reports no item ID. Require the exact Epic payout and
+// one slot losing one multiplicative 25% reduction in the same menu.
+const RAVENS: [(&str, &str); 5] = [
+    ("Reduce_Primary_CD", "power_cooldown_multiplier"),
+    ("Reduce_Secondary_CD", "special_cooldown_multiplier"),
+    ("Reduce_Defensive_CD", "cooldown_reduction_defensive"),
+    ("Reduce_Dash_CD", "cooldown_reduction_dash"),
+    ("Reduce_CD_And_Buff_Ultimate", "cooldown_reduction_ultimate"),
+];
+
+struct Trade {
+    screen: u64,
+    shards: f64,
+    before: [Option<f64>; 5],
+}
+
+impl Trade {
+    fn open(row: &Row) -> Option<Self> {
+        if text(row, "selection_screen") != "SelectionMenu"
+            || text(row, "selection_kind") != "other"
+        {
+            return None;
+        }
+        Some(Self {
+            screen: num(row, "selection_serial")?,
+            shards: row.get("shards")?.as_f64()?,
+            before: RAVENS.map(|(_, k)| row.get(k).and_then(Value::as_f64)),
+        })
+    }
+
+    fn sold_raven(&self, row: &Row, i: usize) -> Option<&'static str> {
+        if num(row, &format!("choice_{i}_screen_serial"))? != self.screen
+            || (row.get("shards")?.as_f64()? - self.shards - 450.).abs() > 0.001
+        {
+            return None;
+        }
+        let mut sold = None;
+        for ((id, key), before) in RAVENS.into_iter().zip(self.before) {
+            let (Some(a), Some(b)) = (before, row.get(key).and_then(Value::as_f64)) else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            if sold.is_some() || a < 0.01 || (a - b * 0.75).abs() > 0.00015 {
+                return None;
+            }
+            sold = Some(id);
+        }
+        sold
     }
 }
