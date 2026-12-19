@@ -139,8 +139,6 @@ pub fn classify(row: &Row) -> Screen {
     let context = source.to_ascii_lowercase();
     let trade = if risky {
         "Avoid health costs. Protect your core talents"
-    } else if no_rolls {
-        "Favor rerolls or upgrades over a full reset"
     } else {
         "Weigh the reward against lost items or abilities"
     };
@@ -148,7 +146,23 @@ pub fn classify(row: &Row) -> Screen {
         return Screen::Blocked;
     }
     if context.contains("refugee") {
-        return hint("Refugees’ Camp", trade);
+        if crate::item_coach::verified_ids(row).is_some() {
+            return Screen::Normal;
+        }
+        let cost = match crate::history::scenario_name(source) {
+            Some("Shylock") => "Trading costs a Rare or Epic object. Check set bonuses first",
+            Some("Maria" | "Dodger") => "Check which object you would lose before trading",
+            Some("Wayland" | "Wandering Crone" | "Johann") => {
+                "Check the curse duration before giving up an ability"
+            }
+            Some("Victor") => "Higher Crit Chance costs Vitality",
+            Some("Elaine") => "Both options cost a quarter of your maximum health",
+            Some("Shoe Lady") => "Choose between Shards and a Star of Fate",
+            Some("Matchstick") => "Taking Shards costs Armor. A hug grants Vitality",
+            Some("King’s Man") => "Both choices grant Shards. Compare Damage and Armor costs",
+            _ => trade,
+        };
+        return hint("Refugees’ Camp", cost);
     }
     if let Some(pick) = crate::item_coach::room_pick(row) {
         return Screen::Hint(pick);
@@ -355,6 +369,21 @@ mod tests {
         assert!(matches!(screen(&r), Screen::Hint(a) if a.title=="Quest reward"));
         r["stock_probe_status"] = json!("awaiting_reroll");
         assert!(matches!(screen(&r), Screen::Blocked));
+    }
+
+    #[test]
+    fn generic_interactions_do_not_promise_resets_or_replace_item_offers() {
+        let mut r =
+            json!({"selection_screen":"SelectionMenu","selection_kind":"other","rerolls":0});
+        let read = |r: &Value| classify(r.as_object().unwrap());
+        assert!(matches!(read(&r), Screen::Hint(a) if !a.detail.contains("reset")));
+        r["interaction_source"] = json!("Refugee_Scenario_Old_Man_2");
+        assert!(matches!(read(&r), Screen::Hint(a) if a.detail.contains("Rare or Epic")));
+        r["item_menu"] = json!(1);
+        r["selection_kind"] = json!("item_or_reward");
+        r["stock_probe"] = json!("Damage_Attack|Damage_Power");
+        r["stock_sources"] = json!("owner_resource|owner_resource");
+        assert!(matches!(read(&r), Screen::Normal));
     }
 
     #[test]

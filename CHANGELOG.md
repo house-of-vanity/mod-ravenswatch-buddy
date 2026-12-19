@@ -42,10 +42,10 @@
 
 ### Fixed
 
+- **CLI** — Recognize the remaining refugee scenario names in recorded dialogue outcomes.
+- **Desktop + In-game** — Shylock trades invalidate stale inventory totals. Run History discounts sold Raven objects when the payment and cooldown change agree. Camp hints no longer suggest unrelated talent resets.
 - **In-game** — Keep counting solo item grants and registrations when the SDK temporarily follows a projectile instead of the hero.
-
 - **Desktop** — Run History recovers missing solo items from confirmed picks and purchases, orders talents newest first when recorded, and skips redundant “Learned” entries when rebuilding a hero.
-
 - **Desktop + In-game** — Pied Piper's projectiles no longer cause Buddy to lose his identity and ability icons mid-chapter in solo runs.
 - **In-game** — The overlay keeps the last confirmed Ultimate icon during a player tracking gap and shows verified item offers in menu order with icons when it can't rank them.
 - **Desktop** — Run History hides outdated item offers and advice after a paid reroll until the recording shows the replacement cards.

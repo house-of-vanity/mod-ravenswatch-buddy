@@ -218,7 +218,7 @@ assert(row.grant_2_resource == "TestItem")
 handlers["run:end"]()
 R.interact.name = function(p)
     assert(p == 14)
-    return "Refugee_Scenario_Woman_2"
+    return "Refugee_Scenario_Woman_2", 0x28, {{via="EntitySettings", text="Refugee_Scenario_Woman_2"}}
 end
 interact({phase="request",entity=14})
 interact({phase="local_success", b=777})
