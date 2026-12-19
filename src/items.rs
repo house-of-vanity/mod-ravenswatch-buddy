@@ -256,6 +256,7 @@ struct Build<'a> {
     attack: bool,
     volcanic_shots: Option<u8>,
     speed_talent: bool,
+    healing_talent: bool,
     healing_burst: bool,
     dash: bool,
     power: bool,
@@ -310,13 +311,14 @@ impl<'a> Build<'a> {
         let lucky = Melody::LuckyHans.completed(row);
         let evidence = crate::combat::evidence(row);
         let focus = evidence.as_ref().and_then(|e| e.focus(row));
+        let minimum_choices = if rules.fewer_choices { 2 } else { 3 };
         let doubled = if row.get("keyed_chest_inferred").and_then(|v| v.as_bool()) == Some(true)
             && n("hero_count") == Some(1.)
             && row.get("stock_probe_status").and_then(|v| v.as_str()) == Some("sampled")
         {
             crate::item_coach::verified_ids(row)
                 .filter(|ids| {
-                    ids.len() >= if rules.fewer_choices { 2 } else { 3 }
+                    ids.len() >= minimum_choices
                         && ids.iter().all(|id| {
                             catalog_item(id)
                                 .is_some_and(|item| set_size(&item.rarity, lucky).is_some())
@@ -392,6 +394,7 @@ impl<'a> Build<'a> {
                 }),
             volcanic_shots,
             speed_talent: affinity.speed_talent,
+            healing_talent: affinity.healing_talent,
             healing_burst: volcanic_shots.is_some() && crate::heroes::attack_lifesteal(row),
             attack: affinity.damage.contains("Attack"),
             dash: affinity.casts.contains("Dash"),
@@ -1343,6 +1346,11 @@ mod tests {
             assert_eq!(wing(&other).score + 24, wing(&r).score);
             assert!(!wing(&other).reason.contains("×2"));
         }
+        r["stock_probe"] = json!("Dash_Deal_Damage|Reduce_Dash_CD");
+        r["stock_sources"] = json!("owner_resource|owner_resource");
+        assert!(!wing(&r).reason.contains("×2"));
+        r["run_modifiers"] = json!("LessChoices");
+        assert!(wing(&r).reason.contains("×2"));
         r["item_stacks"]["Reduce_Dash_CD"] = json!(2);
         assert!(!wing(&r).reason.contains("Set"));
         r.as_object_mut().unwrap().remove("melody_seen");

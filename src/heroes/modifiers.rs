@@ -69,7 +69,12 @@ mod tests {
         assert_eq!(pick(&r), "Suggested · Distant Explosions");
         r["hero_rank"] = json!(2);
         assert_eq!(pick(&r), "Suggested · Shadow Strikes");
-        r["run_modifiers"] = json!("NightOnly");
+        r["run_modifiers"] = json!("DayOnly|LessChoices");
+        r["candidate_count"] = json!(3);
+        r["candidate_3"] = json!("SpecialCanHold");
+        r.as_object_mut().unwrap().remove("candidate_4");
+        assert_eq!(pick(&r), "Suggested · Distant Explosions");
+        r["run_modifiers"] = json!("NightOnly|LessChoices");
         assert_eq!(pick(&r), "Suggested · Devourer");
     }
 
@@ -84,6 +89,18 @@ mod tests {
         assert!(!speed(&r));
         r["held_talents"] = json!("PassiveComboUseBonus|TraitActive");
         assert!(speed(&r));
+    }
+
+    #[test]
+    fn eclipse_removes_carmillas_healing_synergy() {
+        let mut r = json!({"hero_name":"Carmilla","held_talents":"TraitHealBuff","run_modifiers":"NightOnly"});
+        let healing = |v: &serde_json::Value| {
+            let r = v.as_object().unwrap();
+            heroes::affinities(r, heroes::identify(r)).healing_talent
+        };
+        assert!(!healing(&r));
+        r["run_modifiers"] = json!("DayOnly");
+        assert!(healing(&r));
     }
 
     #[test]

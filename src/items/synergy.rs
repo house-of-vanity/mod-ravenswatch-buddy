@@ -397,14 +397,7 @@ impl Build<'_> {
                 (88, "Activate Porridge’s +30 DMG while shielded")
             }
             "Healing_Effect" if has("Curse_Life_On_Hit") => (82, "Boost Black Lotus lifesteal"),
-            "Healing_Effect"
-                if has("Defense_Heal")
-                    || self.skills.iter().any(|name| {
-                        crate::heroes::heals_heroes(name)
-                            && (self.rules.healing(name)
-                                || (*name == "Adrenaline" && skill("Shapeshifter")))
-                    }) =>
-            {
+            "Healing_Effect" if has("Defense_Heal") || self.healing_talent => {
                 (80, "Boost healing from your abilities")
             }
             "Healing_Effect" if self.set("Gain_Passive_Heal") => {

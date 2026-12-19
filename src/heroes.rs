@@ -55,6 +55,7 @@ pub(super) struct Affinities<'a> {
     pub names: Vec<&'a str>,
     pub defense_count: usize,
     pub speed_talent: bool,
+    pub healing_talent: bool,
 }
 
 pub struct Hero {
@@ -218,6 +219,7 @@ pub(super) fn affinities(row: &Row, hero: Option<&'static Hero>) -> Affinities<'
         result.statuses.extend(t.applies.iter().map(String::as_str));
         result.crit |= t.tags.iter().any(|tag| tag == "Crit");
         result.defense_count += usize::from(t.tags.iter().any(|tag| tag == "Defense"));
+        result.healing_talent |= heals_heroes(&t.name) && t.active_tag(rules, "Heal");
         result.speed_talent |= grants_attack_speed(&t.name) && t.active_tag(rules, "Attack");
     };
     if let Some(h) = hero {
@@ -375,7 +377,8 @@ pub fn annotate(row: &mut Row) {
 fn infer_starters(hero: &Hero, row: &mut Row) {
     let number = |k: &str| row.get(k).and_then(|v| v.as_u64());
     let text = |k: &str| row.get(k).and_then(|v| v.as_str());
-    if number("level") != Some(1)
+    if crate::modifiers::Modifiers::read(row).fewer_choices
+        || number("level") != Some(1)
         || number("chapter") != Some(0)
         || number("talent_count") != Some(0)
         || text("held_talents") != Some("")
@@ -410,25 +413,32 @@ fn infer_starters(hero: &Hero, row: &mut Row) {
 
 fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
     let mut offered = HashSet::new();
-    if row
+    let rules = crate::modifiers::Modifiers::read(row);
+    let count = row
         .get("candidate_count")
         .and_then(|v| v.as_u64())
-        .is_some_and(|n| n != 4)
+        .unwrap_or(4);
+    if rules.fewer_choices
+        && row
+            .get("candidate_source")
+            .is_some_and(|v| v == "starter_roster")
     {
         return None;
     }
-    for i in 1..=4 {
+    if count != 4 && !(rules.fewer_choices && count == 3 && !row.contains_key("candidate_4")) {
+        return None;
+    }
+    for i in 1..=count {
         let t = hero.lookup(row.get(&format!("candidate_{i}"))?.as_str()?)?;
         if t.stage != 0 || !offered.insert(t.name.as_str()) {
             return None;
         }
     }
     let rank = hero.rank(row).unwrap_or(1);
-    let rules = crate::modifiers::Modifiers::read(row);
     let (pick, why) = match hero.name.as_str() {
         "Pied Piper" if rank >= 5 => ("Virtuoso", "Move while attacking and build around Power"),
         "Pied Piper" => ("Horde", "Build around a larger swarm of rats"),
-        "Scarlet" if rules.day && rank >= 2 => (
+        "Scarlet" if rules.day && rank >= 2 && offered.contains("Shadow Strikes") => (
             "Shadow Strikes",
             "Eternal Sun · Build crit chance during Human Defense",
         ),
@@ -614,7 +624,7 @@ pub fn tied_pair(row: &Row) -> Option<[coach::Card; 2]> {
 }
 
 // A Heal tag can also mean health costs or internal damage.
-pub(crate) fn heals_heroes(name: &str) -> bool {
+fn heals_heroes(name: &str) -> bool {
     matches!(
         name,
         "Adrenaline"
