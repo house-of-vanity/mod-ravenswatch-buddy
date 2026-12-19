@@ -138,9 +138,10 @@ impl Watcher {
             && let Ok(bytes) = read_profile(&path)
         {
             let hash = blake3::hash(&bytes).to_hex();
-            if Checkpoint::parse(&bytes).is_some_and(|cp| cp.matches_resume(row)) {
-                row.insert("recording_resume".into(), hash.to_string().into());
+            if !Checkpoint::parse(&bytes).is_some_and(|cp| cp.matches_resume(row)) {
+                return Ok(String::new());
             }
+            row.insert("recording_resume".into(), hash.to_string().into());
             if restored == hash.as_str() {
                 row.insert("recording_fork".into(), true.into());
             } else if let Some((parent, expected)) = value.split_once(' ')
@@ -674,6 +675,40 @@ mod tests {
         watcher.poll(root, true).unwrap();
         assert!(watcher.saved("first").is_some());
         assert_eq!(fs::read_dir(root.join("checkpoints")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn matching_file_alone_cannot_link_a_conflicting_resume() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let (state, path) = fixture(root);
+        let bytes = test_profile();
+        fs::write(&path, &bytes).unwrap();
+        let cp = Checkpoint::parse(&bytes).unwrap();
+        let marker = format!("previous {}", blake3::hash(&bytes).to_hex());
+        for (key, value) in [
+            ("resume_level", json!(99)),
+            ("resume_shards", json!(0)),
+            ("hero_name", json!("Juliet")),
+        ] {
+            fs::write(root.join("continuation"), &marker).unwrap();
+            let mut row = cp.summary();
+            cp.mark_resume(&mut row);
+            row.insert(key.into(), value);
+            assert_eq!(
+                Watcher::new(&state).begin(root, "next", &mut row).unwrap(),
+                ""
+            );
+            assert!(!row.contains_key("recording_resume"));
+        }
+        // The controller scan often finishes after the first gameplay sample.
+        fs::write(root.join("continuation"), marker).unwrap();
+        let mut row = Row::new();
+        cp.mark_resume(&mut row);
+        assert_eq!(
+            Watcher::new(&state).begin(root, "next", &mut row).unwrap(),
+            "previous"
+        );
     }
 
     #[test]

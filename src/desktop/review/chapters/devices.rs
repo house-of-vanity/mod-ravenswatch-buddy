@@ -124,7 +124,14 @@ struct Boundary {
 }
 
 pub fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
-    let sessions = unique(list);
+    join(unique(list), &[], true)
+}
+
+pub(super) fn join(
+    sessions: Vec<Arc<Run>>,
+    saves: &[Arc<Run>],
+    across_devices: bool,
+) -> Vec<Arc<Run>> {
     let mut boundaries = HashMap::<blake3::Hash, Boundary>::new();
     for (i, run) in sessions.iter().enumerate() {
         if continuity::id(&run.file).is_none() {
@@ -144,6 +151,7 @@ pub fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
     let mut roots = vec![true; sessions.len()];
     for boundary in boundaries.values() {
         if let ([a], [b]) = (boundary.saved.as_slice(), boundary.resumed.as_slice())
+            && (across_devices || sessions[*a].file.parent() == sessions[*b].file.parent())
             && adjacent(&sessions[*a], &sessions[*b])
         {
             successors[*a] = Some(*b);
@@ -188,7 +196,7 @@ pub fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
     for (mut i, _) in roots.into_iter().enumerate().filter(|(_, root)| *root) {
         let mut run = sessions[i].clone();
         while let Some(next) = successors[i] {
-            Arc::make_mut(&mut run).append(&sessions[next], &[]);
+            Arc::make_mut(&mut run).append(&sessions[next], saves);
             i = next;
         }
         runs.push(run);
@@ -235,6 +243,51 @@ mod tests {
         )
         .unwrap();
         file
+    }
+
+    #[test]
+    fn single_device_and_combined_views_agree_on_late_and_conflicting_links() {
+        for (before, fork, parent, other_hero, expected) in [
+            ("a", false, false, false, 1),
+            ("a", false, true, false, 1),
+            ("a", true, true, false, 2),
+            ("b", false, true, false, 2),
+            ("a", false, true, true, 2),
+        ] {
+            let tmp = Temp::new();
+            let first = write(&tmp.0, 0, "", "a", false);
+            let second = write(&tmp.0, 1, before, "", fork);
+            let mut data = fs::read_to_string(&second).unwrap();
+            if parent {
+                data = data.replace(
+                    r#""recording_parent":"""#,
+                    &format!(
+                        r#""recording_parent":"{}""#,
+                        continuity::id(&first).unwrap()
+                    ),
+                );
+            }
+            if other_hero {
+                data = data.replace("Pied Piper", "Juliet");
+            }
+            fs::write(&second, data).unwrap();
+            for all in [false, true] {
+                assert_eq!(Index::new(all).scan(&tmp.0).unwrap().len(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn two_attempts_from_the_same_checkpoint_stay_separate_locally() {
+        let tmp = Temp::new();
+        write(&tmp.0, 0, "", "a", false);
+        let second = write(&tmp.0, 1, "a", "", false);
+        fs::copy(
+            &second,
+            second.with_file_name("run-20261217-130000-000000.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(Index::default().scan(&tmp.0).unwrap().len(), 3);
     }
 
     #[test]

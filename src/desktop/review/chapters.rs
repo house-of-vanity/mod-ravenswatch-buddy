@@ -102,36 +102,10 @@ fn damage_before_resume(row: &Row) -> Value {
 }
 
 pub(super) fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
-    let (mut sessions, mut other): (Vec<_>, Vec<_>) = list
+    let (sessions, mut other): (Vec<_>, Vec<_>) = list
         .into_iter()
         .partition(|r| continuity::id(&r.file).is_some());
-    sessions.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut grouped: Vec<Arc<Run>> = Vec::new();
-    for next in sessions {
-        let opening = next.frames.iter().find(|f| {
-            f.party[0].contains_key("recording_parent") || f.party[0].contains_key("hero_name")
-        });
-        if let Some(opening) = opening
-            && let Some(previous) = grouped.last_mut()
-            && previous.result == "Recorded"
-            && previous
-                .marks
-                .last()
-                .is_some_and(|mark| mark.kind == Kind::Result)
-            && previous.file.parent() == next.file.parent()
-            && previous.frames.last().is_some_and(|f| f.party.len() == 1)
-            && next.frames[0].party.len() == 1
-            && continuity::follows(
-                previous.parts.last().unwrap(),
-                previous.last(),
-                &opening.party[0],
-            )
-        {
-            Arc::make_mut(previous).append(&next, &other);
-        } else {
-            grouped.push(next);
-        }
-    }
+    let grouped = devices::join(sessions, &other, false);
     other.extend(grouped);
     other.sort_by_key(|r| std::cmp::Reverse(r.when));
     other
