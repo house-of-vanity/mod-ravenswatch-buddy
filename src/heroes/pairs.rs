@@ -159,7 +159,9 @@ fn each_legal_order_reaches_the_live_talent_scorer() {
             let row = json!({"hero_name":hero,"hero_rank":9,"skill_menu":1,
                 "held_talents":held.key,"offer_count":2,"offer_1":offered.key,"offer_2":other.key,
                 "offer_tier_1":0,"offer_tier_2":0});
-            let cards = super::ranked_offers(h, row.as_object().unwrap()).unwrap();
+            let cards = super::ranked_offers(h, row.as_object().unwrap())
+                .unwrap()
+                .cards;
             assert!(
                 cards
                     .iter()
@@ -258,7 +260,9 @@ fn casts_and_scaling_change_inventory_support_for_offers() {
         "offer_1":"DefensePower","offer_2":"PowerCore","offer_tier_1":0,"offer_tier_2":0});
     let cards = |r: &serde_json::Value| {
         let row = r.as_object().unwrap();
-        super::ranked_offers(super::identify(row).unwrap(), row).unwrap()
+        super::ranked_offers(super::identify(row).unwrap(), row)
+            .unwrap()
+            .cards
     };
     r["active_items"] = json!("Damage_Power");
     let scored = cards(&r);
