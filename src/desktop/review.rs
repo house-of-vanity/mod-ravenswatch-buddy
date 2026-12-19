@@ -1,4 +1,5 @@
 mod chapters;
+mod legacy;
 mod pickups;
 mod recovery;
 mod timing;
@@ -162,6 +163,13 @@ impl Run {
     pub fn last(&self) -> &Row {
         &self.frames.last().unwrap().party[0]
     }
+    fn trim_tail_gap(&mut self) {
+        if self.frames.last().is_some_and(|f| f.gap) {
+            self.frames.pop();
+            self.marks.pop_if(|m| m.kind == Kind::Gap);
+        }
+    }
+
     fn mark(&mut self, ms: u64, kind: Kind, label: String) {
         self.marks.push(Mark { ms, kind, label });
     }
@@ -444,6 +452,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     }
     let mut runs = Vec::new();
     let mut current: Option<Run> = None;
+    let mut legacy = legacy::Session::default();
     let mut timer = timing::Clock::default();
     let mut player = heroes::Player::default();
     let mut roll = crate::choices::RecordedRoll::default();
@@ -474,6 +483,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             player.gap(&ev.snapshot);
             if matches!(ev.snapshot, Snapshot::Inactive) {
                 roll = Default::default();
+                legacy.inactive = true;
             }
             if let Some(run) = &mut current
                 && let Some(last) = run.frames.last()
@@ -504,10 +514,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         if !status.is_empty() {
             if let Some(mut run) = current.take() {
                 // Stop at the last gameplay sample, before the loading screen.
-                if run.frames.last().is_some_and(|f| f.gap) {
-                    run.frames.pop();
-                    run.marks.pop_if(|m| m.kind == Kind::Gap);
-                }
+                run.trim_tail_gap();
                 if status == "ready"
                     && let Some(hash) = row.get("recording_save")
                 {
@@ -539,6 +546,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
                 }
                 .into();
                 run.mark(run.end(), Kind::Result, run.result.clone());
+                std::mem::take(&mut legacy).finish(&mut run);
                 std::mem::take(&mut timer).finish(&mut run);
                 run.wall_ms = end - run.offset;
                 runs.push(run);
@@ -550,9 +558,12 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         }
         if current
             .as_ref()
-            .is_some_and(|r| library::restarted(r.last(), &row))
+            .is_some_and(|r| library::restarted(r.last(), &row) || legacy.restarted(&row))
         {
             let mut run = current.take().unwrap();
+            run.trim_tail_gap();
+            last_boss = None;
+            std::mem::take(&mut legacy).finish(&mut run);
             std::mem::take(&mut timer).finish(&mut run);
             runs.push(run);
         }
@@ -560,6 +571,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             recovery = Default::default();
             base(end)
         });
+        legacy.observe(&row);
         timer.record(end - run.offset, &row);
         if !row.contains_key("item_stacks") {
             player.reconcile(&mut row);
@@ -570,6 +582,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         run.observe(snapshot(row, end - run.offset, &mut recovery));
     }
     if let Some(mut run) = current {
+        legacy.finish(&mut run);
         timer.finish(&mut run);
         runs.push(run);
     }

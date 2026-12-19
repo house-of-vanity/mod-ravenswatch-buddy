@@ -43,6 +43,8 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Recognize Beowulf’s Explosive Fire under its in-game controller name.
+- **Desktop** — Early process-wide recordings split separate attempts after a confirmed restart. Complete starter menus and the equipped pick can identify heroes with shared starting talents.
 - **Desktop + In-game** — A lost solo hero binding no longer substitutes projectile balances for Stars or shards. Buddy uses independently checked scene counters when available and keeps Armor from the game’s stat report.
 - **CLI** — Recognize the remaining refugee scenario names in recorded dialogue outcomes.
 - **Desktop + In-game** — Shylock trades invalidate stale inventory totals. Run History discounts sold Raven objects when the payment and cooldown change agree. Camp hints no longer suggest unrelated talent resets.
