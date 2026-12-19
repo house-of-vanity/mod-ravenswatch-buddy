@@ -19,6 +19,18 @@ fn game_dir(command: &mut Command) -> Result<PathBuf> {
         .into())
 }
 
+#[cfg(any(windows, test))]
+fn installed_game(app: &std::path::Path) -> Option<PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct Install {
+        game: PathBuf,
+    }
+
+    let data = std::fs::read(app.join("overlay/install.json")).ok()?;
+    let Install { game } = serde_json::from_slice(&data).ok()?;
+    (game.is_absolute() && game.join("Ravenswatch.exe").is_file()).then_some(game)
+}
+
 pub fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
     let path = match path.or_else(|| {
         env::var_os("RW_BUDDY_STATE")
@@ -29,23 +41,43 @@ pub fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
         #[cfg(unix)]
         None => game_dir(&mut Command::new("/bin/sh"))?.join("mods/RavenswatchOverlay/.rsmm_state"),
         #[cfg(windows)]
-        None => PathBuf::from(
-            env::var_os("RW_BUDDY_GAME_DIR").ok_or("Set RW_BUDDY_GAME_DIR or pass --state")?,
-        )
-        .join("mods/RavenswatchOverlay/.rsmm_state"),
+        None => env::var_os("RW_BUDDY_GAME_DIR")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| installed_game(env::current_exe().ok()?.parent()?))
+            .ok_or("Set RW_BUDDY_GAME_DIR or pass --state")?
+            .join("mods/RavenswatchOverlay/.rsmm_state"),
     };
     eprintln!("Reading {}", path.display());
     Ok(path)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::library::tests::Temp;
-    use std::{fs, os::unix::fs::symlink};
+    use std::fs;
 
     #[test]
+    fn viewer_uses_the_installed_game_only_while_it_exists() {
+        let app = Temp::new();
+        let game = app.0.join("Профиль 1/Game");
+        let config = app.0.join("overlay/install.json");
+        assert_eq!(installed_game(&app.0), None);
+        fs::create_dir(app.0.join("overlay")).unwrap();
+        fs::write(&config, "{").unwrap();
+        assert_eq!(installed_game(&app.0), None);
+        fs::write(&config, serde_json::json!({"game": game}).to_string()).unwrap();
+        assert_eq!(installed_game(&app.0), None);
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("Ravenswatch.exe"), []).unwrap();
+        assert_eq!(installed_game(&app.0), Some(game));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn discover_moved_games_without_guessing_between_installs() {
+        use std::os::unix::fs::symlink;
         let home = Temp::new();
         let primary = home.0.join(".local/share/Steam");
         let primary_game = primary.join("steamapps/common/Ravenswatch");
