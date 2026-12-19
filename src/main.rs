@@ -57,15 +57,23 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
-    /// Render a passive Gamescope or X11 HUD on Linux.
-    #[cfg(target_os = "linux")]
+    /// Render a passive HUD over the game.
+    #[cfg(any(target_os = "linux", windows))]
     Overlay {
         #[arg(long)]
         state: Option<PathBuf>,
         #[arg(long)]
         font: Option<PathBuf>,
+        #[cfg(target_os = "linux")]
         #[arg(long)]
         gamescope: bool,
+        #[cfg(windows)]
+        #[arg(long)]
+        game: PathBuf,
+        /// Automatically archive runs until the game exits.
+        #[cfg(windows)]
+        #[arg(long)]
+        record: bool,
     },
     /// Verify local game textures without exporting them.
     IconCheck { game: PathBuf },
@@ -310,6 +318,16 @@ fn run() -> Result<()> {
             font,
             gamescope,
         } => hud::run(&state_path(state)?, font.as_deref(), gamescope)?,
+        #[cfg(windows)]
+        Command::Overlay {
+            state,
+            font,
+            game,
+            record,
+        } => {
+            let state = state.unwrap_or_else(|| game.join("mods/RavenswatchOverlay/.rsmm_state"));
+            hud::windows::run(&game, &state, font.as_deref(), record)?;
+        }
         Command::IconCheck { game } => hud::check_icons(&game)?,
         Command::Screenshot {
             image,

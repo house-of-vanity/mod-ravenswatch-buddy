@@ -25,6 +25,9 @@ jobs:
           - platform: macos-arm64
             runner: macos-15
             extension: dmg
+          - platform: windows-x86_64
+            runner: windows-latest
+            extension: exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
@@ -36,6 +39,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up stable Rust
+        shell: bash
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup override set stable
@@ -48,12 +52,13 @@ jobs:
           for suite in tests/*.lua; do lua5.4 "$suite"; done
           /usr/bin/python3 -m unittest -q test_overlay
       - name: Verify Rust
+        shell: bash
         run: |
           cargo fmt --check
           cargo clippy --locked --all-features --all-targets -- -D warnings
           cargo test --locked --all-features
-      - name: Set up Python for the RSMM importer
-        if: env.RELEASE_TAG == 'true' && runner.os == 'Linux'
+      - name: Set up Python for packaging
+        if: runner.os == 'Windows' || (env.RELEASE_TAG == 'true' && runner.os == 'Linux')
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -82,16 +87,57 @@ jobs:
         run: |
           bash package.sh --macos
           bash tests/package.sh
+      - name: Build and test Windows Setup
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          bash package.sh --windows
+          pwsh -NoProfile -File tests/test-setup.ps1
+      - name: Check out the Windows RSMM CLI and SDK for validation
+        if: runner.os == 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Ravenswatch-Modding/RavenswatchModManager
+          ref: e36dbe8b3e8c385e09bd023185a213f3fa69d0bc # CLI 60, RSMM 6.2.2
+          path: target/rsmm-windows-ci
+          sparse-checkout: |
+            src/rsmm
+            src/loader/lib/rsmm.lua
+            data/asset_map.json
+            data/symbols.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check import and lint of the Windows mod in an isolated profile
+        if: runner.os == 'Windows'
+        run: python -X utf8 tests/windows-rsmm.py --source target/rsmm-windows-ci
       - name: Upload tested package and checksum
-        if: env.RELEASE_TAG == 'true'
+        if: runner.os == 'Windows' || env.RELEASE_TAG == 'true'
+        id: package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ravenswatch-buddy-${{ matrix.platform }}
+          retention-days: ${{ env.RELEASE_TAG != 'true' && 30 || 0 }}
           path: |
             target/ravenswatch-buddy-*-${{ matrix.platform }}.${{ matrix.extension }}
             target/ravenswatch-buddy-*-${{ matrix.platform }}.${{ matrix.extension }}.sha256
           if-no-files-found: error
           compression-level: 0
+      - name: Link Windows Setup in the run summary
+        if: runner.os == 'Windows' && env.RELEASE_TAG != 'true'
+        shell: bash
+        env:
+          SETUP_URL: ${{ steps.package.outputs.artifact-url }}
+        run: |
+          test -n "$SETUP_URL"
+          {
+            printf '### [Download Windows x64 Setup (ZIP)](%s)\n\n' "$SETUP_URL"
+            printf 'Test build for `%s`. Sign in to GitHub and extract the ZIP.\n\n' "$GITHUB_SHA"
+            echo 'Run the unsigned installer and select **Desktop viewer and in-game overlay** to test both components.'
+            echo
+            echo 'SHA-256'
+            echo
+            sed 's/^/    /' target/ravenswatch-buddy-setup-*-windows-x86_64.exe.sha256
+          } >> "$GITHUB_STEP_SUMMARY"
 
   release:
     name: Publish GitHub Release
@@ -125,7 +171,8 @@ jobs:
         run: |
           prefix="ravenswatch-buddy-${GITHUB_REF_NAME#v}"
           assets=()
-          for file in "$prefix-linux-x86_64.tar.gz" "$prefix-macos-arm64.dmg"; do
+          for file in "$prefix-linux-x86_64.tar.gz" "$prefix-macos-arm64.dmg" \
+                      "ravenswatch-buddy-setup-${GITHUB_REF_NAME#v}-windows-x86_64.exe"; do
             sha256sum "$file" | diff -u "$file.sha256" -
             assets+=("$file" "$file.sha256")
           done

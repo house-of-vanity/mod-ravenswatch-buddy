@@ -64,7 +64,8 @@ def verify_loader(run, game):
                                 "--only", "loader", "--only", "loader-flags",
                                 "--only", "asset-map", "--only", "mods"))
         # Doctor can report success with a missing loader because it is optional for asset mods.
-        problems = {"loader.not-installed", "loader.runtime-missing", "loader.stale-dll"}
+        problems = {"loader.not-installed", "loader.runtime-missing", "loader.stale-dll",
+                    "loader.stale-plant", "loader.patterns-missing"}
         codes = {r.get("code") for section in report.get("sections", [])
                  for r in section.get("results", [])}
         return report.get("ok"), present() and not codes.intersection(problems)
@@ -81,14 +82,14 @@ def verify_loader(run, game):
         raise ValueError("RSMM did not enable hero capture. Check the selected profile.")
 
 
-def apply(source, cli, game, profile, previous, remove=False):
-    if game_open():
+def apply(source, cli, game, profile, previous, remove=False, is_running=game_open, backup=None):
+    if is_running():
         raise ValueError("Ravenswatch is running. Close it before changing the mod.")
     profile.mkdir(parents=True, exist_ok=True)
     library = profile / MOD
     runtime = game / "mods" / MOD
     for folder in (library, runtime):
-        if folder.is_symlink():
+        if folder.is_symlink() or (os.name == "nt" and folder.is_junction()):
             raise ValueError(f"Refusing to replace linked mod directory {folder}")
         manifest = folder / "manifest.toml"
         # An uninstall leaves the user's settings and loader state in the mod folder.
@@ -123,7 +124,7 @@ def apply(source, cli, game, profile, previous, remove=False):
         else:
             incoming = set()
 
-        if any(Path(f).name != f or not (f.endswith(".lua") or f in
+        if any(Path(f).name != f or ":" in f or not (f.endswith(".lua") or f in
                {"manifest.toml", "config_schema.toml"}) for f in files):
             raise ValueError("Unexpected file in Buddy's mod list.")
         # Only the shipped scripts and manifests are ours. Preserve settings and runtime state.
@@ -134,6 +135,8 @@ def apply(source, cli, game, profile, previous, remove=False):
                 if path.is_symlink():
                     raise ValueError(f"Unexpected linked mod file {path}")
                 before[path] = path.read_bytes() if path.exists() else None
+        if backup:
+            backup(before)
         try:
             if not remove:
                 library.mkdir(exist_ok=True)

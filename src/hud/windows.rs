@@ -1,0 +1,297 @@
+//! Click-through, non-activating window over the selected game's client area.
+use super::{Renderer, damage::EndScreen, surface_pixels};
+use crate::{LiveProfile, Result, Snapshot, library};
+use image::RgbaImage;
+use std::{
+    ffi::OsString,
+    io,
+    os::windows::ffi::OsStringExt,
+    path::Path,
+    ptr::{null, null_mut},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::{CloseHandle, HWND, POINT, RECT, SIZE},
+        Graphics::Gdi::*,
+        System::Threading::*,
+        UI::{HiDpi::*, WindowsAndMessaging::*},
+    },
+    core::w,
+};
+
+// A window title alone isn't enough to identify a specific installation.
+fn find_game(exe: &Path) -> Option<HWND> {
+    let mut window = null_mut();
+    loop {
+        window = unsafe { FindWindowExW(null_mut(), window, null(), w!("Ravenswatch")) };
+        if window.is_null() {
+            return None;
+        }
+        if window_exe(window).as_deref() == Some(exe) {
+            return Some(window);
+        }
+    }
+}
+
+fn window_exe(window: HWND) -> Option<std::path::PathBuf> {
+    let mut pid = 0;
+    let mut path = vec![0u16; 32768];
+    let mut size = path.len() as u32;
+    unsafe {
+        if GetWindowThreadProcessId(window, &mut pid) == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size);
+        CloseHandle(process);
+        if ok == 0 {
+            return None;
+        }
+        let actual = OsString::from_wide(&path[..size as usize]);
+        Path::new(&actual).canonicalize().ok()
+    }
+}
+
+struct Window(HWND);
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe { DestroyWindow(self.0) };
+    }
+}
+
+impl Window {
+    fn new() -> io::Result<Self> {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("Ravenswatch Buddy HUD"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        if hwnd.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(hwnd))
+    }
+
+    fn show(&self, image: &RgbaImage, at: POINT) -> io::Result<()> {
+        let bytes = surface_pixels(image, true);
+        let size = SIZE {
+            cx: image.width() as i32,
+            cy: image.height() as i32,
+        };
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size.cx,
+                biHeight: -size.cy, // Top-down, four bytes per pixel, no row padding.
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            if dc.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let mut bits = null_mut();
+            let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if bmp.is_null() {
+                let err = io::Error::last_os_error();
+                DeleteDC(dc);
+                return Err(err);
+            }
+            // The DIB above is exactly the size of the BGRA image.
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), bits.cast(), bytes.len());
+            let old = SelectObject(dc, bmp);
+            let ok = UpdateLayeredWindow(
+                self.0,
+                null_mut(),
+                &at,
+                &size,
+                dc,
+                &POINT::default(),
+                0,
+                &blend,
+                ULW_ALPHA,
+            );
+            let error = (ok == 0).then(io::Error::last_os_error);
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            if let Some(err) = error {
+                return Err(err);
+            }
+            // A game regaining focus may itself be topmost. Raise the panel again
+            // after every hide/show without activating it or moving the game.
+            if SetWindowPos(
+                self.0,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn display(game: HWND, state: &Path, mut renderer: Renderer, stop: &AtomicBool) -> Result<()> {
+    let hud = Window::new()?;
+    let mut profile = LiveProfile::default();
+    let mut results = EndScreen::default();
+    let mut previous = None;
+    let mut last_status = None;
+    while !stop.load(Ordering::Relaxed) && unsafe { IsWindow(game) } != 0 {
+        let mut msg = MSG::default();
+        let mut rect = RECT::default();
+        let mut origin = POINT::default();
+        let active = unsafe {
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            GetForegroundWindow() == game
+                && IsIconic(game) == 0
+                && GetClientRect(game, &mut rect) != 0
+                && ClientToScreen(game, &mut origin) != 0
+                && rect.right >= 500
+                && rect.bottom >= 300
+        };
+        let snapshot = profile.sample(state).unwrap_or(Snapshot::Invalid);
+        let status = match &snapshot {
+            Snapshot::Fresh(_) => "active",
+            Snapshot::Missing => "waiting for the RSMM collector",
+            Snapshot::Inactive => "no active run",
+            Snapshot::Stale => "stale RSMM state",
+            Snapshot::Future => "future timestamp",
+            Snapshot::Invalid => "invalid or unreadable RSMM state",
+        };
+        if last_status != Some(status) {
+            eprintln!("HUD {status}");
+            last_status = Some(status);
+        }
+        let panel = results.panel(snapshot).filter(|p| {
+            active
+                && (p.chapter.is_some()
+                    || p.rank.is_some()
+                    || !p.title.is_empty()
+                    || !p.bonuses.is_empty())
+        });
+        let (w, h) = (rect.right as u16, rect.bottom as u16);
+        let next = panel.map(|p| (p, w, h, origin.x, origin.y));
+        if next != previous {
+            if let Some((panel, ..)) = &next {
+                renderer.scale = (f32::from(w) / 1920.).clamp(0.85, 2.5);
+                let layout = renderer.layout(w, h);
+                let image = renderer.draw(panel);
+                let (x, y) = layout.visible(layout.default, image.height() as u16);
+                origin.x += x + (renderer.dimensions().0.saturating_sub(image.width()) / 2) as i32;
+                origin.y += y;
+                hud.show(&image, origin)?;
+            } else {
+                unsafe { ShowWindow(hud.0, SW_HIDE) };
+            }
+            previous = next;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Result<()> {
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let exe = game.join("Ravenswatch.exe").canonicalize()?;
+    let start = Instant::now();
+    let window = loop {
+        if let Some(window) = find_game(&exe) {
+            break window;
+        }
+        if start.elapsed() > Duration::from_secs(120) {
+            return Err("Timed out waiting for the selected Ravenswatch window".into());
+        }
+        thread::sleep(Duration::from_millis(500));
+    };
+    eprintln!("Found Ravenswatch, waiting for {}", state.display());
+    let renderer = Renderer::new(1920, font)?.with_game(Some(game));
+    let stop = AtomicBool::new(false);
+    thread::scope(|s| {
+        if record {
+            s.spawn(|| {
+                if let Err(e) = library::capture_until(state, &stop) {
+                    eprintln!("Recording failed: {e}");
+                }
+            });
+        }
+        let result = display(window, state, renderer, &stop);
+        stop.store(true, Ordering::Relaxed);
+        result
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layered_window_accepts_a_rendered_panel_without_taking_focus() {
+        let snapshot = serde_json::from_str(include_str!("../../tests/piper.json")).unwrap();
+        let panel = EndScreen::default().panel(snapshot).unwrap();
+        let mut renderer = Renderer::new(1920, None).unwrap();
+        renderer.layout(1920, 1080);
+        let image = renderer.draw(&panel);
+        let hud = Window::new().unwrap();
+        hud.show(
+            &image,
+            POINT {
+                x: -32000,
+                y: -32000,
+            },
+        )
+        .unwrap();
+        let mut bounds = RECT::default();
+        unsafe {
+            assert_ne!(GetForegroundWindow(), hud.0);
+            assert_ne!(GetWindowRect(hud.0, &mut bounds), 0);
+            assert_ne!(IsWindowVisible(hud.0), 0);
+            let styles = GetWindowLongW(hud.0, GWL_EXSTYLE) as u32;
+            let required = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+            assert_eq!(styles & required, required);
+        }
+        assert_eq!(bounds.right - bounds.left, image.width() as i32);
+        assert_eq!(bounds.bottom - bounds.top, image.height() as i32);
+    }
+}

@@ -58,17 +58,27 @@ PY
         "Ravenswatch Buddy" "$stage/$archive"
     mv "$stage/$archive" "target/$archive"
     rsync -a --delete "$app/" "target/Ravenswatch Buddy.app/"
+elif [[ ${1:-} == --windows ]]; then
+    target=x86_64-pc-windows-msvc
+    [[ $(rustc -vV | sed -n 's/^host: //p') == "$target" ]] || {
+        echo 'Build Windows Setup with x64 MSVC Rust on Windows' >&2
+        exit 1
+    }
+    cargo build --locked --release --features desktop --target "$target"
+    python -X utf8 packaging/notices.py "$target" target/ThirdPartyNotices.txt
+    python -X utf8 packaging/mod.py --standard
+    archive="ravenswatch-buddy-setup-$version-windows-x86_64.exe"
+    pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "${CARGO_TARGET_DIR:-target}/$target/release" "${archive%.exe}"
 elif [[ $# == 0 ]]; then
     target=x86_64-unknown-linux-gnu
     cargo build --locked --release --features desktop --target "$target"
     python3 packaging/notices.py "$target" target/ThirdPartyNotices.txt
+    python3 packaging/mod.py
     archive="ravenswatch-buddy-$version-linux-x86_64.tar.gz"
     python3 - "$target" "$archive" <<'PY'
-import io
 from pathlib import Path
 import sys
 import tarfile
-import zipfile
 
 def public(info):
     info.uid = info.gid = 0
@@ -87,23 +97,16 @@ with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
     for path in sorted(linux.rglob('*')):
         if path.is_file() and path.suffix in {'.desktop', '.py', '.sh', '.jpg'}:
             archive.add(path, arcname=str(path.relative_to(linux)), filter=public)
-    payload = io.BytesIO()
-    with zipfile.ZipFile(payload, 'w', compression=zipfile.ZIP_DEFLATED) as mod:
-        for path in sorted(Path('mod/RavenswatchOverlay').iterdir()):
-            if path.suffix == '.lua' or path.name in {'manifest.toml', 'config_schema.toml'}:
-                mod.write(path, path.relative_to('mod'))
-    info = tarfile.TarInfo('RavenswatchOverlay.zip')
-    info.size = payload.tell()
-    payload.seek(0)
-    archive.addfile(info, payload)
+    archive.add('target/RavenswatchOverlay.zip', arcname='RavenswatchOverlay.zip', filter=public)
 PY
 else
-    echo "Usage: $0 [--macos]" >&2
+    echo "Usage: $0 [--macos|--windows]" >&2
     exit 2
 fi
 (cd target && if [[ $archive == *.dmg ]]; then
     shasum -a 256 "$archive" > "$archive.sha256"
 else
-    sha256sum "$archive" > "$archive.sha256"
+    # Git Bash marks binary files with '*'. Match the Linux release verifier.
+    sha256sum "$archive" | sed 's/ [*]/  /' > "$archive.sha256"
 fi)
 echo "Built target/$archive"

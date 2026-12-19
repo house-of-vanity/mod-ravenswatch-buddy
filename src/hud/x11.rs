@@ -325,14 +325,7 @@ fn run_display(
                     input(&conn, win, &pointer, rect, &mask, gamescope)?;
                 }
                 let w = rect.width;
-                let mut bytes = Vec::with_capacity(rgba.len());
-                for p in rgba.pixels() {
-                    let [r, g, b, a] = p.0;
-                    // X11 ARGB surfaces require premultiplied channels.
-                    let alpha = if gamescope { a } else { 255 };
-                    let scale = |v: u8| ((u16::from(v) * u16::from(alpha) + 127) / 255) as u8;
-                    bytes.extend_from_slice(&[scale(b), scale(g), scale(r), alpha]);
-                }
+                let bytes = super::surface_pixels(&rgba, gamescope);
                 // Stay below the core X11 request limit. Present only complete frames.
                 let stride = w as usize * 4;
                 for (i, chunk) in bytes.chunks(stride * 32).enumerate() {

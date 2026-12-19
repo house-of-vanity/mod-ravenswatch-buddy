@@ -1,8 +1,11 @@
 use crate::Result;
-use std::{env, path::PathBuf, process::Command};
+#[cfg(unix)]
+use std::process::Command;
+use std::{env, path::PathBuf};
 
 pub const DISCOVER: &str = include_str!("steam.sh");
 
+#[cfg(unix)]
 fn game_dir(command: &mut Command) -> Result<PathBuf> {
     let output = command.args(["-c", DISCOVER]).output()?;
     if !output.status.success() {
@@ -23,13 +26,19 @@ pub fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
             .map(PathBuf::from)
     }) {
         Some(path) => path,
+        #[cfg(unix)]
         None => game_dir(&mut Command::new("/bin/sh"))?.join("mods/RavenswatchOverlay/.rsmm_state"),
+        #[cfg(windows)]
+        None => PathBuf::from(
+            env::var_os("RW_BUDDY_GAME_DIR").ok_or("Set RW_BUDDY_GAME_DIR or pass --state")?,
+        )
+        .join("mods/RavenswatchOverlay/.rsmm_state"),
     };
     eprintln!("Reading {}", path.display());
     Ok(path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::library::tests::Temp;

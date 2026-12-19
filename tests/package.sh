@@ -14,6 +14,12 @@ export HOME="$tmp/home" XDG_STATE_HOME="$tmp/state"
 mkdir -p "$HOME" "$tmp/library" "$tmp/install"
 version=$(awk -F '"' '/^version = /{print $2; exit}' Cargo.toml)
 case $(uname -s) in
+    MINGW*)
+        # test-setup.ps1 owns the installation and always uninstalls it.
+        install=$(cygpath -u "${1:?run tests/test-setup.ps1 on Windows}")
+        bin="$install/ravenswatch-buddy.exe"
+        notices="$install/licenses"
+        ;;
     Darwin)
         archive="ravenswatch-buddy-$version-macos-$(uname -m).dmg"
         (cd target && shasum -a 256 -c "$archive.sha256")

@@ -58,6 +58,7 @@ fn save(root: &Path, source: &Path, data: &[u8], summary: &Row, prefix: &str) ->
         return Err("Backup verification failed".into());
     }
     fs::rename(&tmp, parent.join(&id))?;
+    #[cfg(unix)]
     fs::File::open(&parent)?.sync_all()?;
     Ok(parent.join(id).join(name))
 }
@@ -373,6 +374,7 @@ impl RestoreJournal {
 
     fn clear(root: &Path) -> Result<()> {
         fs::remove_file(Self::path(root))?;
+        #[cfg(unix)]
         fs::File::open(root)?.sync_all()?;
         Ok(())
     }
@@ -521,7 +523,9 @@ mod tests {
         fs::create_dir_all(state.parent().unwrap()).unwrap();
         for p in [&path, &companion(&path).unwrap()] {
             fs::write(p, 0xaabb2222u32.to_le_bytes()).unwrap();
-            fs::File::open(p)
+            fs::File::options()
+                .write(true)
+                .open(p)
                 .unwrap()
                 .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(10000))
                 .unwrap();
@@ -556,7 +560,9 @@ mod tests {
         watcher.observe(&menu);
         watcher.poll(root, true).unwrap();
         assert!(!root.join("checkpoints").exists());
-        fs::File::open(&path)
+        fs::File::options()
+            .write(true)
+            .open(&path)
             .unwrap()
             .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(20000))
             .unwrap();
