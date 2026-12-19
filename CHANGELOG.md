@@ -43,6 +43,7 @@
 
 ### Fixed
 
+- **Desktop** — Chronicle combines simultaneous revival signals, skips unchanged cards during menu refreshes and stops treating sold shop slots as fresh rolls. New menus and rerolls stay visible.
 - **In-game** — Talent rolls can still be recognized when the SDK briefly switches away from the solo hero. Buddy retries partial roster reads and refreshes held rarities after upgrades that leave the talent count unchanged.
 - **CLI** — Coverage distinguishes verified Sandman slots from the hidden pool before a purchase. History and coverage resolve numbered talent upgrades using the recorded solo hero.
 - **Desktop + In-game** — Run History counts both copies of a solo locked-chest pick when the key, two-Star cost, cards and opening agree. A single hero in a multiplayer session no longer implies double loot.
