@@ -32,14 +32,19 @@ local function attach_config(row)
     row.keep_runs = tonumber(config.keep_runs) or 0
     row.keep_saves = tonumber(config.keep_saves) or 0
 end
-local captured, roster
-local candidates = {}
+local captured, roster, last_count
+local by_controller = {}
 
 -- A tier assignment can be a roll or an upgrade. Only associate it with the current menu.
 observers.observe("tier", "SkillController_SetTier", "vpi",
     function(_, controller, tier)
-        local candidate = candidates[controller]
-        local name = candidate and candidate.name
+        local candidate = by_controller[controller]
+        if not candidate or not captured or not inventory_owner.matches(captured) then return end
+        if candidate.held then
+            if tier ~= candidate.tier then last_count = nil end
+            return
+        end
+        local name = candidate.name
         local ultimate = name and name:gsub("[%s_]", ""):match("^SkillControllerUltimatePower[12]$")
         if name and tier and tier >= 0 and (tier <= 3 or (tier == 4 and ultimate)) then
             screens.tier(name, tier, candidate.category)
@@ -52,7 +57,7 @@ R.overlay.clear()
 placements.start()
 
 -- Preserve bursts between snapshots without guessing offer boundaries.
-local recent, held, last_count, tiers = {}, nil, nil, nil
+local recent, held, tiers = {}, nil, nil
 local melodies = require "melodies"
 local serial, pickup_requests = 0, 0
 local life = {}
@@ -64,7 +69,7 @@ local life_events = {
 }
 local function reset(started)
     recent, held, last_count, tiers = {}, nil, nil, nil
-    captured, candidates, roster = nil, {}, nil
+    captured, by_controller, roster = nil, {}, nil
     screens.reset()
     interactions.reset()
     melodies.reset()
@@ -78,7 +83,8 @@ R.on("run:start", function() results.reset(); reset(true) end)
 R.on("run:end", function(ev) results.finish(ev); reset(false) end)
 R.on("gameplay:MAP_GENERATION_DONE", function()
     inventory_owner.reset()
-    captured, candidates, roster, last_count = nil, {}, nil, nil
+    captured, by_controller, roster, last_count = nil, {}, nil, nil
+    held, tiers = nil, nil
     results.reset()
 end)
 R.on("gameplay:GAME_END_FAILED", function() results.terminal("defeat") end)
@@ -217,9 +223,11 @@ R.log("[buddy] choice listeners ready")
 local function refresh_held()
     if not R.run.playing() or not R.talent.owned or not R.talent.controllers then return end
     local hero = R.entity.hero()
-    if not hero then return end
+    -- Keep the confirmed controller lookup through a temporary solo actor swap.
+    -- Only scan and publish the roster while that hero is current.
+    if not hero or inventory_owner.current(hero) ~= hero then return end
     if hero ~= captured then
-        captured, held, tiers, last_count, candidates, roster = hero, nil, nil, nil, {}, nil
+        captured, held, tiers, last_count, by_controller, roster = hero, nil, nil, nil, {}, nil
     end
     local count = R.talent.owned()
     if not count then return end
@@ -227,13 +235,13 @@ local function refresh_held()
         inventory_owner.confirm(hero)
         return
     end
-    local names, levels, unheld, controllers = {}, {}, {}, {}
+    local names, levels, lookup, controllers = {}, {}, {}, {}
     for _, talent in ipairs(R.talent.controllers()) do
         if type(talent.name) == "string" and (talent.name:match("^Skill%s*Controller[%w ]+$")
             or talent.name:match("^Skill_[%w_]+$")) then
             controllers[#controllers + 1] = talent.name
         end
-        if talent.ptr and not talent.held then unheld[talent.ptr] = {name=talent.name, category=talent.category} end
+        if talent.ptr and talent.ptr ~= 0 then lookup[talent.ptr] = talent end
         if talent.held and talent.name then
             names[#names + 1] = talent.name
             levels[#levels + 1] = talent.name .. "=" .. tostring(talent.tier)
@@ -243,9 +251,11 @@ local function refresh_held()
         inventory_owner.confirm(hero)
         table.sort(controllers)
         roster = table.concat(controllers, "|")
+    else
+        roster = nil
     end
-    candidates = unheld
-    if #names == count then last_count = count end
+    by_controller = lookup
+    last_count = #names == count and count or nil
     local previous = tiers
     table.sort(names)
     table.sort(levels)
@@ -287,7 +297,7 @@ R.schedule.every(publish_interval, function()
         for _, name in pairs(life_events) do snapshot[name] = life[name] or 0 end
         snapshot.pickup_requests = pickup_requests
         inventory.attach(snapshot, recent)
-        if captured == R.entity.hero() then
+        if captured and captured == R.entity.hero() then
             snapshot.hero_controllers = roster
             snapshot.held_talents = held
             snapshot.talent_tiers = tiers

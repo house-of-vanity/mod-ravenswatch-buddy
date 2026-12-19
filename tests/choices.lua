@@ -141,8 +141,15 @@ assert(not row.choice_1_dispatcher and not row.choice_3_reveal_index)
 
 -- Prefer the full roster over the small set of held talents for hero identity.
 handlers["run:end"]()
+local scene = {hero_count=1,game_session_size=1,is_in_loading_screen=0,is_in_main_menu=0,current_chapter=1}
+local actor, maximum, scans, held_tier, partial = 1, 160, 0, 0, false
+R.game = {cached=function(key) return scene[key] end}
+R.entity.hero = function() return actor end
+R.hp = {max=function() return maximum end}
 R.talent.controllers = function()
-    local all = {{name="Skill Controller Attack Controller Burst",held=true,tier=0}}
+    scans = scans + 1
+    local all = {{name="Skill Controller Attack Controller Burst",ptr=99,held=true,tier=held_tier}}
+    if partial then return all end
     for _, name in ipairs({"Skill_Defense_Reload", "Skill Controller Passive More Ammo",
         "Skill Controller Passive Bonus Object", "Skill Controller Power Quest Explode",
         "Skill Controller Special Quest Dream Shard", "Skill Controller Attack Rose AOE",
@@ -155,6 +162,50 @@ timers[2]()
 timers.publish()
 assert(row.hero_controllers:find("Skill_Defense_Reload",1,true))
 assert(row.held_talents == "Skill Controller Attack Controller Burst")
+
+-- A rarity change can arrive without a separate skill or purchase event.
+observed, held_tier = nil, 2
+observe_tier(nil, 99, held_tier)
+assert(not observed)
+timers[2]()
+timers.publish()
+assert(row.talent_tiers == "Skill Controller Attack Controller Burst=2")
+observe_tier(nil, 99, held_tier)
+timers[2]()
+assert(scans == 2)
+
+-- A short scan must not make a partial lookup permanent.
+handlers["skill_selected"]({seq=35})
+partial = true
+timers[2]()
+timers.publish()
+assert(not row.hero_controllers)
+partial = false
+timers[2]()
+timers.publish()
+assert(scans == 4 and row.hero_controllers)
+
+-- A projectile replaces the SDK actor between the roster scan and the roll.
+actor, maximum = 7, nil
+handlers["skill_selected"]({seq=36})
+timers[2]()
+assert(scans == 4)
+handlers["ui:open"]({class="SelectionMenu",flow="talent"})
+observe_tier(nil, 101, 0)
+observe_tier(nil, 102, 1)
+timers.publish()
+assert(row.candidate_count == 2 and row.candidate_1 == "Skill_Defense_Reload")
+assert(row.candidate_tier_2 == 1 and not row.hero_controllers and not row.held_talents)
+handlers["ui:close"]({class="SelectionMenu"})
+observed = nil
+scene.current_chapter = 2
+observe_tier(nil, 101, 1)
+assert(not observed)
+handlers["gameplay:MAP_GENERATION_DONE"]({})
+actor = nil
+timers.publish()
+assert(not row.talent_tiers and not row.held_talents)
+R.game, R.hp = nil, nil
 handlers["run:end"]()
 timers.publish()
 assert(not row.hero_controllers)
@@ -174,7 +225,6 @@ assert(row.grant_1_resource == "TestItem" and row.grant_1_kind == "oCEntity")
 assert(row.grant_1_id == "unknown")
 
 -- Only accept the confirmed solo owner during a detached hero scan.
-local scene = {hero_count=1,game_session_size=1,is_in_loading_screen=0,is_in_main_menu=0,current_chapter=1}
 R.game = {cached=function(key) return scene[key] end}
 R.hp = {max=function() return nil end}
 require("inventory_owner").confirm(2)
