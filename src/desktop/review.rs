@@ -106,7 +106,7 @@ pub fn stacks(r: &Row) -> BTreeMap<String, u64> {
 #[derive(Clone)]
 pub struct Frame {
     pub ms: u64,
-    pub party: Vec<Row>,
+    pub party: Arc<[Row]>,
     pub gap: bool,
     pub offers: String,
     pub advice: String,
@@ -165,7 +165,13 @@ impl Run {
     fn mark(&mut self, ms: u64, kind: Kind, label: String) {
         self.marks.push(Mark { ms, kind, label });
     }
-    fn observe(&mut self, frame: Frame) {
+    fn observe(&mut self, mut frame: Frame) {
+        // Keep each timestamp and offer, sharing only identical player data.
+        if let Some(last) = self.frames.last()
+            && last.party == frame.party
+        {
+            frame.party = last.party.clone();
+        }
         let ms = frame.ms;
         let r = &frame.party[0];
         self.challenges.observe(r);
@@ -387,7 +393,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
     }
     Frame {
         ms,
-        party,
+        party: party.into(),
         gap: false,
         offers,
         advice,
@@ -445,13 +451,19 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     let mut end = 0;
     let mut last_boss = None;
     let mut size = 0;
-    for line in library::reader(path)?.lines() {
-        let line = line?;
+    let mut input = library::reader(path)?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
         size += line.len();
         if size > 512 << 20 {
             return Err("Recording exceeds 512 MiB".into());
         }
-        let Ok(ev) = serde_json::from_str::<Event>(&line) else {
+        let Ok(ev) = serde_json::from_str::<Event>(line) else {
             continue;
         };
         if ev.version != 1 || ev.elapsed_ms < end {
@@ -499,7 +511,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
                 if status == "ready"
                     && let Some(hash) = row.get("recording_save")
                 {
-                    run.frames.last_mut().unwrap().party[0]
+                    Arc::make_mut(&mut run.frames.last_mut().unwrap().party)[0]
                         .insert("recording_save".into(), hash.clone());
                 }
                 let chapter = num(run.last(), "chapter");
@@ -709,6 +721,21 @@ mod tests {
             .join("\n");
         std::fs::write(tmp.0.join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
+    }
+
+    #[test]
+    fn unchanged_players_share_storage_without_collapsing_frames() {
+        let run = timed(&[
+            (0, json!({"hp":55})),
+            (500, json!({"hp":55})),
+            (1000, json!({"hp":45})),
+        ]);
+        assert_eq!(run.frames.len(), 3);
+        let first = &run.frames[0].party;
+        assert!(Arc::ptr_eq(first, &run.frames[1].party));
+        assert_eq!(run.frames[1].ms, 500);
+        assert_eq!(first[0]["hp"], 55);
+        assert_eq!(run.last()["hp"], 45);
     }
 
     #[test]
