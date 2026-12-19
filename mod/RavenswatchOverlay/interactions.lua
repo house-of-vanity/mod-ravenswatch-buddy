@@ -8,15 +8,19 @@ function M.reset()
     screens.interaction(nil, true)
 end
 
-local function resource(entity)
+local function resource(entity, strict)
     -- Passing the event itself lets the SDK fall back to the actor.
-    local ok, path = pcall(R.interact.name, entity)
+    local ok, path, off, hits = pcall(R.interact.name, entity)
     if not ok or type(path) ~= "string" then return end
     local name = path:match("([^/\\]+)$")
     name = name and name:gsub("%.entity%.ot$", "")
     if not name or #name > 120 or not name:match("^[%w_ '%.%-]+$") then return end
     local id = name:gsub("[' ]+", "_")
     if id:lower():match("^hero_") then return end
+    if strict or id:match("^Refugee_Scenario_") then
+        local hit = type(hits) == "table" and hits[1]
+        if not (hit and hit.via and hit.text == path and off == 0x28) then return end
+    end
     return id
 end
 
@@ -70,8 +74,22 @@ function M.observe(ev)
     if phase == "request" then
         source = request(ev, now)
     elseif phase == "local_success" or phase == "success" then
+        local requested = pending ~= nil
         source, match = outcome(ev, now)
-        if phase == "local_success" then screens.interaction(source) end
+        -- Some selection menus have only a success phase. Use a typed
+        -- target if provided, never an actor, nearby string or dispatcher.
+        local direct
+        if not requested and ev.entity and ev.entity ~= 0 and ev.entity ~= ev.interactor
+            and R.game and R.game.cached and R.game.cached("game_session_size") == 1
+            and R.game.cached("hero_count") == 1 then
+            direct = resource(ev.entity, true)
+            if direct and direct:match("^Refugee_Scenario_") then
+                source, match = direct, "target"
+            end
+        end
+        if phase == "local_success" or (direct and source) then
+            screens.interaction(source)
+        end
     else return end
     R.log("[buddy] interaction", phase, ev.seq or 0, source or "unresolved", match or "-")
     screens.trace_interaction(phase, source, match, pending)

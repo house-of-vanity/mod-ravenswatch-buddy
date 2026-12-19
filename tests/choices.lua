@@ -218,7 +218,7 @@ assert(row.grant_2_resource == "TestItem")
 handlers["run:end"]()
 R.interact.name = function(p)
     assert(p == 14)
-    return "Refugee_Scenario_Woman_2"
+    return "Refugee_Scenario_Woman_2", 0x28, {{via="EntitySettings", text="Refugee_Scenario_Woman_2"}}
 end
 interact({phase="request",entity=14})
 interact({phase="local_success", b=777})
@@ -297,6 +297,16 @@ handlers["run:end"]()
 timers.publish()
 assert(row.grant_totals == "" and row.grant_history == "partial")
 assert(not row.pending_melody and not row.completed_melodies and not row.melody_seen)
+
+for _, trade in ipairs({"Old_Man_2", "Woman_4", "Child_2"}) do
+    handlers["run:start"]()
+    package.loaded.collector.sample = function() return {chapter=0} end
+    dialogue(trade, "failed")
+    assert(row.grant_history == "first_chapter")
+    dialogue(trade, "success")
+    assert(row.grant_history == "unresolved")
+    handlers["run:end"]()
+end
 
 -- Resume identity stays fixed when shards and levels change.
 local loaded = {chapter=1, level=5, shards=206}

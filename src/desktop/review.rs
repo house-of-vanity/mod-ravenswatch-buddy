@@ -73,8 +73,8 @@ fn tier(n: u64) -> &'static str {
 
 pub fn stacks(r: &Row) -> BTreeMap<String, u64> {
     if let Some(items) = r
-        .get("item_stacks")
-        .or_else(|| r.get("review_stacks"))
+        .get("review_stacks")
+        .or_else(|| r.get("item_stacks"))
         .and_then(Value::as_object)
     {
         return items
@@ -855,6 +855,39 @@ mod tests {
             .map(|m| m.label.as_str())
             .collect();
         assert_eq!(changes, ["Low Notes · Epic"]);
+    }
+
+    #[test]
+    fn only_a_matching_epic_sale_can_remove_a_raven_copy() {
+        let open = json!({"hero_name":"Pied Piper","combat_run":1,"hero_count":1,"game_session_size":1,
+            "hp":80,"selection_screen":"SelectionMenu","selection_kind":"other","selection_serial":6,
+            "item_stacks":{"Reduce_Secondary_CD":1},"grant_history":"first_chapter",
+            "grant_totals":"Reduce_Secondary_CD=1","shards":100,"special_cooldown_multiplier":0.75,
+            "power_cooldown_multiplier":0.75});
+        let sale = json!({"hero_name":"Pied Piper","combat_run":1,"hero_count":1,"game_session_size":1,
+            "hp":80,"choice_1_event":"event_end","choice_1_status":"success","choice_1_type":"refugee",
+            "choice_1_serial":7,"choice_1_screen_serial":6,"choice_1_event_name":"Refugee_Scenario_Old_Man_2",
+            "grant_history":"unresolved","grant_totals":"Reduce_Secondary_CD=1",
+            "shards":550,"special_cooldown_multiplier":1,"power_cooldown_multiplier":0.75});
+        for (k, v) in [
+            ("choice_1_status", json!("failed")),
+            ("choice_1_screen_serial", json!(5)),
+            ("shards", json!(400)),
+            ("special_cooldown_multiplier", json!(0.75)),
+            ("power_cooldown_multiplier", json!(1)),
+        ] {
+            let mut other = sale.clone();
+            other[k] = v;
+            let run = timed(&[(0, open.clone()), (100, other)]);
+            assert_eq!(stacks(run.last())["Reduce_Secondary_CD"], 1, "{k}");
+        }
+        let mut next = sale.clone();
+        next["choice_2_event"] = json!("object_selected");
+        next["choice_2_object_name"] = json!("Reduce_Secondary_CD");
+        next["choice_2_serial"] = json!(9);
+        let run = timed(&[(0, open), (100, sale.clone()), (200, sale), (300, next)]);
+        assert!(stacks(&run.frames[1].party[0]).is_empty());
+        assert_eq!(stacks(run.last())["Reduce_Secondary_CD"], 1);
     }
 
     #[test]

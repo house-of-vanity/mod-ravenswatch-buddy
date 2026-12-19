@@ -35,17 +35,29 @@ impl Vitals {
     }
 }
 
-// Observed dialogue aliases. Preserve the scenario key for cross-run checks.
+// Dialogue aliases matched against observed effects and the camp trade list.
+// https://ravenswatch.wiki.gg/wiki/Refugees
 pub fn scenario_name(id: &str) -> Option<&'static str> {
     match id {
+        "Refugee_Scenario_Child_1" => Some("Matchstick"),
+        "Refugee_Scenario_Child_2" => Some("Dodger"),
         "Refugee_Scenario_Child_3" => Some("Lise"),
-        "Refugee_Scenario_Old_Woman_1" => Some("Shoe Lady"),
-        "Refugee_Scenario_Old_Woman_2" => Some("Wandering Crone"),
-        "Refugee_Scenario_Woman_1" => Some("Fedelma"),
-        "Refugee_Scenario_Woman_2" => Some("Elaine"),
-        "Refugee_Scenario_Woman_4" => Some("Maria"),
+        "Refugee_Scenario_Man_1" => Some("Johann"),
         "Refugee_Scenario_Man_2" => Some("Wayland"),
         "Refugee_Scenario_Man_3" => Some("Victor"),
+        "Refugee_Scenario_Man_4" => Some("King’s Man"),
+        "Refugee_Scenario_Old_Man_1" => Some("Cowherd"),
+        "Refugee_Scenario_Old_Man_2" => Some("Shylock"),
+        "Refugee_Scenario_Old_Man_3" => Some("Finn"),
+        "Refugee_Scenario_Old_Man_4" => Some("Arjan"),
+        "Refugee_Scenario_Old_Woman_1" => Some("Shoe Lady"),
+        "Refugee_Scenario_Old_Woman_2" => Some("Wandering Crone"),
+        "Refugee_Scenario_Old_Woman_3" => Some("Rosina"),
+        "Refugee_Scenario_Old_Woman_4" => Some("Hua"),
+        "Refugee_Scenario_Woman_1" => Some("Fedelma"),
+        "Refugee_Scenario_Woman_2" => Some("Elaine"),
+        "Refugee_Scenario_Woman_3" => Some("Afiong"),
+        "Refugee_Scenario_Woman_4" => Some("Maria"),
         _ => None,
     }
 }

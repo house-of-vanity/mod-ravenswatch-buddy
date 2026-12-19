@@ -90,6 +90,13 @@ impl Build {
                         self.pickups.choice(row, i, id);
                     }
                 }
+                "event_end"
+                    if field("type") == "refugee"
+                        && field("event_name") == "Refugee_Scenario_Old_Man_2"
+                        && field("status") == "success" =>
+                {
+                    self.pickups.sale(row, i)
+                }
                 "gameplay:RESET_SKILLS" => {
                     self.newest.clear();
                     if lost {

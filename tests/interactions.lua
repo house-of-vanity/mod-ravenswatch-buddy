@@ -50,3 +50,30 @@ for _, invalid in ipairs({"Hero_Merlin","secret\nvalue",""}) do
     ask(0x1000)
     assert(not open(player).interaction_source)
 end
+
+-- No request phase. Loose name matches and party targets remain untrusted.
+local sdk = package.loaded.rsmm
+local players, typed = 1, false
+sdk.game = {cached=function() return players end}
+path = "Refugee_Scenario_Old_Man_2"
+sdk.interact.name = function(p)
+    assert(p == 0x2000)
+    return path, 0x28, {{text=path, via=typed and "EntitySettings" or nil}}
+end
+local function direct(ev)
+    s.reset()
+    i.reset()
+    i.observe(ev)
+    s.event("ui:open", {class="SelectionMenu"}, 2)
+    local result = {}
+    s.attach(result)
+    return result.interaction_source
+end
+local ev = {phase="success",entity=0x2000}
+assert(not direct(ev))
+typed = true
+assert(direct(ev) == path)
+assert(not direct({phase="success",entity=0x2000,interactor=0x2000}))
+assert(not direct({phase="success",dispatcher=0x2000}))
+players = 2
+assert(not direct(ev))
