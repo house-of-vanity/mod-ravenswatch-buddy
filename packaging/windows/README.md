@@ -24,7 +24,7 @@ Run the installer test on a machine without an installed copy of Buddy. It creat
 pwsh -NoProfile -File tests/test-setup.ps1
 ```
 
-The test covers all three component selections, Unicode paths, upgrades, matching and mismatched game data, loader refresh, failed apply and removal, and retention of settings. A disposable command-line program simulates RSMM for these file operations. A separate hidden test window publishes sample rows in RSMM's state-file format. The installed launcher must detect that window, read fresh data and archive a run on exit. The Rust window test checks painting, topmost and click-through flags, and focus preservation.
+The test covers all three component selections, Unicode paths, upgrades, matching and mismatched game data, loader refresh, failed apply and removal, local-only removal after moving the game, and retention of settings. A disposable command-line program simulates RSMM for these file operations. A separate hidden test window publishes sample rows in RSMM's state-file format. The installed launcher must detect that window, read fresh data and archive a run on exit. The Rust window test checks painting, topmost and click-through flags, and focus preservation.
 
 To check the ZIP with a real RSMM CLI, run the following in PowerShell from the repository root. The test only imports and lints in a temporary profile. It does not apply mods or start Ravenswatch.
 
@@ -43,6 +43,12 @@ The [desktop app](https://github.com/Ravenswatch-Modding/RavenswatchModManager/r
 - Setup runs Doctor against the selected executable. If the local patterns are stale or missing, it calls `update-data --check --json` and only requests an update when `exe_match` is true. It checks again after loader installation. A mismatch stops overlay installation before import. No game hash is hardcoded.
 - RSMM can report a successful Doctor result with a missing or outdated loader. Setup also checks the individual loader codes, runtime files, enabled mod and hero capture flag. RSMM's shared loader and game data remain after uninstall.
 - The Windows ZIP uses standard telemetry. RSMM reserves the pointer toolkit used by the experimental marker trace, reroll cost probe and Sandman slot modules for its SDK. The Windows build packages their inactive interfaces. It still records offer replacements and Star changes when the cards are identifiable. Linux retains all three probes. Setup does not enable raw native access or edit Steam launch options.
+
+## Removing Buddy after moving the game
+
+If the original game, RSMM profile or CLI is missing, the uninstaller offers to remove only Buddy’s application files and shortcuts. The mod can remain active. Remove it in RSMM when the profile is available again, then reinstall Buddy with the new paths if needed.
+
+Unattended removal stops by default when a dependency is missing. Pass `/LOCALONLY=1` to the uninstaller to accept this fallback. A running game or failed RSMM apply still blocks removal.
 
 ## Verify a live game
 

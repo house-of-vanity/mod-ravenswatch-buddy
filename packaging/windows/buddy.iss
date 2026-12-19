@@ -56,15 +56,26 @@ var
   Code: Integer;
   Detail: AnsiString;
   ErrorFile: String;
+  Ran: Boolean;
 begin
   Result := '';
   ErrorFile := ExpandConstant('{tmp}\buddy-error.txt');
   DeleteFile(ErrorFile);
-  if Exec(Dir + '\python.exe', '-B overlay.py ' + Args + ' "' + ErrorFile + '"',
-          Dir, SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then exit;
+  Ran := Exec(Dir + '\python.exe', '-B overlay.py ' + Args + ' "' + ErrorFile + '"',
+              Dir, SW_HIDE, ewWaitUntilTerminated, Code);
+  if Ran and (Code = 0) then exit;
   Result := 'Buddy could not run the overlay helper. Check RSMM and the selected folders.';
   if LoadStringFromFile(ErrorFile, Detail) then Result := UTF8Decode(Detail);
   Log(Result);
+  if Ran and (Args = 'remove') and (Code = 20) then begin
+    if ExpandConstant('{param:LOCALONLY|0}') <> '1' then
+      if SuppressibleMsgBox(Result + #13#10#13#10 +
+        'Remove only the Buddy application and shortcuts? The mod may remain active. ' +
+        'Remove Ravenswatch Buddy from the original profile in RSMM when available.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES then Abort;
+    Log('Leaving game and profile files untouched because an overlay dependency is missing.');
+    Result := '';
+  end;
 end;
 
 procedure InitializeWizard;
