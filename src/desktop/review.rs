@@ -426,8 +426,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     let mut runs = Vec::new();
     let mut current: Option<Run> = None;
     let mut timer = timing::Clock::default();
-    let mut forms = heroes::Transfiguration::default();
-    let mut solo = heroes::Solo::default();
+    let mut player = heroes::Player::default();
     let mut recovery = recovery::Build::default();
     let mut end = 0;
     let mut last_boss = None;
@@ -446,6 +445,8 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         }
         end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
+            player.gap(&ev.snapshot);
+            recovery = Default::default();
             if let Some(run) = &mut current
                 && let Some(last) = run.frames.last()
                 && !last.gap
@@ -460,11 +461,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             }
             continue;
         };
-        if row.contains_key("hero_controllers") {
-            heroes::annotate(&mut row);
-        }
-        forms.observe(&mut row);
-        solo.observe(&mut row);
+        player.observe(&mut row);
         if let Some(serial) = library::continuity::boss(&row) {
             let chapter = num(&row, "chapter");
             if last_boss.is_none_or(|(seen, _)| seen != serial) {
@@ -533,10 +530,10 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         let run = current.get_or_insert_with(|| base(end));
         timer.record(end - run.offset, &row);
         if !row.contains_key("item_stacks") {
-            forms.reconcile(&mut row);
+            player.reconcile(&mut row);
         } else if hero(&row) == "Sun Wukong" {
             // Validate future carry-over independently of recorded stacks.
-            forms.reconcile(&mut row.clone());
+            player.reconcile(&mut row.clone());
         }
         recovery.update(&mut row);
         run.observe(snapshot(row, end - run.offset));

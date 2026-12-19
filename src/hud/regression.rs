@@ -451,20 +451,18 @@ impl Replay {
 
 fn audit(input: impl BufRead) -> Result<Report> {
     let mut replay = Replay::default();
-    let mut forms = heroes::Transfiguration::default();
+    let mut player = heroes::Player::default();
     for event in events(input) {
         let event = event?;
         replay.report.frames += 1;
         let Snapshot::Fresh(mut row) = event.snapshot else {
+            player.gap(&event.snapshot);
             replay.flush();
             continue;
         };
         replay.report.fresh += 1;
+        player.observe(&mut row);
         signals::observe(&row, &mut replay.report.signals);
-        if row.contains_key("hero_controllers") {
-            heroes::annotate(&mut row);
-        }
-        forms.observe(&mut row);
         if let Some(status) = text(&row, "buddy_status") {
             replay.finish(if status == "ready" {
                 text(&row, "run_outcome").unwrap_or("")
@@ -493,7 +491,7 @@ fn audit(input: impl BufRead) -> Result<Report> {
                 }
             }
         }
-        forms.reconcile(&mut row);
+        player.reconcile(&mut row);
         replay.observe_choices(&row);
         replay.check(&row, event.elapsed_ms);
         replay.previous = Some(row);
@@ -554,6 +552,27 @@ mod tests {
         json!({"selection_kind":"item_or_reward","selection_serial":4,
           "selection_screen":"SelectionMenu","item_menu":1,
           "stock_sources":"owner_resource","stock_probe":item,"rerolls":stars})
+    }
+
+    #[test]
+    fn missing_solo_actor_is_not_a_confirmed_star_spend() {
+        let mut lost = chest(0, "Damage_Attack");
+        lost.as_object_mut().unwrap().extend(
+            json!({"hero_count":1,"game_session_size":1,"level":7,"chapter":1,"combat_run":1})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let mut good = lost.clone();
+        good["hero_name"] = json!("Pied Piper");
+        good["hp"] = json!(80);
+        good["rerolls"] = json!(2);
+        let report = check(&[good.clone(), lost]);
+        assert_eq!(report.star_spends, 0);
+        assert_eq!(report.advice_frames, 1);
+        let mut spent = good.clone();
+        spent["rerolls"] = json!(0);
+        assert_eq!(check(&[good, spent]).star_spends, 1);
     }
 
     #[test]
