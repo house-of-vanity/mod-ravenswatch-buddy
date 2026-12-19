@@ -106,7 +106,7 @@ pub fn stacks(r: &Row) -> BTreeMap<String, u64> {
 #[derive(Clone)]
 pub struct Frame {
     pub ms: u64,
-    pub party: Vec<Row>,
+    pub party: Arc<[Row]>,
     pub gap: bool,
     pub offers: String,
     pub advice: String,
@@ -165,7 +165,13 @@ impl Run {
     fn mark(&mut self, ms: u64, kind: Kind, label: String) {
         self.marks.push(Mark { ms, kind, label });
     }
-    fn observe(&mut self, frame: Frame) {
+    fn observe(&mut self, mut frame: Frame) {
+        // Keep each timestamp and offer, sharing only identical player data.
+        if let Some(last) = self.frames.last()
+            && last.party == frame.party
+        {
+            frame.party = last.party.clone();
+        }
         let ms = frame.ms;
         let r = &frame.party[0];
         self.challenges.observe(r);
@@ -387,7 +393,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
     }
     Frame {
         ms,
-        party,
+        party: party.into(),
         gap: false,
         offers,
         advice,
@@ -445,13 +451,19 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     let mut end = 0;
     let mut last_boss = None;
     let mut size = 0;
-    for line in library::reader(path)?.lines() {
-        let line = line?;
+    let mut input = library::reader(path)?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
         size += line.len();
         if size > 512 << 20 {
             return Err("Recording exceeds 512 MiB".into());
         }
-        let Ok(ev) = serde_json::from_str::<Event>(&line) else {
+        let Ok(ev) = serde_json::from_str::<Event>(line) else {
             continue;
         };
         if ev.version != 1 || ev.elapsed_ms < end {
@@ -499,7 +511,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
                 if status == "ready"
                     && let Some(hash) = row.get("recording_save")
                 {
-                    run.frames.last_mut().unwrap().party[0]
+                    Arc::make_mut(&mut run.frames.last_mut().unwrap().party)[0]
                         .insert("recording_save".into(), hash.clone());
                 }
                 let chapter = num(run.last(), "chapter");
@@ -579,6 +591,46 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
 type FileStamp = (SystemTime, u64);
 type Cached = (FileStamp, [Option<FileStamp>; 2], Vec<Arc<Run>>);
 
+struct Pending {
+    path: PathBuf,
+    stamp: FileStamp,
+    deps: [Option<FileStamp>; 2],
+    records: Option<Vec<Arc<Run>>>,
+}
+
+fn read_changes(files: &mut [Pending]) {
+    let read = |file: &mut Pending| file.records = load(&file.path, file.stamp.0).ok();
+    if files.len() < 2 {
+        files.iter_mut().for_each(read);
+        return;
+    }
+    // Leave capacity for the game. A single growing recording needs no extra thread.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get().saturating_sub(1).clamp(1, 3))
+        .min(files.len());
+    let mut queue: Vec<_> = files.iter_mut().collect();
+    queue.sort_unstable_by_key(|file| file.stamp.1);
+    let queue = std::sync::Mutex::new(queue);
+    std::thread::scope(|scope| {
+        let drain = || loop {
+            let Some(file) = queue.lock().unwrap().pop() else {
+                break;
+            };
+            read(file);
+        };
+        for _ in 1..workers {
+            // The scanner drains any remaining work if a thread cannot start.
+            if std::thread::Builder::new()
+                .spawn_scoped(scope, drain)
+                .is_err()
+            {
+                break;
+            }
+        }
+        drain();
+    });
+}
+
 fn dependencies(path: &Path) -> [Option<FileStamp>; 2] {
     let stamp = |p: PathBuf| {
         let m = p.metadata().ok()?;
@@ -617,10 +669,12 @@ impl Index {
             super::source::collect(root, 4, &mut paths)?;
         }
         let count = self.files.len();
-        self.files.retain(|p, _| paths.contains(p));
+        let present: std::collections::HashSet<_> = paths.iter().collect();
+        self.files.retain(|p, _| present.contains(p));
         if self.files.len() != count {
             self.grouped = None;
         }
+        let mut pending = Vec::new();
         for p in paths {
             let Ok(m) = p.metadata() else { continue };
             let time = m.modified()?;
@@ -634,8 +688,23 @@ impl Index {
                 continue;
             }
             self.grouped = None;
-            match load(&p, time) {
-                Ok(mut records) => {
+            pending.push(Pending {
+                path: p,
+                stamp,
+                deps,
+                records: None,
+            });
+        }
+        read_changes(&mut pending);
+        for Pending {
+            path: p,
+            stamp,
+            deps,
+            records,
+        } in pending
+        {
+            match records {
+                Some(mut records) => {
                     if self.all_devices {
                         // Hosts can use the same filename for unrelated sessions.
                         let folder = p.strip_prefix(root)?.parent().unwrap().display();
@@ -649,7 +718,7 @@ impl Index {
                     }
                     self.files.insert(p, (stamp, deps, records));
                 }
-                Err(_) => {
+                None => {
                     self.files.remove(&p);
                 }
             }
@@ -709,6 +778,21 @@ mod tests {
             .join("\n");
         std::fs::write(tmp.0.join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
+    }
+
+    #[test]
+    fn unchanged_players_share_storage_without_collapsing_frames() {
+        let run = timed(&[
+            (0, json!({"hp":55})),
+            (500, json!({"hp":55})),
+            (1000, json!({"hp":45})),
+        ]);
+        assert_eq!(run.frames.len(), 3);
+        let first = &run.frames[0].party;
+        assert!(Arc::ptr_eq(first, &run.frames[1].party));
+        assert_eq!(run.frames[1].ms, 500);
+        assert_eq!(first[0]["hp"], 55);
+        assert_eq!(run.last()["hp"], 45);
     }
 
     #[test]
@@ -1228,6 +1312,33 @@ mod tests {
         assert_eq!(ally["enemy_damage_power"], 77);
         assert!(stacks(ally).is_empty());
         assert!(r.marks.iter().any(|m| m.kind == Kind::Level));
+    }
+
+    #[test]
+    fn concurrent_reads_preserve_file_identity_and_reuse_unchanged_runs() {
+        let temp = library::tests::Temp::new();
+        let write = |name: &str, level: u8| {
+            let frame = json!({"version":1,"elapsed_ms":0,"snapshot":{
+                "status":"fresh","data":{"level":level,"chapter":0}}});
+            std::fs::write(temp.0.join(name), frame.to_string()).unwrap();
+        };
+        write("first.jsonl", 1);
+        write("next.jsonl", 2);
+        std::fs::write(temp.0.join("broken.jsonl.zst"), b"incomplete").unwrap();
+        let mut index = Index::default();
+        let before = index.scan(&temp.0).unwrap();
+        assert_eq!(before.len(), 2);
+        let first = before.iter().find(|r| r.id == "first").unwrap();
+        assert_eq!(first.last()["level"], 1);
+        write("next.jsonl", 10);
+        let after = index.scan(&temp.0).unwrap();
+        assert_eq!(after.len(), 2);
+        assert!(after.iter().any(|r| Arc::ptr_eq(r, first)));
+        assert!(
+            after
+                .iter()
+                .any(|r| r.id == "next" && r.last()["level"] == 10)
+        );
     }
 
     #[test]

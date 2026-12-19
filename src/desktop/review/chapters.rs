@@ -31,7 +31,7 @@ impl Run {
         for source in &next.frames {
             let mut frame = source.clone();
             frame.ms = frame.ms.saturating_add(offset);
-            let row = &mut frame.party[0];
+            let row = &mut Arc::make_mut(&mut frame.party)[0];
             // The first sample can precede the hero controller scan.
             if opening && !row.contains_key("hero_name") {
                 for key in ["hero_name", "hero_rank", "held_talents", "talent_tiers"] {
