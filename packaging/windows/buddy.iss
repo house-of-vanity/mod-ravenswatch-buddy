@@ -17,16 +17,17 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 DisableReadyPage=no
+AlwaysShowComponentsList=yes
 
 [Types]
-Name: "viewer"; Description: "Desktop viewer only"
-Name: "both"; Description: "Desktop viewer and in-game overlay"
+Name: "viewer"; Description: "Desktop Buddy only"
+Name: "both"; Description: "Desktop Buddy and in-game overlay"
 Name: "overlay"; Description: "In-game overlay and recording only"
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
-Name: "viewer"; Description: "Desktop run viewer"; Types: viewer both
-Name: "overlay"; Description: "In-game overlay and automatic recording (requires RSMM)"; Types: overlay both
+Name: "viewer"; Description: "Desktop Buddy - browse local or remote runs and saves"; Types: viewer both
+Name: "overlay"; Description: "Overlay - get suggestions and record runs (requires RSMM)"; Types: overlay both
 
 [Files]
 Source: "..\..\target\python-3.14.4\*"; DestDir: "{app}\overlay"; Components: overlay; Flags: ignoreversion; Excludes: "*.cat"
@@ -56,19 +57,52 @@ var
   Code: Integer;
   Detail: AnsiString;
   ErrorFile: String;
+  Ran: Boolean;
 begin
   Result := '';
   ErrorFile := ExpandConstant('{tmp}\buddy-error.txt');
   DeleteFile(ErrorFile);
-  if Exec(Dir + '\python.exe', '-B overlay.py ' + Args + ' "' + ErrorFile + '"',
-          Dir, SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then exit;
+  Ran := Exec(Dir + '\python.exe', '-B overlay.py ' + Args + ' "' + ErrorFile + '"',
+              Dir, SW_HIDE, ewWaitUntilTerminated, Code);
+  if Ran and (Code = 0) then exit;
   Result := 'Buddy could not run the overlay helper. Check RSMM and the selected folders.';
   if LoadStringFromFile(ErrorFile, Detail) then Result := UTF8Decode(Detail);
   Log(Result);
+  if Ran and (Args = 'remove') and (Code = 20) then begin
+    if ExpandConstant('{param:LOCALONLY|0}') <> '1' then
+      if SuppressibleMsgBox(Result + #13#10#13#10 +
+        'Remove only the Buddy application and shortcuts? The mod may remain active. ' +
+        'Remove Ravenswatch Buddy from the original profile in RSMM when available.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES then Abort;
+    Log('Leaving game and profile files untouched because an overlay dependency is missing.');
+    Result := '';
+  end;
+end;
+
+function RecommendOverlay: Boolean;
+var
+  Cli: String;
+begin
+  Result := False;
+  if WizardSilent or
+     RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{AD860892-56E4-4382-BCED-86E0A72A158D}_is1') or
+     (ExpandConstant('{param:TYPE}') <> '') or
+     (ExpandConstant('{param:COMPONENTS}') <> '') or
+     (ExpandConstant('{param:LOADINF}') <> '') then exit;
+  Cli := GetEnv('RSMM_CLI');
+  if Cli <> '' then
+    Result := FileExists(Cli) and (Lowercase(ExtractFileExt(Cli)) = '.exe')
+  else
+    Result := FileExists(ExpandConstant('{localappdata}\dev.rsmm.desktop\cli\current\rsmm.exe')) or
+              FileExists(ExpandConstant('{localappdata}\Ravenswatch Mod Manager\rsmm.exe'));
 end;
 
 procedure InitializeWizard;
 begin
+  if RecommendOverlay then begin
+    WizardSelectComponents('viewer,overlay');
+    WizardForm.TypesCombo.ItemIndex := 1;  { both }
+  end;
   Paths := CreateInputDirPage(wpSelectComponents, 'Set up the in-game overlay',
     'Close the game and Ravenswatch Mod Manager (RSMM) before installing.',
     'Select the active RSMM profile. Setup applies all enabled mods and may install the shared loader and matching game data.',

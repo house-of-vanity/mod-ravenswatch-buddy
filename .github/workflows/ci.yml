@@ -21,13 +21,10 @@ jobs:
         include:
           - platform: linux-x86_64
             runner: ubuntu-22.04
-            extension: tar.gz
           - platform: macos-arm64
             runner: macos-15
-            extension: dmg
           - platform: windows-x86_64
             runner: windows-latest
-            extension: exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
@@ -50,6 +47,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lua5.4 python3-tk
           for suite in tests/*.lua; do lua5.4 "$suite"; done
+          lua5.4 -e 'package.loaded.roll_probe = dofile("packaging/windows/inactive.lua")' tests/roll_evidence.lua --standard
           /usr/bin/python3 -m unittest -q test_overlay
       - name: Verify Rust
         shell: bash
@@ -58,7 +56,7 @@ jobs:
           cargo clippy --locked --all-features --all-targets -- -D warnings
           cargo test --locked --all-features
       - name: Set up Python for packaging
-        if: runner.os == 'Windows' || (env.RELEASE_TAG == 'true' && runner.os == 'Linux')
+        if: env.RELEASE_TAG == 'true' && runner.os != 'macOS'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -87,14 +85,15 @@ jobs:
         run: |
           bash package.sh --macos
           bash tests/package.sh
-      - name: Build and test Windows Setup
-        if: runner.os == 'Windows'
+      - name: Build and test Windows Setup and portable Desktop Buddy
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Windows'
         shell: bash
         run: |
           bash package.sh --windows
+          python -X utf8 tests/windows-portable.py
           pwsh -NoProfile -File tests/test-setup.ps1
       - name: Check out the Windows RSMM CLI and SDK for validation
-        if: runner.os == 'Windows'
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Windows'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Ravenswatch-Modding/RavenswatchModManager
@@ -108,36 +107,16 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Check import and lint of the Windows mod in an isolated profile
-        if: runner.os == 'Windows'
+        if: env.RELEASE_TAG == 'true' && runner.os == 'Windows'
         run: python -X utf8 tests/windows-rsmm.py --source target/rsmm-windows-ci
-      - name: Upload tested package and checksum
-        if: runner.os == 'Windows' || env.RELEASE_TAG == 'true'
-        id: package
+      - name: Upload tested packages and checksums
+        if: env.RELEASE_TAG == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ravenswatch-buddy-${{ matrix.platform }}
-          retention-days: ${{ env.RELEASE_TAG != 'true' && 30 || 0 }}
-          path: |
-            target/ravenswatch-buddy-*-${{ matrix.platform }}.${{ matrix.extension }}
-            target/ravenswatch-buddy-*-${{ matrix.platform }}.${{ matrix.extension }}.sha256
+          path: target/ravenswatch-buddy-*-${{ matrix.platform }}.*
           if-no-files-found: error
           compression-level: 0
-      - name: Link Windows Setup in the run summary
-        if: runner.os == 'Windows' && env.RELEASE_TAG != 'true'
-        shell: bash
-        env:
-          SETUP_URL: ${{ steps.package.outputs.artifact-url }}
-        run: |
-          test -n "$SETUP_URL"
-          {
-            printf '### [Download Windows x64 Setup (ZIP)](%s)\n\n' "$SETUP_URL"
-            printf 'Test build for `%s`. Sign in to GitHub and extract the ZIP.\n\n' "$GITHUB_SHA"
-            echo 'Run the unsigned installer and select **Desktop viewer and in-game overlay** to test both components.'
-            echo
-            echo 'SHA-256'
-            echo
-            sed 's/^/    /' target/ravenswatch-buddy-setup-*-windows-x86_64.exe.sha256
-          } >> "$GITHUB_STEP_SUMMARY"
 
   release:
     name: Publish GitHub Release
@@ -169,13 +148,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prefix="ravenswatch-buddy-${GITHUB_REF_NAME#v}"
-          assets=()
-          for file in "$prefix-linux-x86_64.tar.gz" "$prefix-macos-arm64.dmg" \
-                      "ravenswatch-buddy-setup-${GITHUB_REF_NAME#v}-windows-x86_64.exe"; do
-            sha256sum "$file" | diff -u "$file.sha256" -
-            assets+=("$file" "$file.sha256")
+          version="${GITHUB_REF_NAME#v}"
+          assets=(
+            "ravenswatch-buddy-$version-linux-x86_64.tar.gz"
+            "ravenswatch-buddy-$version-macos-arm64.dmg"
+            "ravenswatch-buddy-setup-$version-windows-x86_64.exe"
+            "ravenswatch-buddy-desktop-$version-windows-x86_64.zip"
+          )
+          : > SHA256SUMS
+          for file in "${assets[@]}"; do
+            sha256sum "$file" | tee -a SHA256SUMS | diff -u "$file.sha256" -
           done
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$(git rev-parse HEAD)"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Ravenswatch Buddy ${GITHUB_REF_NAME#v}" --notes-file ../notes.md "${assets[@]}"
+            --title "Ravenswatch Buddy $version" --notes-file ../notes.md "${assets[@]}" SHA256SUMS

@@ -97,6 +97,10 @@ local function cost()
 end
 assert(cost() == nil and cost() == nil and reads == 0)
 enabled = true
+if arg[1] == "--standard" then
+    assert(not cost() and not cost() and reads == 0)
+    return
+end
 assert(not cost() and cost() == 1)
 value = 0
 menu.ptr = 0x30000

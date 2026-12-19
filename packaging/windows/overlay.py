@@ -18,6 +18,10 @@ BACKUP = ROOT / "rollback.json"
 LOCAL = Path(os.environ["LOCALAPPDATA"])
 
 
+class MissingDependency(ValueError):
+    """Setup can offer local-only removal before any external changes."""
+
+
 def steam_game():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
@@ -58,7 +62,7 @@ def manager():
     for path in candidates:
         if path.is_absolute() and path.is_file() and path.suffix.lower() == ".exe":
             return path
-    raise ValueError("Install and open Ravenswatch Mod Manager once, or set RSMM_CLI to rsmm.exe.")
+    raise MissingDependency("Cannot find RSMM. Install and open it once, or set RSMM_CLI to rsmm.exe.")
 
 
 def game_open(game):
@@ -109,10 +113,12 @@ def rollback():
 
 
 def setup(game, profile, state, output=None):
+    if game_open(game):
+        raise ValueError("Close Ravenswatch before changing the overlay.")
     if not game.is_absolute() or not (game / "Ravenswatch.exe").is_file():
-        raise ValueError("Select the folder containing Ravenswatch.exe.")
+        raise MissingDependency(f"Cannot find Ravenswatch.exe in {game}.")
     if not profile.is_absolute() or not profile.is_dir():
-        raise ValueError("Select the existing active profile folder from RSMM.")
+        raise MissingDependency(f"Cannot find the RSMM profile folder {profile}.")
     game, profile = game.resolve(), profile.resolve()
     if state and (Path(state["game"]) != game or Path(state["profile"]) != profile):
         raise ValueError("Uninstall the existing overlay before changing game or profile.")
@@ -120,8 +126,6 @@ def setup(game, profile, state, output=None):
         raise ValueError("The game's mods folder must not be a link or junction.")
     cli = manager()
     if output:
-        if game_open(game):
-            raise ValueError("Close Ravenswatch before changing the overlay.")
         check_game(cli, game, profile, refresh=True)
     files = rsmm.apply(ROOT, cli, game, profile, state.get("mod_files", []),
                        remove=not output, is_running=lambda: game_open(game),
@@ -195,4 +199,5 @@ if __name__ == "__main__":
             print(detail, file=sys.stderr)
         else:
             Path(sys.argv[-1]).write_text(detail, encoding="utf-8")
-        sys.exit(1)
+        # Only missing prerequisites allow the uninstaller to skip RSMM cleanup.
+        sys.exit(20 if sys.argv[1] == "remove" and isinstance(error, MissingDependency) else 1)

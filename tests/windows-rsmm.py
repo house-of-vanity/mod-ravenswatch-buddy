@@ -42,6 +42,10 @@ with tempfile.TemporaryDirectory(prefix="Buddy RSMM ") as temp:
     with zipfile.ZipFile(archive) as payload:
         if sorted(payload.namelist()) != sorted(f"{MOD}/{name}" for name in expected):
             raise RuntimeError("Unexpected Windows mod payload")
+        if payload.read(f"{MOD}/rolls.lua") != (ROOT / "mod" / MOD / "rolls.lua").read_bytes():
+            raise RuntimeError("The standard mod must retain replacement tracking")
+        if payload.read(f"{MOD}/roll_probe.lua") != (ROOT / "packaging/windows/inactive.lua").read_bytes():
+            raise RuntimeError("Standard telemetry must omit the private reroll cost probe")
         for name in expected:
             if (profile / MOD / name).read_bytes() != payload.read(f"{MOD}/{name}"):
                 raise RuntimeError(f"RSMM import changed {name}")

@@ -11,6 +11,7 @@ if [[ -n ${GITHUB_REF_NAME:-} && ${GITHUB_REF_TYPE:-} == tag && $GITHUB_REF_NAME
     exit 1
 fi
 
+portable=
 if [[ ${1:-} == --macos ]]; then
     target=$(rustc -vV | sed -n 's/^host: //p')
     [[ $target == *-apple-darwin ]] || { echo 'Build the macOS app on macOS' >&2; exit 1; }
@@ -68,7 +69,10 @@ elif [[ ${1:-} == --windows ]]; then
     python -X utf8 packaging/notices.py "$target" target/ThirdPartyNotices.txt
     python -X utf8 packaging/mod.py --standard
     archive="ravenswatch-buddy-setup-$version-windows-x86_64.exe"
-    pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "${CARGO_TARGET_DIR:-target}/$target/release" "${archive%.exe}"
+    portable="ravenswatch-buddy-desktop-$version-windows-x86_64.zip"
+    binaries="${CARGO_TARGET_DIR:-target}/$target/release"
+    pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "$binaries" "${archive%.exe}"
+    python -X utf8 packaging/windows/portable.py "$binaries/ravenswatch-buddy.exe" "target/$portable"
 elif [[ $# == 0 ]]; then
     target=x86_64-unknown-linux-gnu
     cargo build --locked --release --features desktop --target "$target"
@@ -103,10 +107,13 @@ else
     echo "Usage: $0 [--macos|--windows]" >&2
     exit 2
 fi
-(cd target && if [[ $archive == *.dmg ]]; then
-    shasum -a 256 "$archive" > "$archive.sha256"
-else
-    # Git Bash marks binary files with '*'. Match the Linux release verifier.
-    sha256sum "$archive" | sed 's/ [*]/  /' > "$archive.sha256"
-fi)
-echo "Built target/$archive"
+cd target
+for file in "$archive" ${portable:+"$portable"}; do
+    if [[ $file == *.dmg ]]; then
+        shasum -a 256 "$file" > "$file.sha256"
+    else
+        # Git Bash marks binary files with '*'. Match the Linux release verifier.
+        sha256sum "$file" | sed 's/ [*]/  /' > "$file.sha256"
+    fi
+    echo "Built target/$file"
+done

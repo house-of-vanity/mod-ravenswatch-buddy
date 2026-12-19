@@ -115,7 +115,7 @@ try {
         throw 'Setup did not refresh the outdated loader'
     }
     New-Item -ItemType File -Path "$game/fail" | Out-Null
-    $failure = Start-Process $uninstaller -ArgumentList $options -Wait -PassThru -WindowStyle Hidden
+    $failure = Start-Process $uninstaller -ArgumentList "$options /LOCALONLY=1" -Wait -PassThru -WindowStyle Hidden
     if (!$failure.ExitCode -or !(Test-Path -LiteralPath "$mod/init.lua") -or
         !(Test-Path -LiteralPath "$destination/overlay/install.json")) {
         throw 'Failed removal lost the managed overlay'
@@ -133,6 +133,30 @@ foreach ($path in @($shortcut,$play,$key,"$mod/init.lua","$runtime/collector.lua
 if ((Get-Content "$mod/config.toml") -ne 'preserve = true' -or
     (Get-Content "$runtime/.rsmm_state") -ne 'preserve' -or !(Test-Path -LiteralPath "$game/winhttp.dll")) {
     throw 'Uninstall changed settings, runtime data or the shared loader'
+}
+# A missing game must never silently discard the install record or reapply the profile.
+try {
+    Invoke-BuddySetup 'viewer,overlay'
+    $before = Get-Content -Raw -LiteralPath "$game/commands"
+    Rename-Item -LiteralPath $exe -NewName 'moved.exe'
+    $failure = Start-Process $uninstaller -ArgumentList $options -Wait -PassThru -WindowStyle Hidden
+    if (!$failure.ExitCode -or !(Test-Path -LiteralPath "$destination/overlay/install.json")) {
+        throw 'Missing game bypassed the local-only confirmation'
+    }
+    $result = Start-Process $uninstaller -ArgumentList "$options /LOCALONLY=1" -Wait -PassThru -WindowStyle Hidden
+    if ($result.ExitCode -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $play) -or
+        (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath "$destination/overlay/install.json") -or
+        !(Test-Path -LiteralPath "$mod/init.lua") -or !(Test-Path -LiteralPath "$runtime/init.lua") -or
+        (Get-Content -Raw -LiteralPath "$game/commands") -ne $before) {
+        throw 'Local-only removal failed or touched the external installation'
+    }
+} finally {
+    if (Test-Path -LiteralPath "$game/moved.exe") {
+        Rename-Item -LiteralPath "$game/moved.exe" -NewName 'Ravenswatch.exe'
+    }
+    if (Test-Path -LiteralPath $uninstaller) {
+        Start-Process $uninstaller -ArgumentList $options -Wait -WindowStyle Hidden
+    }
 }
 if ((Resolve-Path -LiteralPath $sandbox).Path -eq $sandbox -and
     (Split-Path -Leaf $sandbox) -like 'Buddy RSMM *' -and (Test-Path -LiteralPath "$game/test-only")) {
