@@ -147,7 +147,10 @@ impl Hero {
         {
             return self.talents.iter().find(|t| t.name == name);
         }
-        let k = key(raw);
+        let mut k = key(raw);
+        if self.name == "Beowulf" && k == "passiveigniteexplosion" {
+            k = "crimsonfire".into();
+        }
         // Numbered controllers use unlock order within each ultimate branch.
         let upgrade = match k.as_str() {
             "ultimate1upgrade1" => Some(("ultimate1", 1)),
@@ -290,6 +293,26 @@ pub fn identify(row: &Row) -> Option<&'static Hero> {
     });
     let best = candidates.next()?;
     candidates.next().is_none().then_some(best)
+}
+
+// Legacy recordings have no roster. Only use a complete, unambiguous
+// opening menu with a confirmed pick that also appears in the held list.
+#[cfg(feature = "desktop")]
+pub(crate) fn recorded_starter(row: &Row, offered: &[&str], picked: &str) -> Option<&'static str> {
+    let cards: HashSet<_> = offered.iter().map(|s| key(s)).collect();
+    if cards.len() != offered.len()
+        || !cards.contains(&key(picked))
+        || !words(row, "held_talents").any(|id| key(id) == key(picked))
+    {
+        return None;
+    }
+    let mut matches = HEROES.iter().filter(|h| {
+        offered
+            .iter()
+            .all(|id| h.lookup(id).is_some_and(|t| t.stage == 0))
+    });
+    let hero = matches.next()?;
+    matches.next().is_none().then_some(hero.name.as_str())
 }
 
 pub fn unlock_rank(name: &str) -> Option<u64> {
@@ -895,6 +918,18 @@ pub(crate) fn virtuoso_reroll(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn beowulf_uses_an_alternate_controller_for_explosive_fire() {
+        let row = json!({"candidate_1":"Skill Controller Passive Ignite Explosion",
+            "candidate_2":"DefenseDash","candidate_3":"DefenseQuest","candidate_4":"TraitQuest"});
+        let row = row.as_object().unwrap();
+        assert_eq!(identify(row).unwrap().name, "Beowulf");
+        assert_eq!(
+            display(row, "SkillControllerPassiveIgniteExplosion"),
+            Some("Explosive Fire")
+        );
+    }
 
     #[test]
     fn restricted_sdk_recovers_fixed_starters_without_guessing_tiers() {
