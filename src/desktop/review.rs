@@ -721,7 +721,7 @@ impl Index {
     pub fn scan(&mut self, root: &Path) -> Result<Vec<Arc<Run>>> {
         let mut paths = Vec::new();
         if self.all_devices {
-            super::source::recordings(root, &mut paths);
+            super::source::review_files(root, &mut paths);
             self.aliases.prune(&mut paths);
         } else {
             super::source::collect(root, 4, &mut paths)?;

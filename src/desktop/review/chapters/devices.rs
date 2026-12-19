@@ -10,6 +10,10 @@ impl Aliases {
     pub(in crate::desktop::review) fn prune(&mut self, files: &mut Vec<PathBuf>) {
         let mut candidates = BTreeMap::<_, Vec<_>>::new();
         for path in files.iter() {
+            // Profile names repeat across different saves with their own summaries.
+            if path.extension().is_some_and(|ext| ext == "ob") {
+                continue;
+            }
             if let Ok(meta) = path.metadata()
                 && let Ok(time) = meta.modified()
             {
@@ -131,7 +135,10 @@ struct Boundary {
 }
 
 pub fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
-    join(unique(list), &[], true)
+    // Matching checkpoint clocks align older chapters. The combined library
+    // must not expose profiles for browsing or restoration.
+    let (saves, recordings): (Vec<_>, Vec<_>) = list.into_iter().partition(|r| r.save.is_some());
+    join(unique(recordings), &saves, true)
 }
 
 pub(super) fn join(
@@ -331,6 +338,28 @@ mod tests {
         assert_eq!(stacks(run.last())["Damage_Attack"], 3);
         assert!(Arc::ptr_eq(run, &index.scan(root).unwrap()[0]));
         assert!(third.is_file() && second.is_file() && path.is_file());
+    }
+
+    #[test]
+    fn checkpoint_clocks_align_legacy_resumes_without_listing_profiles() {
+        let tmp = Temp::new();
+        let first = write(&tmp.0, 0, "", "a", false);
+        let next = write(&tmp.0, 1, "a", "", false);
+        let read = |file: &Path| load(file, SystemTime::now()).unwrap().remove(0);
+        let first = read(&first);
+        let mut next = read(&next);
+        let mut save = (*next).clone();
+        save.save = Some("checkpoint".into());
+        let saved = &mut Arc::make_mut(&mut save.frames.last_mut().unwrap().party)[0];
+        saved.insert("saved_damage".into(), json!({"attack":100}));
+        saved.insert("checkpoint_play_ms".into(), json!(2500));
+        let frame = &mut Arc::make_mut(&mut next).frames[1];
+        Arc::make_mut(&mut frame.party)[0]
+            .insert("checkpoint_damage".into(), json!({"attack":100}));
+        let runs = group(vec![first, next, Arc::new(save)]);
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].save.is_none());
+        assert_eq!(runs[0].end(), 3501);
     }
 
     #[test]

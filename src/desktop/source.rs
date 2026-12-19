@@ -355,16 +355,22 @@ pub fn caches(root: &Path) -> Vec<PathBuf> {
     caches
 }
 
-pub fn recordings(root: &Path, files: &mut Vec<PathBuf>) {
+pub fn review_files(root: &Path, files: &mut Vec<PathBuf>) {
     for device in std::iter::once(root.to_owned()).chain(caches(root)) {
-        let dir = device.join("recordings");
-        if !dir.is_symlink()
-            && let Err(e) = collect(&dir, 3, files)
-        {
-            eprintln!("Recordings in {}: {e}", dir.display());
+        for name in ["recordings", "checkpoints"] {
+            let dir = device.join(name);
+            if dir.is_symlink() {
+                continue;
+            }
+            let mut found = Vec::new();
+            if let Err(e) = collect(&dir, 3, &mut found) {
+                eprintln!("Library in {}: {e}", dir.display());
+            }
+            files.extend(found.into_iter().filter(|p| {
+                (name == "checkpoints") == p.extension().is_some_and(|ext| ext == "ob")
+            }));
         }
     }
-    files.retain(|p| p.extension().is_none_or(|ext| ext != "ob"));
 }
 
 pub fn collect(dir: &Path, depth: u8, files: &mut Vec<PathBuf>) -> Result<()> {
