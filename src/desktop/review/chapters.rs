@@ -18,6 +18,7 @@ impl Run {
             offset = ms;
         }
         let inventory = stacks(self.last());
+        let prior = talents(self.last());
         let damage = damage_before_resume(self.last());
         self.parts.push(next.id.clone());
         self.wall_ms = self.wall_ms.saturating_add(next.wall_ms);
@@ -41,14 +42,19 @@ impl Run {
             } else {
                 opening = false;
             }
+            // A resumed controller scan has no acquisition order of its own.
+            recovery::resume_order(row, &prior);
             // Grant counters restart on resume. A reconciled snapshot already includes the save.
-            if !row.contains_key("item_stacks") && row.contains_key("grant_totals") {
+            if !row.contains_key("item_stacks")
+                && !row.contains_key("review_includes_save")
+                && (row.contains_key("grant_totals") || row.contains_key("review_stacks"))
+            {
                 let mut combined = inventory.clone();
                 for (id, count) in stacks(row) {
                     let entry = combined.entry(id).or_default();
                     *entry = entry.saturating_add(count);
                 }
-                row.insert("item_stacks".into(), serde_json::json!(combined));
+                row.insert("review_stacks".into(), serde_json::json!(combined));
             }
             row.insert("saved_damage".into(), damage.clone());
             self.observe(frame);

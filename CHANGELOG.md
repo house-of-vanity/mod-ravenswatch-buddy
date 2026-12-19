@@ -42,6 +42,8 @@
 
 ### Fixed
 
+- **Desktop** — Run History recovers missing solo items from confirmed picks and purchases, orders talents newest first when recorded, and skips redundant “Learned” entries when rebuilding a hero.
+
 - **Desktop + In-game** — Pied Piper's projectiles no longer cause Buddy to lose his identity and ability icons mid-chapter in solo runs.
 - **In-game** — The overlay keeps the last confirmed Ultimate icon during a player tracking gap and shows verified item offers in menu order with icons when it can't rank them.
 - **Desktop** — Run History hides outdated item offers and advice after a paid reroll until the recording shows the replacement cards.
