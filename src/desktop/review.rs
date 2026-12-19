@@ -173,6 +173,39 @@ impl Run {
     fn mark(&mut self, ms: u64, kind: Kind, label: String) {
         self.marks.push(Mark { ms, kind, label });
     }
+    fn new_offers(&self, frame: &Frame) -> bool {
+        if frame.offers.is_empty() {
+            return false;
+        }
+        let row = &frame.party[0];
+        let serial = num(row, "selection_serial");
+        let previous = if serial.is_some() {
+            // A covered menu or a pending probe can hide the same roll for several frames.
+            self.frames.iter().rev().find(|f| !f.offers.is_empty())
+        } else {
+            self.frames.last()
+        };
+        let Some(prev) = previous else { return true };
+        let old = &prev.party[0];
+        if serial.is_some()
+            && (serial != num(old, "selection_serial")
+                || num(row, "chapter") != num(old, "chapter"))
+        {
+            return true;
+        }
+        if frame.offers == prev.offers {
+            return false;
+        }
+        // Removing a sold slot doesn't constitute a new shop roll.
+        !(serial.is_some()
+            && num(row, "shop_purchases").is_some_and(|n| n > 0)
+            && old.contains_key("shop_purchases")
+            && frame
+                .offers
+                .split(" / ")
+                .all(|name| prev.offers.split(" / ").any(|s| s == name)))
+    }
+
     fn observe(&mut self, mut frame: Frame) {
         // Keep each timestamp and offer, sharing only identical player data.
         if let Some(last) = self.frames.last()
@@ -182,6 +215,11 @@ impl Run {
         }
         let ms = frame.ms;
         let r = &frame.party[0];
+        if frame.gap {
+            self.mark(ms, Kind::Gap, "Recording paused".into());
+            self.frames.push(frame);
+            return;
+        }
         self.challenges.observe(r);
         let last = self.frames.last();
         let old = last.map(|f| &f.party[0]);
@@ -211,33 +249,40 @@ impl Run {
             if !form.is_empty() && form != text(prev, "transformed_hero") {
                 changes.push((Kind::Talent, format!("Transfiguration · {form}")));
             }
-            for (field, label) in [
-                (
-                    "deathdoor_hero_count",
-                    if num(r, "hero_count") == Some(1) {
+            let increased =
+                |field| matches!((num(prev, field), num(r, field)), (Some(a), Some(b)) if b > a);
+            let down = increased("deathdoor_hero_count");
+            let solo = num(r, "hero_count") == Some(1)
+                && frame.party.len() == 1
+                && num(r, "game_session_size").is_none_or(|n| n == 1);
+            if down {
+                changes.push((
+                    Kind::Loss,
+                    if solo {
                         "Entered Death’s Door"
                     } else {
                         "Party member entered Death’s Door"
-                    },
-                ),
-                ("hero_deaths", "Hero death"),
-                ("hero_revives", "Hero revived"),
-                ("altar_revives", "Altar revival"),
-            ] {
-                if let (Some(a), Some(b)) = (num(prev, field), num(r, field))
-                    && b > a
-                {
-                    changes.push((Kind::Loss, label.into()));
-                }
+                    }
+                    .into(),
+                ));
+            }
+            if increased("hero_deaths") && !(down && solo) {
+                changes.push((Kind::Loss, "Hero death".into()));
+            }
+            let token = increased("token_revives");
+            let altar = increased("altar_revives");
+            if increased("hero_revives") && !token && !altar {
+                changes.push((Kind::Loss, "Hero revived".into()));
+            }
+            if altar {
+                changes.push((Kind::Loss, "Altar revival".into()));
             }
             if let Some(lvl) = num(r, "level")
                 && num(prev, "level").is_some_and(|l| l < lvl)
             {
                 changes.push((Kind::Level, format!("Reached level {lvl}")));
             }
-            if let (Some(a), Some(b)) = (num(prev, "token_revives"), num(r, "token_revives"))
-                && b > a
-            {
+            if token {
                 changes.push((Kind::Loss, "Feather revival".into()));
             } else if let Some(n) = num(r, "revives")
                 && num(prev, "revives").is_some_and(|old| n < old)
@@ -276,11 +321,8 @@ impl Run {
                 }
             }
         }
-        if !frame.offers.is_empty() && last.is_none_or(|f| f.offers != frame.offers) {
+        if self.new_offers(&frame) {
             changes.push((Kind::Choice, format!("Choice · {}", frame.offers)));
-        }
-        if frame.gap && last.is_none_or(|f| !f.gap) {
-            changes.push((Kind::Gap, "Recording paused".into()));
         }
         for (kind, label) in changes {
             self.mark(ms, kind, label);
@@ -324,6 +366,9 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
         matches!(
             k.as_str(),
             "chapter"
+                | "selection_serial"
+                | "shop_purchases"
+                | "game_session_size"
                 | "game_difficulty"
                 | "run_modifiers"
                 | "level"
@@ -1090,6 +1135,55 @@ mod tests {
         let frame = snapshot(row.as_object().unwrap().clone(), 0, &mut Default::default());
         assert_eq!(frame.offers, "Star Fragment");
         assert!(frame.advice.contains("~45 shards · 3 left"));
+    }
+
+    #[test]
+    fn one_choice_per_roll_even_after_missing_samples() {
+        let open = json!({"selection_kind":"item_or_reward","selection_serial":4,
+            "selection_screen":"SelectionMenu","item_menu":1,"stock_sources":"owner_resource|owner_resource",
+            "stock_probe":"Damage_Attack|Damage_Power","rerolls":3});
+        let mut next = open.clone();
+        next["stock_probe"] = json!("Damage_Special|Damage_Power");
+        let mut other = next.clone();
+        other["selection_serial"] = json!(9);
+        let run = timed(&[
+            (0, open.clone()),
+            (100, json!({})),
+            (200, open),
+            (300, next),
+            (400, other),
+        ]);
+        assert_eq!(
+            run.marks
+                .iter()
+                .filter(|m| m.kind == Kind::Choice)
+                .map(|m| m.ms)
+                .collect::<Vec<_>>(),
+            [0, 300, 400]
+        );
+        assert!(run.at(100).offers.is_empty());
+    }
+
+    #[test]
+    fn simultaneous_signals_describe_a_single_down_and_revival() {
+        let sample = |d, r, f| {
+            json!({"hero_count":1,"hero_deaths":d,"deathdoor_hero_count":d,
+            "hero_revives":r,"token_revives":f})
+        };
+        let run = timed(&[
+            (0, sample(0, 0, 0)),
+            (100, sample(1, 0, 0)),
+            (200, sample(0, 1, 1)),
+            (300, sample(0, 2, 1)),
+        ]);
+        assert_eq!(
+            run.marks
+                .iter()
+                .filter(|m| m.kind == Kind::Loss)
+                .map(|m| m.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Entered Death’s Door", "Feather revival", "Hero revived"]
+        );
     }
 
     #[test]
