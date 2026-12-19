@@ -96,15 +96,23 @@ impl Solo {
         if let Some(icon) = self.ultimate {
             row.insert("display_ultimate".into(), icon.into());
         }
-        for key in [
-            "shards",
-            "rerolls",
-            "roll_stars_before",
-            "roll_stars_after",
-            "armor",
-            "held_talents",
-            "talent_tiers",
+        // Armor and attack power come from the independent stat report.
+        // Older recordings only have the unreliable actor balances.
+        for (key, scene, max) in [
+            ("shards", "scene_shards", 1_000_000),
+            ("rerolls", "scene_rerolls", 999),
         ] {
+            if let Some(value) = row.get(scene).and_then(Value::as_u64).filter(|&v| v <= max) {
+                row.insert(key.into(), value.into());
+            } else {
+                row.remove(key);
+            }
+        }
+        if !row.contains_key("rerolls") {
+            row.remove("roll_stars_before");
+            row.remove("roll_stars_after");
+        }
+        for key in ["held_talents", "talent_tiers"] {
             row.remove(key);
         }
     }
@@ -150,6 +158,29 @@ mod tests {
 
     fn sample() -> Row {
         json!({"hero_count":1,"game_session_size":1,"combat_run":2,"chapter":1,"level":7,"shards":0,"rerolls":0}).as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn detached_balances_require_independent_scene_evidence() {
+        let mut solo = Solo::default();
+        let mut owner = sample();
+        owner.insert("hero_name".into(), "Pied Piper".into());
+        owner.insert("hp".into(), 80.into());
+        solo.observe(&mut owner);
+        let mut row = sample();
+        row.insert("rerolls".into(), (-24874).into());
+        row.insert("armor".into(), 44.into());
+        solo.observe(&mut row);
+        assert_eq!(row["armor"], 44);
+        assert!(!row.contains_key("shards") && !row.contains_key("rerolls"));
+        row.insert("scene_shards".into(), 573.into());
+        row.insert("scene_rerolls".into(), 0.into());
+        solo.observe(&mut row);
+        assert_eq!(row["shards"], 573);
+        assert_eq!(row["rerolls"], 0);
+        row.insert("scene_rerolls".into(), 19502.into());
+        solo.observe(&mut row);
+        assert!(!row.contains_key("rerolls"));
     }
 
     #[test]

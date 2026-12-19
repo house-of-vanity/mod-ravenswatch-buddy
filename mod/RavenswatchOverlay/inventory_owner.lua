@@ -2,11 +2,11 @@
 -- talent roster. Never dereference a remembered address or publish it.
 local R = require "rsmm"
 local M = {}
-local owner, chapter
+local owner, chapter, checks
 local local_only = {local_only = true}
 
 function M.reset()
-    owner, chapter = nil, nil
+    owner, chapter, checks = nil, nil, nil
 end
 
 local function solo_chapter()
@@ -21,6 +21,7 @@ end
 function M.confirm(controller)
     local ch = solo_chapter()
     if ch and controller and controller ~= 0 and R.entity.hero(local_only) == controller then
+        if owner ~= controller or chapter ~= ch then checks = {} end
         owner, chapter = controller, ch
     else
         M.reset()
@@ -30,16 +31,16 @@ end
 function M.current(current)
     if owner then
         if solo_chapter() ~= chapter then M.reset()
-        elseif not current then return owner
+        elseif not current then return owner, checks
         elseif current ~= owner then
             -- A projectile can temporarily replace the SDK's hero. A different
             -- controller with a working health mirror must establish its own roster.
             local max = R.hp and R.hp.max and R.hp.max()
-            if not max or max <= 0 then return owner end
+            if not max or max <= 0 then return owner, checks end
             M.reset()
         end
     end
-    return current
+    return current, checks
 end
 
 function M.matches(controller)

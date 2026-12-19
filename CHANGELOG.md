@@ -43,6 +43,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — A lost solo hero binding no longer substitutes projectile balances for Stars or shards. Buddy uses independently checked scene counters when available and keeps Armor from the game’s stat report.
 - **CLI** — Recognize the remaining refugee scenario names in recorded dialogue outcomes.
 - **Desktop + In-game** — Shylock trades invalidate stale inventory totals. Run History discounts sold Raven objects when the payment and cooldown change agree. Camp hints no longer suggest unrelated talent resets.
 - **In-game** — Keep counting solo item grants and registrations when the SDK temporarily follows a projectile instead of the hero.
