@@ -309,6 +309,9 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
                 | "hp"
                 | "max_hp"
                 | "armor"
+                | "attack_power"
+                | "crit_chance"
+                | "crit_damage"
                 | "shards"
                 | "rerolls"
                 | "revives"
@@ -695,6 +698,29 @@ mod tests {
             .join("\n");
         std::fs::write(tmp.0.join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
+    }
+
+    #[test]
+    fn combat_stats_follow_the_selected_frame_and_player() {
+        let run = timed(&[
+            (
+                0,
+                json!({"attack_power":0.0,"crit_chance":0.0,"crit_damage":0.0}),
+            ),
+            (
+                1000,
+                json!({"attack_power":2.15,"crit_chance":0.26,"crit_damage":0.35,
+                "party_rows":[{},{"attack_power":0.5,"crit_chance":0.1}]}),
+            ),
+            (2000, json!({"attack_power":2.15})),
+        ]);
+        assert_eq!(run.at(500).party[0]["attack_power"], 0.);
+        let frame = run.at(1000);
+        assert_eq!(frame.party[0]["attack_power"], 2.15);
+        assert_eq!(frame.party[0]["crit_chance"], 0.26);
+        assert_eq!(frame.party[0]["crit_damage"], 0.35);
+        assert_eq!(frame.party[1]["crit_chance"], 0.1);
+        assert!(!run.last().contains_key("crit_chance"));
     }
 
     #[test]
