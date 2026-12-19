@@ -119,6 +119,14 @@ pub(crate) fn global_price_factor(row: &Row) -> Option<f64> {
     // Older collectors reported zero. The scene reports one at normal prices.
     let scene = row.get("dream_shard_costs_modifier")?.as_f64()?;
     let all = row.get("reduce_all_dream_shard_prices")?.as_f64()?;
+    let inflation = row
+        .get("run_modifiers")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.split('|').any(|m| m == "HigherPrices"));
+    if inflation {
+        // Require independent agreement before applying doubled prices.
+        return (scene == 2. && all > 0. && all <= 1.).then_some(2. * all);
+    }
     ((scene == 0. || scene == 1.) && all > 0. && all <= 1.).then_some(all)
 }
 
@@ -126,7 +134,10 @@ pub(crate) fn global_price_factor(row: &Row) -> Option<f64> {
 pub fn estimated_price(row: &Row, base: u16) -> Option<u16> {
     let all = global_price_factor(row)?;
     let shop = row.get("reduce_sandman_dream_shard_prices")?.as_f64()?;
-    if shop <= 0. || shop > 1. || (all != 1.0 && shop != 1.0) {
+    if shop <= 0.
+        || shop > 1.
+        || (shop != 1.0 && (all != 1.0 || row.get("dream_shard_costs_modifier")?.as_f64()? == 2.))
+    {
         return None;
     }
     let cost = (f64::from(base) * all * shop).round() as u16;
@@ -164,6 +175,7 @@ pub struct Pick {
     pub id: &'static str,
     pub reason: String,
     pub contextual: bool,
+    copy: Option<&'static str>,
     score: u8,
 }
 
@@ -262,6 +274,7 @@ struct Build<'a> {
     crit: bool,
     talents: Option<u64>,
     upgradeable: Option<u64>,
+    epic_talents: Option<u64>,
 }
 impl<'a> Build<'a> {
     fn from(row: &'a Row) -> Self {
@@ -337,6 +350,9 @@ impl<'a> Build<'a> {
             upgradeable: tiers
                 .as_ref()
                 .map(|ts| ts.iter().filter(|&&t| t < 3).count() as u64),
+            epic_talents: tiers
+                .as_ref()
+                .map(|ts| ts.iter().filter(|&&t| t == 2).count() as u64),
             legendary_talents: tiers
                 .as_ref()
                 .map(|ts| ts.iter().filter(|&&t| t == 3).count()),
@@ -572,15 +588,25 @@ impl<'a> Build<'a> {
                 if n == 0 {
                     (0, "No upgradeable talents")
                 } else if id.ends_with("Legendary") {
-                    (87, "Raise a talent to Legendary")
+                    if self.epic_talents == Some(n) {
+                        (76, "Raise one Epic to Legendary")
+                    } else {
+                        (87, "Raise a talent to Legendary")
+                    }
                 } else if n == 1 {
                     (53, "Only one talent can improve")
+                } else if self.epic_talents == Some(n) {
+                    if self.has("Damage_Per_Legendary_Skill") {
+                        (98, "Two Legendaries · +20 DMG via Excalibur")
+                    } else {
+                        (91, "Raise two Epics to Legendary")
+                    }
                 } else {
                     (84, "Upgrade two random talents")
                 }
             }
             _ if id.starts_with("Power_Up_Sandman_") && id.contains("Duplicate") => {
-                self.shaping(id)?
+                return self.shaping(id);
             }
             "Power_Up_Armor" => (if self.fragile { 95 } else { 61 }, "Increase armor"),
             "Ultimate_Gain_Charge" => (76, "Save an extra Ultimate charge"),
@@ -879,6 +905,7 @@ impl<'a> Build<'a> {
             id,
             score: points,
             reason: explanation,
+            copy: None,
             contextual,
         })
     }

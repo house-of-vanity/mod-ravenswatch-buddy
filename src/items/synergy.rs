@@ -1,4 +1,4 @@
-use super::{Build, catalog_item, complete, set_size};
+use super::{Build, Pick, catalog_item, complete, name, set_size};
 use crate::coach::item;
 
 // Use one contextual score per offer. Keep conversions ahead of general
@@ -17,7 +17,7 @@ impl Build<'_> {
         complete(self.row, id)
     }
 
-    pub(super) fn shaping(&self, id: &str) -> Option<(u8, &'static str)> {
+    pub(super) fn shaping(&self, id: &'static str) -> Option<Pick> {
         let rarity = match id.strip_prefix("Power_Up_Sandman_")? {
             "Medium_Duplicate_Object" => None,
             "Medium_Duplicate_Common_Object" => Some("Common"),
@@ -27,6 +27,7 @@ impl Build<'_> {
         };
         let mut eligible = 0;
         let mut finishes = 0;
+        let mut target = None;
         for (key, value) in self.stacks? {
             let count = value.as_u64()?;
             let item = catalog_item(key)?;
@@ -35,12 +36,35 @@ impl Build<'_> {
             }
             if let Some(size) = set_size(&item.rarity, self.lucky) {
                 eligible += 1;
+                target = Some(item.id.as_str());
                 if !self.uncertain_set_size && count == size - 1 {
                     finishes += 1;
                 }
             }
         }
-        Some(if eligible == 0 {
+        // Only a single eligible type has a predictable outcome. Score
+        // the additional copy against this build, including any set bonus.
+        if eligible == 1
+            && self
+                .row
+                .get("inventory_status")
+                .is_some_and(|s| s == "reconciled")
+        {
+            let target = target?;
+            let copy = self.score(target)?;
+            return Some(Pick {
+                id,
+                score: if finishes == 1 {
+                    copy.score.max(96)
+                } else {
+                    copy.score
+                },
+                contextual: true,
+                copy: Some(target),
+                reason: format!("{} · {}", name(target), copy.reason),
+            });
+        }
+        let (score, reason) = if eligible == 0 {
             (0, "No matching object to copy")
         } else if finishes == eligible {
             (96, "Any matching copy finishes a set")
@@ -48,6 +72,13 @@ impl Build<'_> {
             (83, "A random copy could finish a set")
         } else {
             (67, "Copy a random matching object")
+        };
+        Some(Pick {
+            id,
+            score,
+            reason: reason.into(),
+            contextual: true,
+            copy: None,
         })
     }
 

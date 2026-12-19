@@ -10,10 +10,9 @@ pub(crate) fn balance(row: &Row) -> Option<u32> {
         || crate::heroes::identify(row).is_none()
         || row.get("hp")?.as_f64()? <= 0.
         || row.contains_key("transformed_hero")
-        || row
-            .get("hero_count")
-            .and_then(|v| v.as_u64())
-            .is_some_and(|n| n > 1)
+        || ["hero_count", "game_session_size"]
+            .iter()
+            .any(|k| row.get(*k).is_some_and(|v| v.as_u64() != Some(1)))
     {
         return None;
     }
@@ -159,7 +158,7 @@ pub(crate) fn sandman(row: &Row) -> Option<Advice> {
     // Close scores favor keeping one Wish or a second useful purchase in reach.
     // Never trade away critical healing or a strong set completion for savings.
     let wish = build.wish_cost().filter(|&n| n <= cash);
-    let (pick, cost) = priced.iter().max_by_key(|(pick, cost)| {
+    let mut best = priced.iter().max_by_key(|(pick, cost)| {
         let left = cash.checked_sub(*cost);
         let keeps_option = left.is_some_and(|n| {
             wish.is_some_and(|w| w <= n)
@@ -174,16 +173,61 @@ pub(crate) fn sandman(row: &Row) -> Option<Advice> {
         };
         (left.is_some(), score, Reverse(*cost))
     })?;
+    let mut discount_first = None;
+    if !build.fragile && matches!(row.get("chapter").and_then(|v| v.as_u64()), Some(0 | 1)) {
+        // A temporary buff can put a near-affordable set or upgrade out of reach.
+        if best.1 <= cash
+            && best.0.score < 80
+            && let Some(target) = priced
+                .iter()
+                .filter(|(p, cost)| {
+                    p.score >= 94 && *cost > cash && *cost - cash <= 40.min(*cost / 5)
+                })
+                .max_by_key(|(p, cost)| (p.score, Reverse(*cost)))
+        {
+            best = target;
+        }
+        // Reorder only the best affordable pair, at current prices and
+        // without changing a Shaping pool or using a reserved Wish.
+        let discount = |p: &super::Pick| p.copy.unwrap_or(p.id) == "Reduce_All_DS_Price";
+        if (70..90).contains(&best.0.score)
+            && !discount(&best.0)
+            && !best.0.id.contains("Duplicate")
+            && row
+                .get("reduce_sandman_dream_shard_prices")
+                .and_then(|v| v.as_f64())
+                == Some(1.)
+            && let Some(second) = priced
+                .iter()
+                .filter(|(p, cost)| {
+                    p.id != best.0.id
+                        && p.score >= 70
+                        && best.1 + *cost + wish.unwrap_or_default() <= cash
+                })
+                .max_by_key(|(p, cost)| (p.score, Reverse(*cost)))
+            && discount(&second.0)
+        {
+            discount_first = Some(format!("Dreamcatcher discounts {}", name(best.0.id)));
+            best = second;
+        }
+    }
+    let (pick, cost) = best;
     let cost = *cost;
     let (kind, tag, detail) = if cost > cash {
         (
             AdviceKind::Info,
             "Save for",
-            format!("~{cost} shards · {} more needed", cost - cash),
+            format!(
+                "~{cost} shards · {} more needed · {}",
+                cost - cash,
+                pick.reason
+            ),
         )
     } else {
         let left = cash - cost;
-        let reason = if wish.is_some_and(|n| left < n) {
+        let reason = if let Some(reason) = discount_first.as_deref() {
+            reason
+        } else if wish.is_some_and(|n| left < n) {
             "Uses Dream Wish funds"
         } else if pick.id == "Power_Up_Sandman_Minor_Reroll" && build.has("Reroll_To_Dream_Shards")
         {
@@ -272,6 +316,8 @@ mod tests {
             ("hero_name", json!(null)),
             ("hp", json!(null)),
             ("hero_count", json!(2)),
+            ("hero_count", json!(0)),
+            ("game_session_size", json!(2)),
             ("shards", json!(-1)),
             ("shards", json!(null)),
             ("shop_slots_matched", json!(5)),
@@ -293,13 +339,31 @@ mod tests {
     fn close_scores_can_leave_room_for_another_purchase() {
         let mut row = shop();
         row["shop_slots"] = json!(concat!(
-            "Power_Up_Sandman_Minor_Strength=0|Reduce_All_DS_Price=0|",
+            "Power_Up_Sandman_Minor_Strength=0|Reroll_To_Dream_Shards=0|",
             "Power_Up_Sandman_Medium_Upgrade_2_Talent=0|Damage_Power=1|Damage_Attack=1|Damage_Special=1"
         ));
         row["talent_count"] = json!(2);
         row["talent_tiers"] = json!("PrimaryWideSpread=0 | DefenseSpawnPets=2");
         row["shards"] = json!(200);
         assert_eq!(advice(&row).unwrap().0, "Sandman · Dream of Power");
+        row["shards"] = json!(300);
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Sand of Knowledge");
+    }
+
+    #[test]
+    fn dreamcatcher_precedes_the_best_affordable_second_purchase() {
+        let mut row = shop();
+        row["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Minor_Strength=0|Reduce_All_DS_Price=0|",
+            "Power_Up_Sandman_Medium_Upgrade_2_Talent=0|Damage_Power=1|Damage_Attack=1|Damage_Special=1"
+        ));
+        row["talent_count"] = json!(2);
+        row["talent_tiers"] = json!("PrimaryWideSpread=0 | DefenseSpawnPets=2");
+        row["shards"] = json!(200);
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Sandman · Dreamcatcher");
+        assert!(detail.ends_with("Dream of Power"));
+        // Knowledge and Power now fit together and both outrank the discount.
         row["shards"] = json!(300);
         assert_eq!(advice(&row).unwrap().0, "Sandman · Sand of Knowledge");
     }
@@ -315,6 +379,121 @@ mod tests {
         assert_eq!(advice(&row).unwrap().0, "Sandman · Grandiose Shaping");
         row["item_stacks"] = json!({});
         assert_ne!(advice(&row).unwrap().0, "Sandman · Grandiose Shaping");
+    }
+
+    #[test]
+    fn only_a_single_eligible_object_is_named_for_shaping() {
+        let mut row = shop();
+        row["shards"] = json!(300);
+        row["item_stacks"] = json!({"Reduce_Primary_CD":2,"Damage_Attack":1});
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Sandman · Grandiose Shaping");
+        assert!(detail.contains("Raven Claw") && detail.contains("+40% Power"));
+        row["item_stacks"]["Reduce_Dash_CD"] = json!(1);
+        let (_, detail) = advice(&row).unwrap();
+        assert!(!detail.contains("Raven Claw"));
+    }
+
+    #[test]
+    fn two_epics_can_outperform_one_legendary_upgrade() {
+        let mut row = shop();
+        row["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Medium_Upgrade_2_Talent=0|Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary=0|",
+            "Damage_Power=1|Damage_Attack=1|Damage_Special=1|Dash_Gain_Charge=1"
+        ));
+        row["shards"] = json!(300);
+        row["talent_count"] = json!(4);
+        row["talent_tiers"] =
+            json!("AttackMoveSpeed=2|PrimaryWideSpread=2|DashTrap=3|UltimatePower1=4");
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Sandman · Sand of Knowledge");
+        assert!(detail.contains("two Epics"));
+        row["item_stacks"]["Damage_Per_Legendary_Skill"] = json!(1);
+        assert!(advice(&row).unwrap().1.contains("+20 DMG"));
+        row["talent_tiers"] =
+            json!("AttackMoveSpeed=0|PrimaryWideSpread=2|DashTrap=3|UltimatePower1=4");
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Sand of Enlightenment");
+        row["talent_tiers"] =
+            json!("AttackMoveSpeed=3|PrimaryWideSpread=3|DashTrap=3|UltimatePower1=4");
+        assert!(advice(&row).is_none());
+    }
+
+    #[test]
+    fn short_saving_window_preserves_set_completion_but_never_delays_healing() {
+        let mut row = shop();
+        row["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Minor_Heal=0|Power_Up_Sandman_Minor_Strength=0|",
+            "Power_Up_Sandman_Major_Duplicate_Epic_Object=0|Damage_Power=1|Damage_Attack=1|Damage_Special=1"
+        ));
+        row["item_stacks"] = json!({"Reduce_Primary_CD":2});
+        row["shards"] = json!(230);
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Save for · Grandiose Shaping");
+        assert!(detail.contains("20 more needed") && detail.contains("Raven Claw"));
+        row["hp"] = json!(20);
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Gingerbread Man");
+        row["hp"] = json!(160);
+        row["shards"] = json!(180);
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Dream of Power");
+        row["shards"] = json!(230);
+        row["chapter"] = json!(2);
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Dream of Power");
+    }
+
+    #[test]
+    fn buy_dreamcatcher_first_only_if_both_purchases_fit_before_the_discount() {
+        let mut row = shop();
+        row["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Medium_Upgrade_2_Talent=0|Reduce_All_DS_Price=0|",
+            "Damage_Power=1|Damage_Attack=1|Damage_Special=1|Dash_Gain_Charge=1"
+        ));
+        row["talent_count"] = json!(2);
+        row["talent_tiers"] = json!("AttackMoveSpeed=0|DashTrap=2");
+        row["shards"] = json!(300);
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Sandman · Dreamcatcher");
+        assert!(detail.contains("Dreamcatcher discounts Sand of Knowledge"));
+        row["shards"] = json!(299);
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Sand of Knowledge");
+        row["shards"] = json!(300);
+        row["shop_slots"] = json!(
+            row["shop_slots"]
+                .as_str()
+                .unwrap()
+                .replace("Price=0", "Price=1")
+        );
+        assert_eq!(advice(&row).unwrap().0, "Sandman · Sand of Knowledge");
+    }
+
+    #[test]
+    fn minor_shaping_can_buy_the_discount_before_a_temporary_buff() {
+        let mut row = shop();
+        row["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Minor_Strength=0|Power_Up_Sandman_Medium_Duplicate_Common_Object=0|",
+            "Power_Up_Sandman_Medium_Upgrade_2_Talent=0|Damage_Power=1|Damage_Attack=1|Damage_Special=1"
+        ));
+        row["item_stacks"] = json!({"Reduce_All_DS_Price":1,"Damage_Attack":1});
+        row["reduce_all_dream_shard_prices"] = json!(0.9);
+        row["talent_count"] = json!(2);
+        row["talent_tiers"] = json!("AttackMoveSpeed=0|DashTrap=0");
+        row["shards"] = json!(212);
+        let (title, detail) = advice(&row).unwrap();
+        assert_eq!(title, "Sandman · Minor Shaping");
+        assert!(detail.contains("Dreamcatcher discounts Dream of Power"));
+        row["item_stacks"]["Reroll_To_Dream_Shards"] = json!(1);
+        assert!(!advice(&row).unwrap().1.contains("Dreamcatcher"));
+    }
+
+    #[test]
+    fn inflation_needs_matching_modifier_and_price_telemetry() {
+        let mut row = shop();
+        row["run_modifiers"] = json!("DayOnly|HigherPrices");
+        assert!(advice(&row).is_none());
+        row["dream_shard_costs_modifier"] = json!(2);
+        row["reduce_all_dream_shard_prices"] = json!(0.9);
+        assert!(advice(&row).unwrap().1.contains("~90 shards"));
+        row["run_modifiers"] = json!("DayOnly");
+        assert!(advice(&row).is_none());
     }
 
     #[test]
