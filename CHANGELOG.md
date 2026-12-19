@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **Desktop** — Run History hides outdated item offers and advice after a paid reroll until the recording shows the replacement cards.
+- **CLI** — `choices` marks stale item offers in older recordings as `awaiting_reroll`. The regression audit still reports the original mismatch.
 - **CLI** — Choice reports and regression checks now use the same solo hero recovery as Run History. Missing player data no longer looks like a Star spend or produces advice from unverified balances.
 - **Desktop + In-game** — Match resumed chapters consistently in Run History and All Devices, even if a save finishes writing late. Conflicting checkpoints, restored saves and ambiguous retries stay separate.
 - **Desktop + In-game** — Keep the confirmed solo hero when the game loses track of the player mid-chapter. Run History retains the last verified build and applies confirmed picks. Missing balances stay blank and matching Save & Quit checkpoints can still link to the run.

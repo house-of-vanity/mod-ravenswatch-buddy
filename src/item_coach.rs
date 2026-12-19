@@ -21,16 +21,20 @@ fn reward_room(row: &Row) -> bool {
     false
 }
 
+pub(crate) fn item_menu(row: &Row) -> bool {
+    let text = |key| row.get(key).and_then(Value::as_str);
+    let active = |key| row.get(key).and_then(Value::as_u64) == Some(1);
+    text("selection_screen") == Some("SelectionMenu")
+        && text("selection_kind") == Some("item_or_reward")
+        && active("item_menu")
+        && row.get("selection_blocked") != Some(&Value::Bool(true))
+        && !active("shop")
+        && !active("skill_menu")
+}
+
 pub(crate) fn verified_ids(row: &Row) -> Option<Vec<String>> {
     let text = |key| row.get(key).and_then(Value::as_str);
-    if text("selection_screen") != Some("SelectionMenu")
-        || text("selection_kind") != Some("item_or_reward")
-        || row.get("item_menu")?.as_u64()? != 1
-        || row.get("selection_blocked") == Some(&Value::Bool(true))
-        || row.get("stock_probe_error") == Some(&Value::Bool(true))
-        || row.get("shop").and_then(Value::as_u64) == Some(1)
-        || row.get("skill_menu").and_then(Value::as_u64) == Some(1)
-    {
+    if !item_menu(row) || row.get("stock_probe_error") == Some(&Value::Bool(true)) {
         return None;
     }
     let ids: Vec<_> = text("stock_probe")?.split('|').map(str::to_owned).collect();
