@@ -414,7 +414,13 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
 
 // End markers are cumulative. Older markers lack the matching dealt totals,
 // so leave their last complete gameplay sample intact.
-fn apply_final(last: &mut Row, marker: &Row) {
+pub(crate) fn apply_final(last: &mut Row, marker: &Row) {
+    let Some(run) = last.get("combat_run").and_then(|v| v.as_u64()) else {
+        return;
+    };
+    if marker.get("final_run").and_then(|v| v.as_u64()) != Some(run) {
+        return;
+    }
     for key in [
         "hits_taken",
         "damage_taken",
@@ -423,28 +429,53 @@ fn apply_final(last: &mut Row, marker: &Row) {
         "scenery_damage",
         "unknown_target_damage",
     ] {
-        if let Some(value) = marker.get(&format!("final_{key}")) {
+        if let Some(value) = marker.get(&format!("final_{key}"))
+            && value
+                .as_f64()
+                .is_some_and(|v| v >= number(last, key).unwrap_or_default())
+        {
             last.insert(key.to_owned(), value.clone());
         }
     }
     for kind in KINDS {
-        let Some(all) = marker.get(&format!("final_dealt_{kind}")) else {
+        let (Some(all), Some(enemy)) = (
+            marker.get(&format!("final_dealt_{kind}")),
+            marker.get(&format!("final_damage_{kind}")),
+        ) else {
             continue;
         };
         let key = format!("dealt_{kind}");
-        if number(last, &key) != all.as_f64() {
+        let enemies = format!("enemy_damage_{kind}");
+        let (Some(total), Some(amount), Some(old), Some(before)) = (
+            all.as_f64(),
+            enemy.as_f64(),
+            number(last, &key),
+            number(last, &enemies),
+        ) else {
+            continue;
+        };
+        if total < old
+            || amount < before
+            || amount > total + 0.01
+            || amount - before > total - old + 0.01
+        {
+            continue;
+        }
+        if total != old || amount != before {
             // The engine sample and rolling window predate the final hit.
             last.remove("damage");
             last.retain(|key, _| !key.starts_with("recent_"));
         }
         last.insert(key, all.clone());
-        for (src, dst) in [
-            ("damage", "enemy_damage"),
-            ("enemy_hits", "enemy_hits"),
-            ("enemy_kills", "enemy_kills"),
-        ] {
-            if let Some(value) = marker.get(&format!("final_{src}_{kind}")) {
-                last.insert(format!("{dst}_{kind}"), value.clone());
+        last.insert(enemies, enemy.clone());
+        for field in ["enemy_hits", "enemy_kills"] {
+            let key = format!("{field}_{kind}");
+            if let Some(value) = marker.get(&format!("final_{key}"))
+                && value.as_u64().is_some_and(|v| {
+                    v >= last.get(&key).and_then(|n| n.as_u64()).unwrap_or_default()
+                })
+            {
+                last.insert(key, value.clone());
             }
         }
     }
@@ -463,9 +494,7 @@ pub fn run(
             continue;
         };
         let Some(run) = row.get("combat_run").and_then(|v| v.as_u64()) else {
-            if let Some((id, previous)) = &mut last
-                && row.get("final_run").and_then(|v| v.as_u64()) == Some(*id)
-            {
+            if let Some((_, previous)) = &mut last {
                 apply_final(previous, &row);
             }
             continue;
@@ -694,6 +723,8 @@ mod tests {
             start,
             end.clone(),
             end,
+            json!({"final_run":1, "final_dealt_attack":40, "final_damage_attack":40,
+                "final_hits_taken":1, "final_damage_taken":1.5}),
             json!({"final_run":2,"final_damage_taken":99}),
         ]
         .into_iter()
