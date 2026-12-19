@@ -4,13 +4,15 @@ use serde_json::Value;
 #[derive(Default)]
 pub(crate) struct Solo {
     owner: Option<Row>,
+    ultimate: Option<&'static str>,
+    last_choice: u64,
 }
 
 impl Solo {
     // When the SDK switches away from the player, the scene still has the run
     // and group level. Never identify an actor from a zero health/balance value.
     pub fn observe(&mut self, row: &mut Row) {
-        let n = |k| row.get(k).and_then(Value::as_u64);
+        let n = |k: &str| row.get(k).and_then(Value::as_u64);
         if n("hero_count") != Some(1)
             || n("game_session_size") != Some(1)
             || n("combat_run").unwrap_or(0) == 0
@@ -26,28 +28,39 @@ impl Solo {
         }
         let recovered = row.get("hero_binding_lost") == Some(&Value::Bool(true));
         if !recovered && row.contains_key("hero_name") {
-            self.owner = identify(row)
-                .filter(|h| h.name != "Sun Wukong" && row.contains_key("hp"))
-                .map(|_| {
-                    [
-                        "hero_name",
-                        "hero_rank",
-                        "level",
-                        "chapter",
-                        "combat_run",
-                        "current_map_id",
-                        "random_seed",
-                        "resume_chapter",
-                        "resume_level",
-                        "resume_shards",
-                    ]
-                    .into_iter()
-                    .filter_map(|k| Some((k.into(), row.get(k)?.clone())))
-                    .collect()
-                });
+            let hero = identify(row).filter(|h| h.name != "Sun Wukong" && row.contains_key("hp"));
+            self.ultimate = hero.and_then(|h| h.held_ultimate(row));
+            self.last_choice = (1..=12)
+                .rev()
+                .find_map(|i| n(&format!("choice_{i}_serial")))
+                .unwrap_or_default();
+            self.owner = hero.map(|_| {
+                [
+                    "hero_name",
+                    "hero_rank",
+                    "level",
+                    "chapter",
+                    "combat_run",
+                    "current_map_id",
+                    "random_seed",
+                    "resume_chapter",
+                    "resume_level",
+                    "resume_shards",
+                ]
+                .into_iter()
+                .filter_map(|k| Some((k.into(), row.get(k)?.clone())))
+                .collect()
+            });
             return;
         }
         let Some(owner) = &mut self.owner else { return };
+        // The SDK can briefly point at one of Piper's shots. This is only
+        // evidence of a missing actor, never evidence of who owns the run.
+        let projectile = owner.get("hero_name").and_then(Value::as_str) == Some("Pied Piper")
+            && matches!(
+                row.get("hero_template").and_then(Value::as_str),
+                Some("Hero_Piper_Projectile" | "Hero_Piper_Ghost_Note_Projectile")
+            );
         if crate::library::restarted(owner, row)
             || [
                 "chapter",
@@ -59,7 +72,8 @@ impl Solo {
             ]
             .iter()
             .any(|&k| owner.get(k) != row.get(k))
-            || ["hero_template", "hp", "max_hp", "talent_count"]
+            || (row.contains_key("hero_template") && !projectile)
+            || ["hp", "max_hp", "talent_count", "hero_controllers"]
                 .iter()
                 .any(|&k| row.contains_key(k))
             || row
@@ -70,6 +84,7 @@ impl Solo {
             self.owner = None;
             return;
         }
+        update_icon(row, owner, &mut self.last_choice, &mut self.ultimate);
         owner.insert("level".into(), row["level"].clone());
         for key in ["hero_name", "hero_rank"] {
             if let Some(value) = owner.get(key) {
@@ -77,6 +92,10 @@ impl Solo {
             }
         }
         row.insert("hero_binding_lost".into(), true.into());
+        row.remove("display_ultimate");
+        if let Some(icon) = self.ultimate {
+            row.insert("display_ultimate".into(), icon.into());
+        }
         for key in [
             "shards",
             "rerolls",
@@ -91,6 +110,39 @@ impl Solo {
     }
 }
 
+// The rolling event buffer repeats. Only newer confirmations can replace
+// the damage icon, and no inferred talents enter the build used for scoring.
+fn update_icon(row: &Row, owner: &Row, last: &mut u64, icon: &mut Option<&'static str>) {
+    for i in 1..=12 {
+        let Some(serial) = row
+            .get(&format!("choice_{i}_serial"))
+            .and_then(Value::as_u64)
+        else {
+            continue;
+        };
+        if serial <= *last {
+            continue;
+        }
+        *last = serial;
+        let field = |key| {
+            row.get(&format!("choice_{i}_{key}"))
+                .and_then(Value::as_str)
+        };
+        match field("event") {
+            Some("gameplay:RESET_SKILLS") => *icon = None,
+            Some("skill_selected") => {
+                if let Some(talent) = identify(owner)
+                    .and_then(|h| h.lookup(field("skill_name")?))
+                    .filter(|t| t.stage == 2)
+                {
+                    *icon = Some(&talent.name);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +150,26 @@ mod tests {
 
     fn sample() -> Row {
         json!({"hero_count":1,"game_session_size":1,"combat_run":2,"chapter":1,"level":7,"shards":0,"rerolls":0}).as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn projectiles_never_establish_or_override_identity() {
+        let mut solo = Solo::default();
+        for previous in [None, Some("Merlin")] {
+            if let Some(hero) = previous {
+                let mut owner = sample();
+                owner.insert("hero_name".into(), hero.into());
+                owner.insert("hp".into(), 80.into());
+                solo.observe(&mut owner);
+            }
+            let mut projectile = sample();
+            projectile.insert("hero_template".into(), "Hero_Piper_Projectile".into());
+            solo.observe(&mut projectile);
+            assert!(!projectile.contains_key("hero_name"));
+            let mut later = sample();
+            solo.observe(&mut later);
+            assert!(!later.contains_key("hero_name"));
+        }
     }
 
     #[test]
@@ -111,6 +183,8 @@ mod tests {
             json!({"combat_run":3}),
             json!({"buddy_status":"ready"}),
             json!({"hero_template":"Hero_Piper"}),
+            json!({"hero_template":"Hero_Piper_Projectile","hp":0}),
+            json!({"hero_template":"Hero_Piper_Ghost_Note_Projectile","game_session_size":2}),
             json!({"transformed_hero":"Merlin"}),
             json!({"hp":0}),
         ] {

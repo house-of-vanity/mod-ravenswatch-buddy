@@ -214,7 +214,7 @@ impl Panel {
         let blocked = matches!(screen, crate::screens::Screen::Blocked);
         let recommendation = match screen {
             crate::screens::Screen::Hint(a) => Some(a),
-            crate::screens::Screen::Blocked => None,
+            crate::screens::Screen::Blocked | crate::screens::Screen::UnrankedItems => None,
             crate::screens::Screen::Normal => {
                 coach::recommend(row).or_else(|| crate::item_coach::recommend(row))
             }
@@ -281,10 +281,15 @@ impl Panel {
         }
         if !blocked
             && !talent
-            && let Some(detail) = crate::item_coach::reward_names(row)
+            && let Some(rarities) = crate::item_coach::available_items(row)
         {
+            let detail = rarities
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join(" / ");
             return Some(Self {
-                rarities: Vec::new(),
+                rarities,
                 banner: false,
                 damage: None,
                 bonuses: bonuses(row),

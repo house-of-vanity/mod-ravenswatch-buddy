@@ -5,6 +5,7 @@ use serde_json::Value;
 pub enum Screen {
     Normal,
     Blocked,
+    UnrankedItems,
     Hint(Advice),
 }
 
@@ -21,9 +22,7 @@ fn hint(title: &str, detail: &str) -> Screen {
 pub fn classify(row: &Row) -> Screen {
     let text = |k: &str| row.get(k).and_then(Value::as_str);
     let flag = |k: &str| row.get(k).and_then(Value::as_u64) == Some(1);
-    if row.get("selection_blocked") == Some(&Value::Bool(true))
-        || row.get("hero_binding_lost") == Some(&Value::Bool(true))
-    {
+    if row.get("selection_blocked") == Some(&Value::Bool(true)) {
         return Screen::Blocked;
     }
     let mut class = text("selection_screen");
@@ -44,6 +43,17 @@ pub fn classify(row: &Row) -> Screen {
             }
         }
         break;
+    }
+    // Stock belongs to the open menu. Losing the actor invalidates scoring,
+    // but independently verified cards are still safe to display in order.
+    if row.get("hero_binding_lost") == Some(&Value::Bool(true)) {
+        return if crate::item_coach::item_menu(row)
+            && text("stock_probe_status") != Some("awaiting_reroll")
+        {
+            Screen::UnrankedItems
+        } else {
+            Screen::Blocked
+        };
     }
     let low = match (
         row.get("hp").and_then(Value::as_f64),
@@ -167,7 +177,7 @@ pub fn classify(row: &Row) -> Screen {
         if let Some(pick) = crate::item_coach::reward_pick(row) {
             return Screen::Hint(pick);
         }
-        if crate::item_coach::reward_names(row).is_some() {
+        if crate::item_coach::available_items(row).is_some() {
             return Screen::Normal;
         }
         return hint("No suggestion · Wishing Well", "");
@@ -248,7 +258,7 @@ pub fn classify(row: &Row) -> Screen {
         if let Some(pick) = crate::item_coach::reward_pick(row) {
             return Screen::Hint(pick);
         }
-        if crate::item_coach::reward_names(row).is_some() {
+        if crate::item_coach::available_items(row).is_some() {
             return Screen::Normal;
         }
         return hint(

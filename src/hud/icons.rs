@@ -211,6 +211,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn verified_items_stay_in_order_without_a_bound_actor() {
+        use crate::hud::{Panel, Renderer};
+        let row = serde_json::json!({"hero_name":"Pied Piper","hero_binding_lost":true,
+            "selection_screen":"SelectionMenu","item_menu":1,"selection_kind":"item_or_reward",
+            "stock_probe":"Defensive_Gain_Charge|Reduce_CD_And_Buff_Ultimate|Copy_Card",
+            "stock_sources":"owner_resource|owner_resource|owner_resource"});
+        let panel = Panel::for_row(row.as_object().unwrap()).unwrap();
+        assert_eq!(panel.wording().heading, "AVAILABLE");
+        assert!(!panel.highlight);
+        assert_eq!(panel.detail, "Adder Stone / Raven Eye / Joker Card");
+        assert_eq!(
+            panel.rarities,
+            [
+                ("Adder Stone", "Epic"),
+                ("Raven Eye", "Epic"),
+                ("Joker Card", "Epic")
+            ]
+        );
+        let font = Path::new("data/germania-one/GermaniaOne-Regular.ttf");
+        for width in [1280, 1920, 3840] {
+            let mut renderer = Renderer::new(width, Some(font)).unwrap();
+            for &(name, _) in &panel.rarities {
+                assert!(catalog().contains_key(name));
+                assert!(renderer.cards(&panel, &panel.wording()).is_none());
+                renderer
+                    .icons
+                    .paths
+                    .insert(name.into(), (PathBuf::new(), None));
+                renderer
+                    .icons
+                    .cache
+                    .insert(name.into(), Some(RgbaImage::new(64, 64)));
+            }
+            let image = renderer.cards(&panel, &panel.wording()).unwrap();
+            let (w, h) = renderer.dimensions();
+            assert!(image.width() <= w && image.height() <= h);
+        }
+        for delta in [
+            serde_json::json!({"selection_blocked":true}),
+            serde_json::json!({"stock_probe_status":"awaiting_reroll"}),
+            serde_json::json!({"choice_1_event":"ui:open","choice_1_class":"InventoryMenu"}),
+            serde_json::json!({"stock_sources":"owner_resource|unknown|owner_resource"}),
+            serde_json::json!({"item_menu":0}),
+        ] {
+            let mut hidden = row.as_object().unwrap().clone();
+            hidden.extend(delta.as_object().unwrap().clone());
+            assert!(Panel::for_row(&hidden).unwrap().title.is_empty());
+        }
+    }
+
+    #[test]
     fn all_room_rewards_have_circular_icons() {
         let icons = catalog();
         for (room, kinds) in [

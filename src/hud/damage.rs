@@ -77,6 +77,7 @@ impl Breakdown {
             let icon = if kind == "ultimate" {
                 heroes::identify(row)
                     .and_then(|h| h.held_ultimate(row))
+                    .or_else(|| row.get("display_ultimate")?.as_str())
                     .unwrap_or("")
                     .to_owned()
             } else {
@@ -290,6 +291,54 @@ mod tests {
     use super::*;
     use crate::Snapshot;
     use serde_json::json;
+
+    #[test]
+    fn solo_projectiles_keep_icons_without_restoring_a_stale_build() {
+        let mut player = heroes::Player::default();
+        let mut hud = EndScreen::default();
+        let mut sample = |delta: serde_json::Value| {
+            let mut row = json!({"hero_count":1,"game_session_size":1,"chapter":1,
+                "level":8,"combat_run":4,"enemy_damage_power":100,"enemy_damage_ultimate":70})
+            .as_object()
+            .unwrap()
+            .clone();
+            row.extend(delta.as_object().unwrap().clone());
+            player.observe(&mut row);
+            if !row.contains_key("hp") {
+                assert!(!row.contains_key("held_talents") && !row.contains_key("shards"));
+            }
+            let panel = hud.panel(Snapshot::Fresh(row)).unwrap();
+            assert_eq!(panel.hero, "Pied Piper");
+            assert_eq!(panel.rank, Some(9));
+            let sources = panel.damage.unwrap().sources;
+            assert_eq!(sources[0].icon, "@Power");
+            sources[1].icon.clone()
+        };
+        sample(json!({"hero_name":"Pied Piper","hero_rank":9,"hp":70,
+            "held_talents":"Skill Controller Ultimate Power 1",
+            "choice_1_serial":5,"choice_1_event":"gameplay:RESET_SKILLS"}));
+        for template in ["Hero_Piper_Projectile", "Hero_Piper_Ghost_Note_Projectile"] {
+            assert_eq!(
+                sample(
+                    json!({"hero_template":template,"held_talents":"","shards":0,
+                "choice_1_serial":5,"choice_1_event":"gameplay:RESET_SKILLS"})
+                ),
+                "Unchained Melody"
+            );
+        }
+        assert_eq!(sample(json!({})), "Unchained Melody");
+        assert_eq!(
+            sample(json!({"choice_1_serial":6,"choice_1_event":"gameplay:RESET_SKILLS"})),
+            ""
+        );
+        assert_eq!(
+            sample(
+                json!({"choice_1_serial":7,"choice_1_event":"skill_selected",
+            "choice_1_skill_name":"Skill Controller Ultimate Power 2"})
+            ),
+            "Plague of Rats"
+        );
+    }
 
     #[test]
     fn result_keeps_eight_sources_and_includes_last_hit_only_for_same_run() {
