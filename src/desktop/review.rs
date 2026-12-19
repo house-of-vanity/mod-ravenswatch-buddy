@@ -857,6 +857,52 @@ mod tests {
     }
 
     #[test]
+    fn keyed_chest_needs_matching_menu_pick_and_cost_and_counts_grants_once() {
+        let open = json!({"hero_count":1,"game_session_size":1,"hero_name":"Pied Piper","hp":70,
+            "selection_screen":"SelectionMenu","selection_kind":"item_or_reward","item_menu":1,
+            "selection_flow":"chest","selection_serial":4,"roll_cost_probe":2,"keyed_chest_inferred":true,
+            "stock_probe":"Damage_Attack|Reduce_Dash_CD|Reduce_Primary_CD","stock_probe_status":"sampled",
+            "stock_sources":"owner_resource|owner_resource|owner_resource"});
+        let picked = json!({"hero_count":1,"game_session_size":1,"hero_name":"Pied Piper","hp":70,
+            "choice_1_event":"object_selected","choice_1_serial":5,"choice_1_screen_serial":4,
+            "choice_1_object_name":"Damage_Attack",
+            "choice_2_event":"open_chest","choice_2_serial":6,"choice_2_screen_serial":4,
+            "choice_2_locked":0});
+        let mut grant = picked.clone();
+        grant.as_object_mut().unwrap().extend(
+            json!({"grant_1_serial":7,
+                "grant_1_resource":"Damage_Attack","grant_1_screen_serial":4,"grant_1_count":2
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let run = timed(&[(0, open.clone()), (100, picked.clone()), (200, grant)]);
+        assert!(stacks(&run.frames[0].party[0]).is_empty());
+        assert_eq!(stacks(&run.frames[1].party[0])["Damage_Attack"], 2);
+        assert_eq!(stacks(run.last())["Damage_Attack"], 2);
+        for (k, v) in [
+            ("selection_serial", json!(3)),
+            ("keyed_chest_inferred", json!(false)),
+            ("roll_cost_probe", json!(1)),
+            ("stock_probe_status", json!("awaiting_reroll")),
+            (
+                "stock_probe",
+                json!("Damage_Power|Reduce_Dash_CD|Reduce_Primary_CD"),
+            ),
+        ] {
+            let mut other = open.clone();
+            other[k] = v;
+            let run = timed(&[(0, other), (100, picked.clone())]);
+            assert_eq!(stacks(run.last())["Damage_Attack"], 1, "{k}");
+        }
+        let mut other = picked;
+        other["choice_2_screen_serial"] = json!(3);
+        let run = timed(&[(0, open), (100, other)]);
+        assert_eq!(stacks(run.last())["Damage_Attack"], 1);
+    }
+
+    #[test]
     fn solo_picks_survive_chapter_scans_without_duplicate_grants() {
         let owner = json!({"hero_name":"Pied Piper","combat_run":4,"hero_count":1,
             "game_session_size":1,"hp":70,"level":7,"inventory_status":"unresolved"});
