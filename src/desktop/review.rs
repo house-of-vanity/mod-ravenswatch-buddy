@@ -591,6 +591,46 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
 type FileStamp = (SystemTime, u64);
 type Cached = (FileStamp, [Option<FileStamp>; 2], Vec<Arc<Run>>);
 
+struct Pending {
+    path: PathBuf,
+    stamp: FileStamp,
+    deps: [Option<FileStamp>; 2],
+    records: Option<Vec<Arc<Run>>>,
+}
+
+fn read_changes(files: &mut [Pending]) {
+    let read = |file: &mut Pending| file.records = load(&file.path, file.stamp.0).ok();
+    if files.len() < 2 {
+        files.iter_mut().for_each(read);
+        return;
+    }
+    // Leave capacity for the game. A single growing recording needs no extra thread.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get().saturating_sub(1).clamp(1, 3))
+        .min(files.len());
+    let mut queue: Vec<_> = files.iter_mut().collect();
+    queue.sort_unstable_by_key(|file| file.stamp.1);
+    let queue = std::sync::Mutex::new(queue);
+    std::thread::scope(|scope| {
+        let drain = || loop {
+            let Some(file) = queue.lock().unwrap().pop() else {
+                break;
+            };
+            read(file);
+        };
+        for _ in 1..workers {
+            // The scanner drains any remaining work if a thread cannot start.
+            if std::thread::Builder::new()
+                .spawn_scoped(scope, drain)
+                .is_err()
+            {
+                break;
+            }
+        }
+        drain();
+    });
+}
+
 fn dependencies(path: &Path) -> [Option<FileStamp>; 2] {
     let stamp = |p: PathBuf| {
         let m = p.metadata().ok()?;
@@ -629,10 +669,12 @@ impl Index {
             super::source::collect(root, 4, &mut paths)?;
         }
         let count = self.files.len();
-        self.files.retain(|p, _| paths.contains(p));
+        let present: std::collections::HashSet<_> = paths.iter().collect();
+        self.files.retain(|p, _| present.contains(p));
         if self.files.len() != count {
             self.grouped = None;
         }
+        let mut pending = Vec::new();
         for p in paths {
             let Ok(m) = p.metadata() else { continue };
             let time = m.modified()?;
@@ -646,8 +688,23 @@ impl Index {
                 continue;
             }
             self.grouped = None;
-            match load(&p, time) {
-                Ok(mut records) => {
+            pending.push(Pending {
+                path: p,
+                stamp,
+                deps,
+                records: None,
+            });
+        }
+        read_changes(&mut pending);
+        for Pending {
+            path: p,
+            stamp,
+            deps,
+            records,
+        } in pending
+        {
+            match records {
+                Some(mut records) => {
                     if self.all_devices {
                         // Hosts can use the same filename for unrelated sessions.
                         let folder = p.strip_prefix(root)?.parent().unwrap().display();
@@ -661,7 +718,7 @@ impl Index {
                     }
                     self.files.insert(p, (stamp, deps, records));
                 }
-                Err(_) => {
+                None => {
                     self.files.remove(&p);
                 }
             }
@@ -1255,6 +1312,33 @@ mod tests {
         assert_eq!(ally["enemy_damage_power"], 77);
         assert!(stacks(ally).is_empty());
         assert!(r.marks.iter().any(|m| m.kind == Kind::Level));
+    }
+
+    #[test]
+    fn concurrent_reads_preserve_file_identity_and_reuse_unchanged_runs() {
+        let temp = library::tests::Temp::new();
+        let write = |name: &str, level: u8| {
+            let frame = json!({"version":1,"elapsed_ms":0,"snapshot":{
+                "status":"fresh","data":{"level":level,"chapter":0}}});
+            std::fs::write(temp.0.join(name), frame.to_string()).unwrap();
+        };
+        write("first.jsonl", 1);
+        write("next.jsonl", 2);
+        std::fs::write(temp.0.join("broken.jsonl.zst"), b"incomplete").unwrap();
+        let mut index = Index::default();
+        let before = index.scan(&temp.0).unwrap();
+        assert_eq!(before.len(), 2);
+        let first = before.iter().find(|r| r.id == "first").unwrap();
+        assert_eq!(first.last()["level"], 1);
+        write("next.jsonl", 10);
+        let after = index.scan(&temp.0).unwrap();
+        assert_eq!(after.len(), 2);
+        assert!(after.iter().any(|r| Arc::ptr_eq(r, first)));
+        assert!(
+            after
+                .iter()
+                .any(|r| r.id == "next" && r.last()["level"] == 10)
+        );
     }
 
     #[test]
