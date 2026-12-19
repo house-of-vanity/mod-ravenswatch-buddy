@@ -291,26 +291,35 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     }
     cards.sort_by_key(|(_, (points, _))| std::cmp::Reverse(*points));
     let (best, (points, ref reason)) = cards[0];
-    let inferred = row.get("offer_source").and_then(Value::as_str) == Some("tier_inference");
+    if let Some(advice) = crate::heroes::virtuoso_reroll(row, best, points, |name| {
+        let (base, _) = score(row, &owned, name, 0)?;
+        let bonus = focus
+            .filter(|f| crate::heroes::piper_matches(name, f.ability))
+            .map_or(0, |f| f.points());
+        Some(u64::from(base) + u64::from(bonus))
+    }) {
+        return Some(advice);
+    }
     let better_target = TARGETS.iter().any(|&n| {
         !cards.iter().any(|&(name, _)| n == name)
             && eligible(n, &owned, rank)
             && u16::from(priority(n, &owned).0) > points
     });
     let can_roll = row.get("rerolls").and_then(Value::as_u64).unwrap_or(0) > 0;
-    if better_target && points < 50 && can_roll {
+    if better_target
+        && points < 50
+        && can_roll
+        && !row.contains_key("offer_source")
+        && !row.contains_key("talent_stage")
+        && row
+            .get("talent_count")
+            .and_then(Value::as_u64)
+            .is_none_or(|n| n < 6)
+    {
         return Some(Advice {
-            kind: if inferred {
-                AdviceKind::Suggested
-            } else {
-                AdviceKind::Action
-            },
+            kind: AdviceKind::Action,
             pair: None,
-            title: if inferred {
-                format!("Suggested · {best}")
-            } else {
-                format!("Reroll  ·  Or keep {best}")
-            },
+            title: format!("Reroll  ·  Or keep {best}"),
             detail: if item(row, "Reroll_To_Dream_Shards") {
                 "Weak synergy. Leprechaun Coin returns shards"
             } else {
