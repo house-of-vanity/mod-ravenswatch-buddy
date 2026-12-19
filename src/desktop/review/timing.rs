@@ -20,7 +20,7 @@ pub(super) fn pause_path(path: &Path) -> Option<PathBuf> {
         .then(|| path.with_file_name(format!("{id}.pauses.json")))
 }
 
-fn load_pauses(run: &Run) -> Option<Vec<(u64, u64)>> {
+pub(super) fn load_pauses(run: &Run) -> Option<Vec<(u64, u64)>> {
     let path = pause_path(&run.file)?;
     let metadata = path.symlink_metadata().ok()?;
     if !metadata.is_file() || metadata.len() > 1024 * 1024 || run.offset != 0 {

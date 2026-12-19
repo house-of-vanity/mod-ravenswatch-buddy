@@ -20,7 +20,8 @@ impl Aliases {
             }
         }
         let mut skip = std::collections::HashSet::new();
-        self.0.retain(|p, _| files.contains(p));
+        let present: std::collections::HashSet<_> = files.iter().collect();
+        self.0.retain(|p, _| present.contains(p));
         for copies in candidates.values().filter(|v| v.len() > 1) {
             let mut seen = std::collections::HashSet::new();
             for &(path, stamp) in copies {
@@ -40,6 +41,11 @@ impl Aliases {
                     self.0.insert(path.clone(), (stamp, hash));
                     hash
                 };
+                // Identical recovered files may have different pause logs. Validate
+                // those against the recording clock before choosing a copy.
+                if timing::pause_path(path).is_some_and(|p| p.is_file()) {
+                    continue;
+                }
                 if !seen.insert(key) {
                     skip.insert(path.clone());
                 }
@@ -79,7 +85,8 @@ fn unique(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
             group.sort_by_cached_key(|r| {
                 let raw = r.file.extension().is_some_and(|s| s == "jsonl");
                 let len = r.file.metadata().map_or(0, |m| m.len());
-                (raw, std::cmp::Reverse(len), r.file.clone())
+                let timed = timing::load_pauses(r).is_some_and(|pauses| !pauses.is_empty());
+                (raw, !timed, std::cmp::Reverse(len), r.file.clone())
             });
         }
         let start = sessions.len();
@@ -345,6 +352,32 @@ mod tests {
                     .any(|r| r.parts.len() == 2 && r.devices() == "pc")
             );
         }
+    }
+
+    #[test]
+    fn a_late_pause_log_on_an_alias_updates_the_combined_clock() {
+        let tmp = Temp::new();
+        let body = [0, 90000]
+            .map(|ms| {
+                serde_json::json!({"version":1,"elapsed_ms":ms,
+            "snapshot":{"status":"fresh","data":{"level":5,"recovered_event":"Chapter opened"}}})
+                .to_string()
+            })
+            .join("\n");
+        for device in ["a", "b"] {
+            let folder = tmp.0.join(format!("remote/{device}/recordings"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("recovered-test.jsonl"), &body).unwrap();
+        }
+        let mut index = Index::new(true);
+        assert_eq!(index.scan(&tmp.0).unwrap()[0].end(), 90000);
+        let b = tmp.0.join("remote/b/recordings/recovered-test.pauses.json");
+        fs::write(&b, r#"{"wall_ms":90000,"pauses":[[1000,61000]]}"#).unwrap();
+        let runs = index.scan(&tmp.0).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].end(), 30000);
+        fs::write(&b, r#"{"wall_ms":123,"pauses":[[0,123]]}"#).unwrap();
+        assert_eq!(index.scan(&tmp.0).unwrap()[0].end(), 90000);
     }
 
     #[test]
