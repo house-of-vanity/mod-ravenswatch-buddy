@@ -4,6 +4,9 @@ use super::*;
 // An empty parent is an intentional new run, including a restored checkpoint.
 pub fn follows(previous_id: &str, previous: &Row, next: &Row) -> bool {
     let n = |r: &Row, k: &str| r.get(k).and_then(|v| v.as_u64());
+    if next.contains_key("recording_fork") {
+        return false;
+    }
     if let Some(parent) = next.get("recording_parent") {
         return parent.as_str() == Some(previous_id)
             && next.get("grant_history").and_then(|v| v.as_str()) == Some("resumed");

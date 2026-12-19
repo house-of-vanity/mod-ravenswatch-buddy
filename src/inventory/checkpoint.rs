@@ -197,6 +197,9 @@ impl Checkpoint {
             && row.get("resume_chapter").and_then(Value::as_u64) == Some(self.chapter.into())
             && row.get("resume_level").and_then(Value::as_u64) == Some(self.level.into())
             && self.matches_shards(row.get("resume_shards"))
+            && row
+                .get("hero_name")
+                .is_none_or(|v| v.as_str().is_some_and(|name| hero_key(name) == self.hero))
     }
 
     pub fn attach(&self, row: &mut Row) -> bool {
