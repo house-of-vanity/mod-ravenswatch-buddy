@@ -4,6 +4,7 @@ local collector = require "collector"
 local results = require "results"
 local combat = require "combat"
 local inventory = require "inventory"
+local inventory_probe = require "inventory_probe"
 local encounters = require "encounters"
 local offers = require "offers"
 local rolls = require "rolls"
@@ -107,7 +108,8 @@ local function observe(event, fields)
         results.ui(event, ev.class)
         melodies.observe(event, ev)
         if event == "event_end" then inventory.refugee(ev) end
-        if event:match("^gameplay:REMOVE_.*OBJECT") then inventory.invalidate() end
+        local removal = event:match("^gameplay:REMOVE_.*OBJECT")
+        if removal then inventory.invalidate() end
         if event == "gameplay:POWER_UP_COLLECT_REQUEST" then
             pickup_requests = pickup_requests + 1
             if not inventory.identify(ev.card) then return end
@@ -127,6 +129,14 @@ local function observe(event, fields)
         if event == "ui:close" then owner = before end
         local entry = { event = event, seq = ev.seq, serial = serial, time = os.time(),
             screen_serial = owner and owner.serial, screen_class = owner and owner.class }
+        -- The last grant dispatcher is a clue, not proof that this hero lost an item.
+        if removal and R.give and R.give.hero then
+            local ok, target = pcall(R.give.hero)
+            local source = tonumber(ev.dispatcher)
+            if ok and type(target) == "number" and target > 0 and source and source > 0 then
+                entry.removal_dispatcher_match = source == target
+            end
+        end
         placements.observe(entry, ev)
         if event == "sandman_buy" or (current and current.class == "MagicMirrorMenu"
             and (event == "object_selected" or event:find("DUPLICATE_RANDOM_"))) then
@@ -240,7 +250,10 @@ R.schedule.every_main(0.5, function()
     sample_screen(screens.current())
 end)
 R.schedule.every_main(2, refresh_held)
-R.schedule.every_main(1, inventory.refresh)
+R.schedule.every_main(1, function()
+    inventory.refresh()
+    inventory_probe.refresh(inventory.resource)
+end)
 local publish_interval = 0.5
 R.schedule.every(publish_interval, function()
     placements.flush()

@@ -1,5 +1,6 @@
 local R = require "rsmm"
 local observers = require "observers"
+local inventory_probe = require "inventory_probe"
 local combat = require "combat"
 local results = require "results"
 local modifiers = require "modifiers"
@@ -11,6 +12,7 @@ local saw_menu = false
 local inventory_available = observers.observe("registration", "MagicalObject_RegisterInstance", "vppu",
     function(_, hero, _, add_to_active)
         if not hero or hero ~= R.entity.hero() then return end
+        inventory_probe.clear()
         local totals = registrations[hero] or {calls=0, flagged=0, unknown=0}
         totals.calls = totals.calls + 1
         if type(add_to_active) ~= "number" then

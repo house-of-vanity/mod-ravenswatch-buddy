@@ -319,3 +319,14 @@ assert(row.token_revives == 1)
 handlers["run:start"]()
 timers.publish()
 assert(row.hero_deaths == 0 and row.hero_revives == 0 and row.token_revives == 0)
+
+-- Compare dispatchers without preserving addresses or changing grant reconciliation.
+R.give.hero = function() return 500 end
+local remove = handlers["gameplay:REMOVE_MAGICAL_OBJECT_FROM_ID"]
+remove({dispatcher="500"})
+remove({dispatcher="501"})
+remove({})
+timers.publish()
+assert(row.choice_1_removal_dispatcher_match == true and row.choice_2_removal_dispatcher_match == false)
+assert(row.choice_3_removal_dispatcher_match == nil and not row.choice_1_dispatcher)
+assert(row.grant_history == "removal")
