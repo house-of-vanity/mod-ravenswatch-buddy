@@ -10,6 +10,10 @@ impl Aliases {
     pub(in crate::desktop::review) fn prune(&mut self, files: &mut Vec<PathBuf>) {
         let mut candidates = BTreeMap::<_, Vec<_>>::new();
         for path in files.iter() {
+            // Profile names repeat across different saves with their own summaries.
+            if path.extension().is_some_and(|ext| ext == "ob") {
+                continue;
+            }
             if let Ok(meta) = path.metadata()
                 && let Ok(time) = meta.modified()
             {
@@ -20,7 +24,8 @@ impl Aliases {
             }
         }
         let mut skip = std::collections::HashSet::new();
-        self.0.retain(|p, _| files.contains(p));
+        let present: std::collections::HashSet<_> = files.iter().collect();
+        self.0.retain(|p, _| present.contains(p));
         for copies in candidates.values().filter(|v| v.len() > 1) {
             let mut seen = std::collections::HashSet::new();
             for &(path, stamp) in copies {
@@ -40,6 +45,11 @@ impl Aliases {
                     self.0.insert(path.clone(), (stamp, hash));
                     hash
                 };
+                // Identical recovered files may have different pause logs. Validate
+                // those against the recording clock before choosing a copy.
+                if timing::pause_path(path).is_some_and(|p| p.is_file()) {
+                    continue;
+                }
                 if !seen.insert(key) {
                     skip.insert(path.clone());
                 }
@@ -79,7 +89,14 @@ fn unique(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
             group.sort_by_cached_key(|r| {
                 let raw = r.file.extension().is_some_and(|s| s == "jsonl");
                 let len = r.file.metadata().map_or(0, |m| m.len());
-                (raw, std::cmp::Reverse(len), r.file.clone())
+                let timed = timing::load_pauses(r).is_some_and(|pauses| !pauses.is_empty());
+                // A stale live prefix can have its own valid (shorter) pause log.
+                (
+                    raw,
+                    std::cmp::Reverse(if raw { len } else { 0 }),
+                    !timed,
+                    r.file.clone(),
+                )
             });
         }
         let start = sessions.len();
@@ -124,7 +141,10 @@ struct Boundary {
 }
 
 pub fn group(list: Vec<Arc<Run>>) -> Vec<Arc<Run>> {
-    join(unique(list), &[], true)
+    // Matching checkpoint clocks align older chapters. The combined library
+    // must not expose profiles for browsing or restoration.
+    let (saves, recordings): (Vec<_>, Vec<_>) = list.into_iter().partition(|r| r.save.is_some());
+    join(unique(recordings), &saves, true)
 }
 
 pub(super) fn join(
@@ -327,6 +347,28 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_clocks_align_legacy_resumes_without_listing_profiles() {
+        let tmp = Temp::new();
+        let first = write(&tmp.0, 0, "", "a", false);
+        let next = write(&tmp.0, 1, "a", "", false);
+        let read = |file: &Path| load(file, SystemTime::now()).unwrap().remove(0);
+        let first = read(&first);
+        let mut next = read(&next);
+        let mut save = (*next).clone();
+        save.save = Some("checkpoint".into());
+        let saved = &mut Arc::make_mut(&mut save.frames.last_mut().unwrap().party)[0];
+        saved.insert("saved_damage".into(), json!({"attack":100}));
+        saved.insert("checkpoint_play_ms".into(), json!(2500));
+        let frame = &mut Arc::make_mut(&mut next).frames[1];
+        Arc::make_mut(&mut frame.party)[0]
+            .insert("checkpoint_damage".into(), json!({"attack":100}));
+        let runs = group(vec![first, next, Arc::new(save)]);
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].save.is_none());
+        assert_eq!(runs[0].end(), 3501);
+    }
+
+    #[test]
     fn old_chapters_keep_local_links_only() {
         for explicit in [false, true] {
             let tmp = Temp::new();
@@ -345,6 +387,42 @@ mod tests {
                     .any(|r| r.parts.len() == 2 && r.devices() == "pc")
             );
         }
+    }
+
+    #[test]
+    fn a_late_pause_log_on_an_alias_updates_the_combined_clock() {
+        let tmp = Temp::new();
+        let body = [0, 90000]
+            .map(|ms| {
+                serde_json::json!({"version":1,"elapsed_ms":ms,
+            "snapshot":{"status":"fresh","data":{"level":5,"recovered_event":"Chapter opened"}}})
+                .to_string()
+            })
+            .join("\n");
+        for device in ["a", "b"] {
+            let folder = tmp.0.join(format!("remote/{device}/recordings"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("recovered-test.jsonl"), &body).unwrap();
+        }
+        let mut index = Index::new(true);
+        assert_eq!(index.scan(&tmp.0).unwrap()[0].end(), 90000);
+        let b = tmp.0.join("remote/b/recordings/recovered-test.pauses.json");
+        fs::write(&b, r#"{"wall_ms":90000,"pauses":[[1000,61000]]}"#).unwrap();
+        let runs = index.scan(&tmp.0).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].end(), 30000);
+        fs::write(&b, r#"{"wall_ms":123,"pauses":[[0,123]]}"#).unwrap();
+        assert_eq!(index.scan(&tmp.0).unwrap()[0].end(), 90000);
+        fs::write(&b, r#"{"wall_ms":90000,"pauses":[[1000,61000]]}"#).unwrap();
+        let more = body.lines().last().unwrap().replace("90000", "95000");
+        fs::write(
+            tmp.0.join("remote/a/recordings/recovered-test.jsonl"),
+            format!("{body}\n{more}"),
+        )
+        .unwrap();
+        let runs = index.scan(&tmp.0).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].end(), 95000);
     }
 
     #[test]
