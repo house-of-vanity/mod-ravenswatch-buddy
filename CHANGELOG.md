@@ -26,6 +26,7 @@
 
 ### Changed
 
+- **Desktop** — Buddy opens a little taller on larger displays to give the footer more padding.
 - **Installer** — On a fresh interactive Windows installation, Setup preselects Desktop Buddy and the overlay when it detects the RSMM CLI. Otherwise it selects Desktop Buddy alone.
 - **Installer** — Releases include a single `SHA256SUMS` file covering all four downloads.
 - **In-game** — Talent recommendations across all 13 heroes now weigh rarity and recent enemy damage. When enough data is available, the overlay estimates how much a talent could increase total damage and explains when its effect applies.
