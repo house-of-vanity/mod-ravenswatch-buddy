@@ -6,49 +6,55 @@ use super::*;
 pub(super) struct Build {
     known: Row,
     serial: u64,
+    pickups: pickups::Pickups,
+    newest: Vec<String>,
 }
 
 impl Build {
     pub fn update(&mut self, row: &mut Row) {
+        if num(row, "hero_count") != Some(1)
+            || num(row, "game_session_size") != Some(1)
+            || row.contains_key("party_rows")
+            || row.contains_key("hero_unresolved")
+        {
+            *self = Self::default();
+            return;
+        }
         let lost = row.get("hero_binding_lost") == Some(&Value::Bool(true));
-        if !lost {
+        // A chapter can start several samples before its first controller scan.
+        let opening = !row.contains_key("hero_name")
+            && num(row, "combat_run")
+                .is_some_and(|run| run > 0 && Some(run) == num(&self.known, "combat_run"))
+            && num(&self.known, "chapter")
+                .is_some_and(|ch| ch.checked_add(1) == num(row, "chapter"));
+        if opening {
+            for key in ["hero_name", "hero_rank", "held_talents", "talent_tiers"] {
+                if let Some(value) = self.known.get(key) {
+                    row.insert(key.into(), value.clone());
+                }
+            }
+        } else if !lost {
             self.known.clear();
-            self.serial = 0;
-            if num(row, "hero_count") != Some(1)
-                || num(row, "game_session_size") != Some(1)
-                || !row.contains_key("hero_name")
-                || !row.contains_key("hp")
-            {
+            if !row.contains_key("hero_name") || !row.contains_key("hp") {
                 return;
             }
             for key in [
+                "chapter",
+                "combat_run",
                 "hero_name",
+                "hero_rank",
                 "held_talents",
                 "talent_tiers",
                 "checkpoint_damage",
                 "checkpoint_play_ms",
-                "grant_totals",
             ] {
                 if let Some(value) = row.get(key) {
                     self.known.insert(key.into(), value.clone());
                 }
             }
-            if text(row, "inventory_status") == "reconciled"
-                && let Some(v) = row.get("item_stacks")
-            {
-                self.known.insert("item_stacks".into(), v.clone());
-            }
         } else if self.known.is_empty() || self.known.get("hero_name") != row.get("hero_name") {
             return;
         }
-        if lost
-            && (row.get("grant_totals") != self.known.get("grant_totals")
-                || matches!(text(row, "grant_history"), "removal" | "unresolved"))
-        {
-            self.known.remove("item_stacks");
-        }
-        // The rolling event buffer repeats entries. Only count confirmations
-        // after the last good sample, never a proposal or a guessed duplicate.
         for i in 1..=12 {
             let Some(serial) = num(row, &format!("choice_{i}_serial")) else {
                 continue;
@@ -57,34 +63,77 @@ impl Build {
                 continue;
             }
             self.serial = serial;
-            if !lost {
-                continue;
-            }
             let field = |key| text(row, &format!("choice_{i}_{key}"));
             match field("event") {
-                "skill_selected" => self.learn(row, field("skill_name"), field("skill_rarity")),
-                "object_selected" => self.pick(field("object_name")),
-                "sandman_buy" => self.pick(field("article_name")),
+                "skill_selected" => {
+                    let id = field("skill_name");
+                    if let Some(name) = heroes::display(row, id)
+                        && !self.newest.iter().any(|n| n == name)
+                    {
+                        self.newest.insert(0, name.to_owned());
+                    }
+                    if lost {
+                        let rarity = if num(row, &format!("choice_{i}_skill_tier")) == Some(2) {
+                            "Ultimate"
+                        } else {
+                            field("skill_rarity")
+                        };
+                        self.talent(row, id, rarity, true);
+                    }
+                }
+                "object_selected" => self.pickups.choice(row, i, field("object_name")),
+                "sandman_buy" => {
+                    let id = field("article_name");
+                    if lost && id.starts_with("SkillController") {
+                        self.talent(row, id, field("article_rarity"), false);
+                    } else {
+                        self.pickups.choice(row, i, id);
+                    }
+                }
                 "gameplay:RESET_SKILLS" => {
-                    self.known.remove("held_talents");
-                    self.known.remove("talent_tiers");
+                    self.newest.clear();
+                    if lost {
+                        self.known.remove("held_talents");
+                        self.known.remove("talent_tiers");
+                    }
                 }
                 event if event.starts_with("gameplay:REMOVE_") && event.contains("OBJECT") => {
-                    self.known.remove("item_stacks");
+                    self.pickups.removal();
                 }
                 _ => {}
             }
         }
         if lost {
-            for (key, value) in &self.known {
-                if key != "grant_totals" {
-                    row.entry(key.clone()).or_insert_with(|| value.clone());
+            for key in [
+                "held_talents",
+                "talent_tiers",
+                "checkpoint_damage",
+                "checkpoint_play_ms",
+            ] {
+                if let Some(value) = self.known.get(key) {
+                    row.entry(key).or_insert_with(|| value.clone());
                 }
             }
         }
+        self.pickups.update(row);
+        // Scans are alphabetized. Preserve the order of an unknown opening
+        // group and prepend newly seen talents when no selection was recorded.
+        let mut added = Vec::new();
+        for (name, _) in talents(row) {
+            if !self.newest.contains(&name) {
+                added.push(name);
+            }
+        }
+        self.newest.splice(0..0, added);
+        reorder(row, |name| {
+            self.newest
+                .iter()
+                .position(|n| n == name)
+                .unwrap_or(usize::MAX)
+        });
     }
 
-    fn learn(&mut self, row: &Row, id: &str, rarity: &str) {
+    fn talent(&mut self, row: &Row, id: &str, rarity: &str, selected: bool) {
         let Some(name) = heroes::display(row, id) else {
             return;
         };
@@ -95,36 +144,54 @@ impl Build {
             return;
         };
         let held = text(&self.known, "held_talents");
-        if held.is_empty()
-            || held
-                .split('|')
-                .any(|s| heroes::display(row, s.trim()) == Some(name))
+        // Sandman may use a numbered alias for an equipped controller.
+        let key = if let Some(key) = held
+            .split('|')
+            .map(str::trim)
+            .find(|s| heroes::display(row, s) == Some(name))
         {
+            if selected {
+                return;
+            }
+            key
+        } else if selected {
+            let next = if held.is_empty() {
+                id.to_owned()
+            } else {
+                format!("{held} | {id}")
+            };
+            self.known.insert("held_talents".into(), next.into());
+            id
+        } else {
             return;
-        }
+        };
+        let mut tiers: Vec<_> = text(&self.known, "talent_tiers")
+            .split('|')
+            .map(str::trim)
+            .filter(|s| s.split_once('=').is_some_and(|(k, _)| k != key))
+            .collect();
+        let upgraded = format!("{key}={tier}");
+        tiers.push(&upgraded);
         self.known
-            .insert("held_talents".into(), format!("{held} | {id}").into());
-        let tiers = text(&self.known, "talent_tiers");
-        self.known.insert(
-            "talent_tiers".into(),
-            format!("{tiers} | {id}={tier}").into(),
-        );
+            .insert("talent_tiers".into(), tiers.join(" | ").into());
     }
+}
 
-    fn pick(&mut self, id: &str) {
-        let Some(item) = items::catalog_item(id).filter(|m| m.rarity != "Powerups") else {
-            return;
-        };
-        let Some(stacks) = self
-            .known
-            .get_mut("item_stacks")
-            .and_then(Value::as_object_mut)
-        else {
-            return;
-        };
-        let n = num(stacks, &item.id).unwrap_or_default();
-        if n == 0 || !matches!(item.rarity.as_str(), "Legendary" | "Cursed") {
-            stacks.insert(item.id.clone(), n.saturating_add(1).into());
-        }
+pub(super) fn resume_order(row: &mut Row, prior: &[(String, String)]) {
+    reorder(row, |name| {
+        prior
+            .iter()
+            .position(|(n, _)| n == name)
+            .map_or(0, |i| i + 1)
+    });
+}
+
+fn reorder(row: &mut Row, rank: impl Fn(&str) -> usize) {
+    let held = text(row, "held_talents");
+    if !held.contains('|') {
+        return;
     }
+    let mut ids: Vec<_> = held.split('|').map(str::trim).collect();
+    ids.sort_by_cached_key(|id| rank(heroes::display(row, id).unwrap_or(id)));
+    row.insert("held_talents".into(), ids.join(" | ").into());
 }

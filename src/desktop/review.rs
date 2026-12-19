@@ -1,4 +1,5 @@
 mod chapters;
+mod pickups;
 mod recovery;
 mod timing;
 use crate::{Event, Result, Snapshot, coach::Row, heroes, items, library, vault};
@@ -71,7 +72,11 @@ fn tier(n: u64) -> &'static str {
 }
 
 pub fn stacks(r: &Row) -> BTreeMap<String, u64> {
-    if let Some(items) = r.get("item_stacks").and_then(Value::as_object) {
+    if let Some(items) = r
+        .get("item_stacks")
+        .or_else(|| r.get("review_stacks"))
+        .and_then(Value::as_object)
+    {
         return items
             .iter()
             .filter_map(|(id, v)| Some((id.clone(), v.as_u64()?)))
@@ -230,12 +235,12 @@ impl Run {
             {
                 let before = talents(prev);
                 for (name, tier) in talents(r) {
-                    match before.iter().find(|t| t.0 == name) {
-                        Some(t) if t.1 != tier => {
-                            changes.push((Kind::Talent, format!("{name} · {tier}")))
-                        }
-                        None => changes.push((Kind::Talent, format!("Learned {name}"))),
-                        _ => (),
+                    if !tier.is_empty()
+                        && before
+                            .iter()
+                            .any(|t| t.0 == name && !t.1.is_empty() && t.1 != tier)
+                    {
+                        changes.push((Kind::Talent, format!("{name} · {tier}")));
                     }
                 }
             }
@@ -244,7 +249,9 @@ impl Run {
                 && text(r, "inventory_status") == "reconciled"
                 && text(prev, "inventory_status") == "registration_mismatch";
             if r.get("grant_totals") != prev.get("grant_totals")
-                || (!restored && r.get("item_stacks") != prev.get("item_stacks"))
+                || (!restored
+                    && (r.get("item_stacks") != prev.get("item_stacks")
+                        || r.get("review_stacks") != prev.get("review_stacks")))
             {
                 let before = stacks(prev);
                 for (id, n) in stacks(r) {
@@ -268,11 +275,10 @@ impl Run {
     }
 }
 
-fn snapshot(mut row: Row, ms: u64) -> Frame {
+fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
     if !row.contains_key("hero_name") {
         heroes::annotate(&mut row);
     }
-    let others = row.remove("party_rows");
     let offers = if let Some(shop) = items::shop_offers(&row) {
         shop.into_iter()
             .map(items::name)
@@ -297,6 +303,8 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
             .map(|(name, detail)| format!("{name}   {detail}"))
             .unwrap_or_default()
     };
+    recovery.update(&mut row);
+    let others = row.remove("party_rows");
     // Keep only review fields after computing advice. The recording retains the full sample.
     row.retain(|k, _| {
         matches!(
@@ -338,6 +346,8 @@ fn snapshot(mut row: Row, ms: u64) -> Frame {
                 | "talent_tiers"
                 | "held_talents"
                 | "item_stacks"
+                | "review_stacks"
+                | "review_includes_save"
                 | "inventory_status"
                 | "active_items"
                 | "grant_totals"
@@ -423,7 +433,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         }
         .into();
         run.save = Some(blake3::hash(&std::fs::read(path)?).to_hex().to_string());
-        run.frames.push(snapshot(row, 0));
+        run.frames.push(snapshot(row, 0, &mut Default::default()));
         return Ok(vec![Arc::new(run)]);
     }
     let mut runs = Vec::new();
@@ -453,7 +463,6 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             if matches!(ev.snapshot, Snapshot::Inactive) {
                 roll = Default::default();
             }
-            recovery = Default::default();
             if let Some(run) = &mut current
                 && let Some(last) = run.frames.last()
                 && !last.gap
@@ -535,7 +544,10 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             std::mem::take(&mut timer).finish(&mut run);
             runs.push(run);
         }
-        let run = current.get_or_insert_with(|| base(end));
+        let run = current.get_or_insert_with(|| {
+            recovery = Default::default();
+            base(end)
+        });
         timer.record(end - run.offset, &row);
         if !row.contains_key("item_stacks") {
             player.reconcile(&mut row);
@@ -543,8 +555,7 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
             // Validate future carry-over independently of recorded stacks.
             player.reconcile(&mut row.clone());
         }
-        recovery.update(&mut row);
-        run.observe(snapshot(row, end - run.offset));
+        run.observe(snapshot(row, end - run.offset, &mut recovery));
     }
     if let Some(mut run) = current {
         timer.finish(&mut run);
@@ -742,10 +753,127 @@ mod tests {
         assert!(
             !row.contains_key("rerolls") && !row.contains_key("shards") && !row.contains_key("hp")
         );
-        assert_eq!(talents(row)[1], ("Low Notes".into(), "Rare".into()));
+        assert_eq!(talents(row)[0], ("Low Notes".into(), "Rare".into()));
         assert_eq!(stacks(row)["Damage_Attack"], 3);
         assert_eq!(stacks(row)["Damage_Power"], 1);
         assert_eq!(stacks(&run.frames[0].party[0])["Damage_Attack"], 2);
+    }
+
+    #[test]
+    fn solo_picks_survive_chapter_scans_without_duplicate_grants() {
+        let owner = json!({"hero_name":"Pied Piper","combat_run":4,"hero_count":1,
+            "game_session_size":1,"hp":70,"level":7,"inventory_status":"unresolved"});
+        let mut pick = owner.clone();
+        pick.as_object_mut().unwrap().extend(json!({
+            "choice_1_event":"object_selected","choice_1_serial":5,"choice_1_screen_serial":4,
+            "choice_1_object_name":"Damage_Attack",
+            "choice_2_event":"object_proposed","choice_2_serial":6,"choice_2_object_name":"Damage_Power",
+            "choice_3_event":"sandman_buy","choice_3_serial":7,
+            "choice_3_article_name":"Power_Up_Sandman_Minor_Reroll",
+            "choice_4_event":"sandman_buy","choice_4_serial":8,"choice_4_screen_serial":7,
+            "choice_4_article_name":"Reduce_Secondary_CD"
+        }).as_object().unwrap().clone());
+        let mut later = pick.clone();
+        later.as_object_mut().unwrap().extend(json!({
+            "grant_totals":"Damage_Attack=1|Reduce_Secondary_CD=2",
+            "grant_1_serial":10,"grant_1_screen_serial":4,"grant_1_resource":"Damage_Attack","grant_1_count":1,
+            "grant_2_serial":11,"grant_2_screen_serial":7,"grant_2_resource":"Reduce_Secondary_CD","grant_2_count":1,
+            "grant_3_serial":12,"grant_3_screen_serial":7,"grant_3_resource":"Reduce_Secondary_CD","grant_3_count":1,
+            "grant_4_serial":13,"grant_4_screen_serial":9,"grant_4_resource":"Damage_Attack","grant_4_count":1
+        }).as_object().unwrap().clone());
+        let mut confirmed = later.clone();
+        confirmed.as_object_mut().unwrap().extend(json!({
+            "choice_5_serial":10,"choice_5_event":"object_selected","choice_5_object_name":"Damage_Attack","choice_5_screen_serial":9,
+            "choice_6_serial":12,"choice_6_event":"object_selected","choice_6_object_name":"Damage_Attack","choice_6_screen_serial":11
+        }).as_object().unwrap().clone());
+        let opening = json!({"hero_count":1,"game_session_size":1,"combat_run":4,"chapter":1,"level":7,"hp":80,
+            "grant_totals":"Damage_Attack=2|Reduce_Secondary_CD=2"});
+        let mut resumed = owner.clone();
+        resumed["chapter"] = json!(1);
+        let mut verified = resumed.clone();
+        verified["item_stacks"] = json!({"Damage_Attack":1});
+        let run = timed(&[
+            (0, owner),
+            (100, pick),
+            (200, later),
+            (300, confirmed.clone()),
+            (400, confirmed),
+            (500, opening),
+            (600, resumed),
+            (700, verified),
+        ]);
+        let counts = |i: usize| stacks(&run.frames[i].party[0]);
+        assert_eq!(counts(1).len(), 2);
+        assert_eq!(counts(1)["Damage_Attack"], 1);
+        assert_eq!(counts(2)["Damage_Attack"], 2);
+        assert_eq!(counts(2)["Reduce_Secondary_CD"], 2);
+        assert_eq!(counts(3)["Damage_Attack"], 3);
+        assert_eq!(counts(3), counts(4));
+        assert_eq!(counts(4), counts(5));
+        assert_eq!(counts(5), counts(6));
+        assert_eq!(counts(7), BTreeMap::from([("Damage_Attack".into(), 1)]));
+        assert!(!run.frames[3].party[0].contains_key("item_stacks"));
+        assert!(
+            !run.marks
+                .iter()
+                .any(|m| m.ms >= 400 && m.kind == Kind::Item)
+        );
+    }
+
+    #[test]
+    fn talent_picks_keep_controller_aliases_in_slot_order_across_upgrades() {
+        let owner = json!({"hero_count":1,"game_session_size":1,"hero_name":"Pied Piper","hp":70,"combat_run":3,
+            "held_talents":"Skill Controller Attack Move Speed | Skill Controller Basic Big Shots",
+            "talent_tiers":"Skill Controller Attack Move Speed=0 | Skill Controller Basic Big Shots=1",
+            "choice_1_serial":1,"choice_1_event":"skill_selected","choice_1_skill_name":"SkillControllerAttackMoveSpeed",
+            "choice_2_serial":2,"choice_2_event":"skill_selected","choice_2_skill_name":"SkillControllerBasicBigShots"});
+        let lost = json!({"hero_count":1,"game_session_size":1,"combat_run":3,
+            "choice_1_serial":3,"choice_1_event":"skill_selected","choice_1_skill_name":"SkillControllerUltimatePower1",
+            "choice_1_skill_rarity":"None","choice_1_skill_tier":2,
+            "choice_2_serial":4,"choice_2_event":"skill_selected","choice_2_skill_name":"SkillControllerUltimate1Upgrade1",
+            "choice_2_skill_rarity":"Common",
+            "choice_3_serial":5,"choice_3_event":"sandman_buy","choice_3_article_name":"SkillControllerBasicBigShots",
+            "choice_3_article_rarity":"Epic"});
+        let scan = json!({"hero_count":1,"game_session_size":1,"hero_name":"Pied Piper","hp":70,"combat_run":3,
+            "held_talents":"Skill Controller Attack Move Speed | Skill Controller Basic Big Shots | Skill Controller Ultimate 1 Dash | Skill Controller Ultimate Power 1",
+            "talent_tiers":"Skill Controller Attack Move Speed=0 | Skill Controller Basic Big Shots=2 | Skill Controller Ultimate 1 Dash=0 | Skill Controller Ultimate Power 1=4"});
+        let run = timed(&[(0, owner), (100, lost), (200, scan)]);
+        assert_eq!(talents(&run.frames[1].party[0]), talents(run.last()));
+        assert_eq!(
+            talents(run.last()),
+            [
+                ("Jig".into(), "Common".into()),
+                ("Unchained Melody".into(), "Ultimate".into()),
+                ("Low Notes".into(), "Epic".into()),
+                ("Virtuoso".into(), "Common".into())
+            ]
+        );
+        let changes: Vec<_> = run
+            .marks
+            .iter()
+            .filter(|m| m.kind == Kind::Talent)
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(changes, ["Low Notes · Epic"]);
+    }
+
+    #[test]
+    fn solo_picks_are_ignored_in_a_party_and_invalidated_on_removal() {
+        let owner = json!({"hero_count":1,"game_session_size":1,"hero_name":"Pied Piper","hp":70,"combat_run":3});
+        let mut pick = owner.clone();
+        pick["choice_1_event"] = json!("object_selected");
+        pick["choice_1_serial"] = json!(5);
+        pick["choice_1_object_name"] = json!("Damage_Attack");
+        let mut party = pick.clone();
+        party["party_rows"] = json!([{}, {"hero_name":"Merlin"}]);
+        let run = timed(&[(0, party)]);
+        assert!(stacks(run.last()).is_empty());
+        let mut remove = owner.clone();
+        remove["choice_1_event"] = json!("gameplay:REMOVE_MAGICAL_OBJECT_FROM_ID");
+        remove["choice_1_serial"] = json!(6);
+        let run = timed(&[(0, pick), (100, remove), (200, owner)]);
+        assert_eq!(stacks(&run.frames[0].party[0])["Damage_Attack"], 1);
+        assert!(stacks(run.last()).is_empty());
     }
 
     #[test]
@@ -783,7 +911,7 @@ mod tests {
                 "Reduce_All_DS_Price=1|Damage_Special=1|Dash_Gain_Charge=1"),
             "inventory_status":"reconciled","item_stacks":{},"dream_shard_costs_modifier":1,
             "reduce_all_dream_shard_prices":0.9,"reduce_sandman_dream_shard_prices":1});
-        let frame = snapshot(row.as_object().unwrap().clone(), 0);
+        let frame = snapshot(row.as_object().unwrap().clone(), 0, &mut Default::default());
         assert_eq!(frame.offers, "Star Fragment");
         assert!(frame.advice.contains("~45 shards · 3 left"));
     }
