@@ -275,6 +275,24 @@ struct Build<'a> {
     upgradeable: Option<u64>,
     epic_talents: Option<u64>,
 }
+pub(crate) fn keyed_offers(row: &Row, fewer_choices: bool) -> Vec<String> {
+    if row.get("keyed_chest_inferred").and_then(|v| v.as_bool()) != Some(true)
+        || row.get("hero_count").and_then(|v| v.as_f64()) != Some(1.)
+        || row.get("game_session_size").is_some_and(|v| v.as_u64() != Some(1))
+        || row.get("stock_probe_status").and_then(|v| v.as_str()) != Some("sampled")
+    {
+        return Vec::new();
+    }
+    let minimum_choices = if fewer_choices { 2 } else { 3 };
+    crate::item_coach::verified_ids(row)
+        .filter(|ids| {
+            ids.len() >= minimum_choices && ids.iter().all(|id| {
+                catalog_item(id).is_some_and(|item| set_size(&item.rarity, false).is_some())
+            })
+        })
+        .unwrap_or_default()
+}
+
 impl<'a> Build<'a> {
     fn from(row: &'a Row) -> Self {
         let hero = crate::heroes::identify(row);
@@ -311,23 +329,7 @@ impl<'a> Build<'a> {
         let lucky = Melody::LuckyHans.completed(row);
         let evidence = crate::combat::evidence(row);
         let focus = evidence.as_ref().and_then(|e| e.focus(row));
-        let minimum_choices = if rules.fewer_choices { 2 } else { 3 };
-        let doubled = if row.get("keyed_chest_inferred").and_then(|v| v.as_bool()) == Some(true)
-            && n("hero_count") == Some(1.)
-            && row.get("stock_probe_status").and_then(|v| v.as_str()) == Some("sampled")
-        {
-            crate::item_coach::verified_ids(row)
-                .filter(|ids| {
-                    ids.len() >= minimum_choices
-                        && ids.iter().all(|id| {
-                            catalog_item(id)
-                                .is_some_and(|item| set_size(&item.rarity, lucky).is_some())
-                        })
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let doubled = keyed_offers(row, rules.fewer_choices);
         Self {
             rules,
             piper_field_only: !focus.is_some_and(|f| f.ability == "Special")
@@ -1330,6 +1332,7 @@ mod tests {
         for (key, value) in [
             ("hero_count", json!(2)),
             ("hero_count", json!(null)),
+            ("game_session_size", json!(2)),
             ("keyed_chest_inferred", json!(false)),
             ("stock_probe_status", json!("awaiting_reroll")),
             (
