@@ -278,7 +278,9 @@ struct Build<'a> {
 pub(crate) fn keyed_offers(row: &Row, fewer_choices: bool) -> Vec<String> {
     if row.get("keyed_chest_inferred").and_then(|v| v.as_bool()) != Some(true)
         || row.get("hero_count").and_then(|v| v.as_f64()) != Some(1.)
-        || row.get("game_session_size").is_some_and(|v| v.as_u64() != Some(1))
+        || row
+            .get("game_session_size")
+            .is_some_and(|v| v.as_u64() != Some(1))
         || row.get("stock_probe_status").and_then(|v| v.as_str()) != Some("sampled")
     {
         return Vec::new();
@@ -286,9 +288,10 @@ pub(crate) fn keyed_offers(row: &Row, fewer_choices: bool) -> Vec<String> {
     let minimum_choices = if fewer_choices { 2 } else { 3 };
     crate::item_coach::verified_ids(row)
         .filter(|ids| {
-            ids.len() >= minimum_choices && ids.iter().all(|id| {
-                catalog_item(id).is_some_and(|item| set_size(&item.rarity, false).is_some())
-            })
+            ids.len() >= minimum_choices
+                && ids.iter().all(|id| {
+                    catalog_item(id).is_some_and(|item| set_size(&item.rarity, false).is_some())
+                })
         })
         .unwrap_or_default()
 }

@@ -9,6 +9,7 @@ pub(super) struct Pickups {
     anchored: bool,
     removed: bool,
     menu: Option<Trade>,
+    chest: Option<(u64, Vec<String>)>,
     sold: BTreeMap<&'static str, u64>,
 }
 
@@ -34,7 +35,18 @@ impl Pickups {
 
     pub fn choice(&mut self, row: &Row, i: usize, id: &str) {
         let screen = num(row, &format!("choice_{i}_screen_serial")).unwrap_or_default();
-        self.record(screen, id, true, 1);
+        // A locked chest reports a single selection even when two copies drop.
+        // The post-pick "locked" flag is already clear after spending the key.
+        let doubled = self.chest.as_ref().is_some_and(|(serial, ids)| {
+            screen == *serial
+                && ids.iter().any(|offer| offer == id)
+                && text(row, &format!("choice_{i}_event")) == "object_selected"
+                && (1..=12).any(|j| {
+                    text(row, &format!("choice_{j}_event")) == "open_chest"
+                        && num(row, &format!("choice_{j}_screen_serial")) == Some(screen)
+                })
+        });
+        self.record(screen, id, true, if doubled { 2 } else { 1 });
     }
 
     pub fn sale(&mut self, row: &Row, i: usize) {
@@ -56,6 +68,18 @@ impl Pickups {
 
     pub fn update(&mut self, row: &mut Row) {
         self.menu = Trade::open(row);
+        self.chest = num(row, "selection_serial")
+            .filter(|&s| {
+                s > 0
+                    && text(row, "selection_flow") == "chest"
+                    && num(row, "roll_cost_probe") == Some(2)
+            })
+            .map(|s| {
+                (
+                    s,
+                    items::keyed_offers(row, crate::modifiers::Modifiers::read(row).fewer_choices),
+                )
+            });
         if text(row, "grant_history") == "removal" {
             self.removal();
         }
