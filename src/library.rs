@@ -271,9 +271,9 @@ pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
     });
     loop {
         let done = stop.load(Ordering::Relaxed);
-        let mut sample = profile.sample(state).unwrap_or(Snapshot::Invalid);
+        let mut sample = profile.sample_recording(state, true)?;
         let mut fresh = match &mut sample {
-            Snapshot::Fresh(r) => Some(r),
+            Some(Snapshot::Fresh(r)) => Some(r),
             _ => None,
         };
         if let Some(row) = fresh.as_deref_mut() {
@@ -315,6 +315,7 @@ pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
             watcher.observe(row);
         }
         if let Some(a) = &mut active
+            && let Some(sample) = sample
             && previous.as_ref() != Some(&sample)
         {
             let mut ev = Event {
