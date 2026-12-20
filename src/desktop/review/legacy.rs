@@ -44,9 +44,9 @@ impl Session {
             self.conflict = true;
             return;
         }
-        self.serial = (1..=12)
+        self.serial = crate::telemetry::slots(row)
             .rev()
-            .find_map(|i| num(row, &format!("choice_{i}_serial")))
+            .find_map(|s| s.number("serial"))
             .unwrap_or(self.serial);
         if num(row, "chapter") != Some(0)
             || num(row, "level") != Some(1)
@@ -55,30 +55,32 @@ impl Session {
         {
             return;
         }
-        for i in 1..=12 {
-            let field = |key| format!("choice_{i}_{key}");
-            if text(row, &field("event")) != "skill_selected"
-                || num(row, &field("skill_tier")) != Some(0)
+        for choice in crate::telemetry::slots(row) {
+            if choice.text("event") != Some("skill_selected")
+                || choice.number("skill_tier") != Some(0)
             {
                 continue;
             }
-            let Some(screen) = num(row, &field("screen_serial")) else {
+            let Some(screen) = choice.number("screen_serial") else {
                 continue;
             };
-            let Some(count @ 3..=4) = num(row, &field("skill_count")) else {
+            let Some(count @ 3..=4) = choice.number("skill_count") else {
                 continue;
             };
-            let offered: Vec<_> = (1..=12)
-                .filter(|j| {
-                    text(row, &format!("choice_{j}_event")) == "skill_proposed"
-                        && num(row, &format!("choice_{j}_screen_serial")) == Some(screen)
-                        && num(row, &format!("choice_{j}_skill_tier")) == Some(0)
+            let offered: Vec<_> = crate::telemetry::slots(row)
+                .filter(|s| {
+                    s.text("event") == Some("skill_proposed")
+                        && s.number("screen_serial") == Some(screen)
+                        && s.number("skill_tier") == Some(0)
                 })
-                .map(|j| text(row, &format!("choice_{j}_skill_name")))
+                .map(|s| s.text("skill_name").unwrap_or_default())
                 .collect();
             if offered.len() == count as usize {
-                self.starter =
-                    heroes::recorded_starter(row, &offered, text(row, &field("skill_name")));
+                self.starter = heroes::recorded_starter(
+                    row,
+                    &offered,
+                    choice.text("skill_name").unwrap_or_default(),
+                );
             }
         }
     }

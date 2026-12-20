@@ -6,6 +6,11 @@ trap 'rm -f "$tmp/state" "$tmp/run" "$tmp/replay"; rmdir "$tmp"' EXIT
 state="$tmp/state"
 run="$tmp/run"
 "$bin" inspect --state "$state" | grep -q '"status":"missing"'
+if interpreter=$(command -v lua5.4 || command -v lua); then
+    "$interpreter" tests/protocol.lua --emit >"$state"
+    "$bin" inspect --state "$state" >"$tmp/replay"
+    grep -q '"choice_12_event":"ui:open"' "$tmp/replay"
+fi
 printf 's\toverlay.rows\t[{"hp":42,"damage":101,"combat_run":1,"dealt_power":100,"enemy_damage_power":100,"enemy_hits_power":4,"dealt_other":1,"scenery_damage":1}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
 "$bin" record "$run" --state "$state" --seconds 2 &
 pid=$!

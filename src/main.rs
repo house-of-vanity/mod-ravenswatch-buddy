@@ -324,7 +324,7 @@ impl Event {
         if let Snapshot::Fresh(row) = &event.snapshot
             && !telemetry::supported(row)
         {
-            return Err("unsupported telemetry version".into());
+            return Err("unsupported telemetry version or invalid choice window".into());
         }
         Ok(event)
     }

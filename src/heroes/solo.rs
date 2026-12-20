@@ -30,9 +30,9 @@ impl Solo {
         if !recovered && row.contains_key("hero_name") {
             let hero = identify(row).filter(|h| h.name != "Sun Wukong" && row.contains_key("hp"));
             self.ultimate = hero.and_then(|h| h.held_ultimate(row));
-            self.last_choice = (1..=12)
+            self.last_choice = crate::telemetry::slots(row)
                 .rev()
-                .find_map(|i| n(&format!("choice_{i}_serial")))
+                .find_map(|s| s.number("serial"))
                 .unwrap_or_default();
             self.owner = hero.map(|_| {
                 [
@@ -127,7 +127,7 @@ fn update_icon(row: &Row, owner: &Row, last: &mut u64, icon: &mut Option<&'stati
             continue;
         }
         *last = serial;
-        let field = |key| choice.text(key);
+        let field = |key| choice.fields.text(key);
         match field("event") {
             Some("gameplay:RESET_SKILLS") => *icon = None,
             Some("skill_selected") => {

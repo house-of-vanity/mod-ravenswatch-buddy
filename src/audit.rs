@@ -164,19 +164,16 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             }
             continue;
         };
-        let latest = (1..=12)
-            .filter_map(|i| row.get(&format!("choice_{i}_serial"))?.as_u64())
+        let latest = crate::telemetry::slots(&row)
+            .filter_map(|s| s.number("serial"))
             .max();
         if latest.is_some_and(|n| n < last) {
             last = 0;
             menu = None
         }
-        for i in 1..=12 {
-            let field = |key: &str| row.get(&format!("choice_{i}_{key}"));
-            let text = |key: &str| field(key).and_then(|v| v.as_str());
-            let Some(serial) = field("serial").and_then(|v| v.as_u64()) else {
-                continue;
-            };
+        for choice in crate::telemetry::choices(&row) {
+            let serial = choice.serial;
+            let text = |key| choice.fields.text(key);
             if serial <= last {
                 continue;
             }
@@ -188,8 +185,8 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             }
             last = serial;
             let class = text("class");
-            let kind = text("event");
-            if kind == Some("ui:open") && matches!(class, Some("SelectionMenu" | "SandmanMenu")) {
+            let kind = choice.event;
+            if kind == "ui:open" && matches!(class, Some("SelectionMenu" | "SandmanMenu")) {
                 if let Some(mut prior) = menu.take() {
                     prior.gap = true;
                     prior.emit(&mut out)?
@@ -202,29 +199,28 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 continue;
             }
             let Some(m) = &mut menu else { continue };
-            if field("screen_serial")
-                .and_then(|v| v.as_u64())
+            if choice
+                .fields
+                .number("screen_serial")
                 .is_some_and(|s| s != m.serial)
             {
                 continue;
             }
             match kind {
-                Some("object_proposed") if !m.shop => m
+                "object_proposed" if !m.shop => m
                     .proposals
                     .push(text("object_name").unwrap_or("?").to_owned()),
-                Some("object_selected") if !m.shop => {
-                    m.pick = text("object_name").map(str::to_owned)
-                }
-                Some("sandman_buy") if m.shop => {
+                "object_selected" if !m.shop => m.pick = text("object_name").map(str::to_owned),
+                "sandman_buy" if m.shop => {
                     m.purchase(
                         &mut out,
                         &row,
                         text("article_name").unwrap_or("?"),
                         text("article_rarity"),
-                        field("article_price").and_then(|v| v.as_u64()),
+                        choice.fields.number("article_price"),
                     )?;
                 }
-                Some("ui:close")
+                "ui:close"
                     if class
                         == Some(if m.shop {
                             "SandmanMenu"

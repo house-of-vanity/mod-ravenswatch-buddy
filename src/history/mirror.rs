@@ -10,11 +10,10 @@ pub(super) fn open(row: &Row) -> bool {
 
 fn closed(row: &Row, menu: u64) -> bool {
     !row.contains_key("selection_serial")
-        && (1..=12).any(|i| {
-            let field = |key| row.get(&format!("choice_{i}_{key}"));
-            field("event").and_then(|v| v.as_str()) == Some("ui:close")
-                && field("class").and_then(|v| v.as_str()) == Some("MagicMirrorMenu")
-                && field("screen_serial").and_then(|v| v.as_u64()) == Some(menu)
+        && crate::telemetry::slots(row).any(|s| {
+            s.text("event") == Some("ui:close")
+                && s.text("class") == Some("MagicMirrorMenu")
+                && s.number("screen_serial") == Some(menu)
         })
 }
 
