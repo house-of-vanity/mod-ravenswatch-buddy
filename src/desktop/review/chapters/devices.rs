@@ -123,7 +123,7 @@ fn adjacent(prev: &Run, next: &Run) -> bool {
             .frames
             .iter()
             .chain(&next.frames)
-            .all(|f| f.page.is_some() || f.party.len() == 1)
+            .all(|f| f.page.is_some() || (f.party.len() == 1 && !crate::coach::party(&f.party[0])))
         && !name.is_empty()
         && next
             .frames

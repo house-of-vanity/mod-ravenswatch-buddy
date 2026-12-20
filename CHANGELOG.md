@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Desktop** — Switch between your hero and observed allies in Run History. Review each ally’s damage at the selected moment and distinguish shared feather use from a revival.
+- **In-game** — Show a compact co-op line above the minimap with observed ally damage for the current chapter. Death’s Door takes priority without assigning a down to a specific player.
 - **In-game** — Track observed teammate hits and enemy damage by chapter. Keep lobby picks separate from combat slots unless RSMM identifies their owner. Buddy omits player names and account IDs from these observations.
 
 - **In-game** — Record map reveals and interactions separately from choice events. On supported builds, advanced telemetry also samples marker activity for the full map and minimap. These readings stay off the overlay.
@@ -19,6 +21,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Keep solo checkpoints, restore markers, pickup recovery and reroll assumptions out of co-op. Party menus no longer pause the estimated clock when the game clock is missing.
 - **Desktop** — Forgetting a server clears its local cache and removes it from All Devices. Combine artwork from available libraries so older caches cannot hide difficulty and modifier icons.
 - **Desktop** — Show partial SSH refreshes and their limits while keeping reachable hosts online. Report malformed recordings and keep a readable live copy available when its archive is corrupt.
 - **Desktop + In-game** — Check the telemetry version and event window before using live data. Preserve older recordings and report unknown item grants even when the collector cannot name them.

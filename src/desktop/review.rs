@@ -1,6 +1,8 @@
 mod chapters;
 mod legacy;
 mod pages;
+mod party;
+pub(super) use party::Member;
 mod pickups;
 mod recovery;
 mod timing;
@@ -255,8 +257,9 @@ impl Run {
             let increased =
                 |field| matches!((num(prev, field), num(r, field)), (Some(a), Some(b)) if b > a);
             let down = increased("deathdoor_hero_count");
+            let multiplayer = frame.party.len() > 1 || crate::coach::party(r);
             let solo = num(r, "hero_count") == Some(1)
-                && frame.party.len() == 1
+                && !multiplayer
                 && num(r, "game_session_size").is_none_or(|n| n == 1);
             if down {
                 changes.push((
@@ -269,13 +272,23 @@ impl Run {
                     .into(),
                 ));
             }
-            if increased("hero_deaths") && !(down && solo) {
-                changes.push((Kind::Loss, "Hero death".into()));
+            if increased("hero_deaths") && !(down && (solo || multiplayer)) {
+                let label = if multiplayer {
+                    "Party member died"
+                } else {
+                    "Hero death"
+                };
+                changes.push((Kind::Loss, label.into()));
             }
             let token = increased("token_revives");
             let altar = increased("altar_revives");
             if increased("hero_revives") && !token && !altar {
-                changes.push((Kind::Loss, "Hero revived".into()));
+                let label = if multiplayer {
+                    "Party member revived"
+                } else {
+                    "Hero revived"
+                };
+                changes.push((Kind::Loss, label.into()));
             }
             if altar {
                 changes.push((Kind::Loss, "Altar revival".into()));
@@ -290,7 +303,12 @@ impl Run {
             } else if let Some(n) = num(r, "revives")
                 && num(prev, "revives").is_some_and(|old| n < old)
             {
-                changes.push((Kind::Loss, format!("Feathers remaining · {n}")));
+                let label = if multiplayer {
+                    "Shared feathers"
+                } else {
+                    "Feathers remaining"
+                };
+                changes.push((Kind::Loss, format!("{label} · {n}")));
             }
             if text(r, "held_talents") != text(prev, "held_talents")
                 || text(r, "talent_tiers") != text(prev, "talent_tiers")
@@ -372,6 +390,13 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "selection_serial"
                 | "shop_purchases"
                 | "game_session_size"
+                | "reported_players"
+                | "local_confirmed"
+                | "is_session_host"
+                | "is_connected_to_session"
+                | "roster_status"
+                | "lobby_self"
+                | "lobby_allies"
                 | "game_difficulty"
                 | "run_modifiers"
                 | "level"
@@ -435,18 +460,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
         }
     }
     if party.len() == 1 {
-        for i in 1..=3 {
-            let prefix = format!("party_{i}_");
-            let mut peer: Row = party[0]
-                .iter()
-                .filter_map(|(k, v)| Some((k.strip_prefix(&prefix)?.to_owned(), v.clone())))
-                .collect();
-            if let Some(Value::String(label)) = peer.remove("label") {
-                peer.insert("hero_name".into(), label.into());
-                peer.insert("peer_partial".into(), true.into());
-                party.push(peer);
-            }
-        }
+        party::observations(&mut party);
     }
     Frame {
         ms,
@@ -657,7 +671,9 @@ impl Progress {
                 // Stop at the last gameplay sample, before the loading screen.
                 run.trim_tail_gap();
                 if matches!(status, "victory" | "defeat") && row.contains_key("final_run") {
-                    let last = &mut Arc::make_mut(&mut run.frames.last_mut().unwrap().party)[0];
+                    let players = Arc::make_mut(&mut run.frames.last_mut().unwrap().party);
+                    party::finish(players, &row);
+                    let last = &mut players[0];
                     // A late hit invalidates the engine total, not the verified chapter baseline.
                     let totals = combat::damage_totals(last);
                     let baseline = totals.saved.filter(|_| totals.verified.is_some()).cloned();
@@ -1466,6 +1482,80 @@ mod tests {
     }
 
     #[test]
+    fn party_slots_follow_hits_not_names_and_reset_on_new_maps() {
+        let start = json!({"combat_run":2,"hero_name":"Juliet","hero_count":2,
+            "game_session_size":2,"local_confirmed":true,"roster_status":"matched",
+            "lobby_self":"Juliet","lobby_allies":"Romeo","party_1_pick":"Romeo",
+            "party_1_label":"Private account","party_1_slot":3,"party_1_epoch":1,
+            "party_1_enemy_damage_power":60,"party_1_dealt_power":70,
+            "enemy_damage_power":500,"item_stacks":{"egg":2}});
+        let mut next = start.clone();
+        next["party_1_epoch"] = json!(2);
+        next["party_1_enemy_damage_power"] = json!(9);
+        next["party_1_dealt_power"] = json!(9);
+        next["roster_status"] = json!("uncertain");
+        let result = json!({"buddy_status":"defeat","final_run":2,"final_party_1_slot":3,
+            "final_party_1_epoch":2,"final_party_1_enemy_damage_power":15,"final_party_1_dealt_power":15});
+        let run = timed(&[(0, start), (200, next.clone()), (400, next), (600, result)]);
+        let first = run.at(0);
+        let selected = first.member(1).unwrap();
+        assert_eq!(hero(&first.party[1]), "Romeo");
+        assert_eq!(first.party[1]["enemy_damage_power"], 60);
+        let last = run.at(400);
+        assert_eq!(last.selected(Some(&selected)), 0);
+        assert_eq!(hero(&last.party[1]), "Ally 1");
+        assert_eq!(last.party[1]["enemy_damage_power"], 15);
+        assert_eq!(run.at(200).party[1]["enemy_damage_power"], 9);
+        assert_eq!(last.party[0]["enemy_damage_power"], 500);
+        assert!(stacks(&last.party[1]).is_empty());
+    }
+
+    #[test]
+    fn switching_players_survives_reordered_snapshots_but_not_a_departure() {
+        let frame = |a, b| json!({"hero_name":"Merlin","party_rows":[{},a,b]});
+        let a = json!({"slot":3,"hero_name":"Geppetto","item_stacks":{"egg":1}});
+        let b = json!({"slot":2,"hero_name":"Carmilla","hp":90});
+        let run = timed(&[
+            (0, frame(&a, &b)),
+            (500, frame(&b, &a)),
+            (1000, json!({"hero_name":"Merlin"})),
+        ]);
+        let key = run.at(0).member(1).unwrap();
+        let later = run.at(500);
+        assert_eq!(later.selected(Some(&key)), 2);
+        assert_eq!(stacks(&later.party[2])["egg"], 1);
+        assert_eq!(run.at(1000).selected(Some(&key)), 0);
+    }
+
+    #[test]
+    fn party_revive_is_not_a_feather_and_a_shared_loss_is_not_a_local_death() {
+        let frame = |downs, deaths, revivals, feathers| {
+            json!({"reported_players":2,"hero_count":2,
+            "hero_deaths":deaths,"hero_revives":revivals,"deathdoor_hero_count":downs,"revives":feathers})
+        };
+        let run = timed(&[
+            (0, frame(0, 0, 0, 4)),
+            (150, frame(1, 1, 0, 4)),
+            (300, frame(0, 1, 1, 4)),
+            (500, frame(0, 1, 1, 3)),
+        ]);
+        let losses: Vec<_> = run
+            .marks
+            .iter()
+            .filter(|m| m.kind == Kind::Loss)
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(
+            losses,
+            [
+                "Party member entered Death’s Door",
+                "Party member revived",
+                "Shared feathers · 3"
+            ]
+        );
+    }
+
+    #[test]
     fn party_down_is_not_attributed_to_the_local_hero() {
         let run = timed(&[
             (0, json!({"hero_count":2,"deathdoor_hero_count":0})),
@@ -1475,6 +1565,15 @@ mod tests {
             run.marks.last().unwrap().label,
             "Party member entered Death’s Door"
         );
+    }
+
+    #[test]
+    fn multiplayer_menu_keeps_advancing_without_a_game_clock() {
+        let run = timed(&[
+            (0, json!({"reported_players":2,"paused":1})),
+            (5000, json!({"paused":0})),
+        ]);
+        assert_eq!(run.end(), 5000);
     }
 
     #[test]

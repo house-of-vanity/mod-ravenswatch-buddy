@@ -65,12 +65,7 @@ impl Clock {
             game: num(row, "play_ms").filter(|&ms| ms <= 86_400_000),
             paused: num(row, "paused") == Some(1),
         });
-        self.multiplayer |= num(row, "hero_count").unwrap_or(0) > 1
-            || row.contains_key("party_1_label")
-            || row
-                .get("party_rows")
-                .and_then(|v| v.as_array())
-                .is_some_and(|p| !p.is_empty());
+        self.multiplayer |= crate::coach::party(row);
         if self.multiplayer {
             return;
         }
@@ -181,7 +176,11 @@ impl Clock {
                     if game || removed > 0 || a.paused {
                         estimate = true;
                     }
-                    if a.paused { 0 } else { delta - removed }
+                    if a.paused && !self.multiplayer {
+                        0
+                    } else {
+                        delta - removed
+                    }
                 }
             };
             // Preserve event order when several choices share one game tick.

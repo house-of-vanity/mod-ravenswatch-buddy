@@ -128,6 +128,13 @@ impl Watcher {
         }
     }
     pub fn begin(&mut self, root: &Path, id: &str, row: &mut Row) -> Result<String> {
+        // The on-disk checkpoint represents a single hero. A co-op run must
+        // neither consume a pending solo restore nor become its continuation.
+        if crate::coach::party(row) {
+            self.recording = None;
+            self.last = None;
+            return Ok(String::new());
+        }
         self.recording = Some(id.to_owned());
         let consume = |name| -> Result<String> {
             let marker = root.join(name);
@@ -194,6 +201,8 @@ impl Watcher {
             } else {
                 self.last = None;
             }
+        } else if crate::coach::party(row) {
+            self.last = None;
         } else if row.contains_key("level") {
             self.last = (self.recording.is_some()
                 || row.get("backup_enabled") == Some(&true.into()))
@@ -561,6 +570,25 @@ mod tests {
                 .unwrap();
         }
         (state, path)
+    }
+
+    #[test]
+    fn party_leaves_solo_markers_and_profile_alone() {
+        let tmp = crate::library::tests::Temp::new();
+        let mut w = Watcher::new(&tmp.0.join("state"));
+        for key in ["continuation", "restored-save"] {
+            std::fs::write(tmp.0.join(key), "keep").unwrap();
+        }
+        let mut row = serde_json::json!({"level":1,"hero_count":2,"backup_enabled":true})
+            .as_object()
+            .unwrap()
+            .clone();
+        assert_eq!(w.begin(&tmp.0, "party", &mut row).unwrap(), "");
+        w.observe(&row);
+        assert!(w.last.is_none());
+        for key in ["continuation", "restored-save"] {
+            assert_eq!(std::fs::read_to_string(tmp.0.join(key)).unwrap(), "keep");
+        }
     }
 
     #[test]

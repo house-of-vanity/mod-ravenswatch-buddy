@@ -69,9 +69,9 @@ impl Run {
         let mut compressor = None;
         for (i, frames) in self.frames.chunks_mut(BLOCK).enumerate() {
             if pinned.iter().flatten().any(|n| n / BLOCK == i)
-                || frames
-                    .iter()
-                    .any(|f| f.party.len() != 1 || !f.offers.is_empty())
+                || frames.iter().any(|f| {
+                    f.party.len() != 1 || crate::coach::party(&f.party[0]) || !f.offers.is_empty()
+                })
             {
                 continue;
             }

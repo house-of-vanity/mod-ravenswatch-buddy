@@ -99,6 +99,10 @@ function M.attach(row)
     local n, s = M.size(), snapshot
     if not n then return end
     row.local_confirmed = true
+    if R.damage and R.damage.tracks_allies then
+        local ok, available = pcall(R.damage.tracks_allies)
+        if ok and type(available) == "boolean" then row.ally_meter = available end
+    end
     if not s or n ~= s.count or s.chapter ~= row.chapter or not consistent(n) then
         row.roster_status = "uncertain"
         return

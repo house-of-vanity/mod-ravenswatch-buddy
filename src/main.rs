@@ -17,6 +17,7 @@ mod items;
 mod library;
 mod melodies;
 mod modifiers;
+mod party;
 mod screens;
 mod steam;
 mod telemetry;

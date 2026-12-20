@@ -3,7 +3,7 @@ local M = {}
 local kinds = {attack=true, power=true, special=true, defense=true,
     trait=true, ultimate=true, dash=true, other=true}
 local counters, run = nil, 0
-local window, next_hit, peers, final
+local window, next_hit, peers, final, epoch
 local limit = 100
 
 local function add(key, amount)
@@ -53,6 +53,7 @@ local function observe(hit)
         end
         local prefix = "party_" .. index .. "_"
         counters[prefix .. "slot"] = hit.slot
+        counters[prefix .. "epoch"] = epoch
         counters[prefix .. "label"] = "Ally " .. index
         if hit.is_enemy == true then
             add(prefix .. "enemy_hits", 1)
@@ -93,7 +94,7 @@ local ok, enabled = pcall(connect)
 if ok and enabled then
     R.on("run:start", function()
         final = nil
-        run = run + 1
+        run, epoch = run + 1, 0
         window, next_hit, peers = {}, 1, {}
         counters = {combat_run=run}
     end)
@@ -103,7 +104,7 @@ if ok and enabled then
         for key in pairs(counters) do
             if key:match("^party_") then counters[key] = nil end
         end
-        peers = {}
+        peers, epoch = {}, epoch + 1
     end)
     R.on("run:end", function()
         final = counters or final

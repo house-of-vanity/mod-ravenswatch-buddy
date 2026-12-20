@@ -29,6 +29,7 @@ impl Session {
     pub fn observe(&mut self, row: &Row) {
         self.inactive = false;
         if self.conflict
+            || crate::coach::party(row)
             || [
                 "combat_run",
                 "hero_unresolved",

@@ -16,14 +16,7 @@ pub type Row = Map<String, Value>;
 
 // A party size can establish shared resources, never a particular teammate.
 pub(crate) fn party(row: &Row) -> bool {
-    ["game_session_size", "hero_count"].iter().any(|k| {
-        row.get(*k)
-            .and_then(Value::as_u64)
-            .is_some_and(|n| (2..=4).contains(&n))
-    }) || row
-        .get("party_rows")
-        .and_then(Value::as_array)
-        .is_some_and(|p| (2..=4).contains(&p.len()))
+    crate::party::size(row).is_some()
 }
 
 pub fn talent(id: &str) -> Option<&'static str> {

@@ -19,7 +19,7 @@ impl Solo {
             || n("chapter").is_none()
             || n("level").is_none()
             || row.contains_key("buddy_status")
-            || row.contains_key("party_rows")
+            || crate::coach::party(row)
             || row.contains_key("transformed_hero")
             || row.contains_key("hero_unresolved")
         {

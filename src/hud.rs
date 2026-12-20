@@ -182,6 +182,9 @@ impl Panel {
         }
         let mut panel = Self::content(snapshot)?;
         panel.damage = damage::Breakdown::read(row);
+        if let Some(line) = crate::party::line(row) {
+            panel.bonuses.insert(0, line);
+        }
         Some(panel)
     }
     fn content(snapshot: &Snapshot) -> Option<Self> {
