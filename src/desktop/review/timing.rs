@@ -82,7 +82,7 @@ impl Clock {
             }
             self.serial = serial;
             self.menu_snapshot = None;
-            let name = choice.text("class").unwrap_or_default();
+            let name = choice.fields.text("class").unwrap_or_default();
             if !matches!(name, "EscapeGameMenu" | "SelectionMenu" | "InventoryMenu") {
                 continue;
             }

@@ -129,8 +129,8 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             .and_then(Value::as_u64)
             .zip(power);
         for choice in crate::telemetry::choices(&row) {
-            let field = |key: &str| choice.field(key);
-            let string = |key: &str| choice.text(key);
+            let field = |key: &str| choice.fields.field(key);
+            let string = |key: &str| choice.fields.text(key);
             let serial = choice.serial;
             let kind = choice.event;
             let (action, key, quality) = match kind {
