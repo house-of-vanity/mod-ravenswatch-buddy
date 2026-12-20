@@ -172,19 +172,16 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         let Snapshot::Fresh(row) = event?.snapshot else {
             continue;
         };
-        let latest = (1..=12)
-            .filter_map(|i| row.get(&format!("choice_{i}_serial"))?.as_u64())
+        let latest = crate::telemetry::slots(&row)
+            .filter_map(|s| s.number("serial"))
             .max();
         if latest.is_some_and(|s| s < last) {
             session += 1;
             last = 0;
         }
-        for i in 1..=12 {
-            let field = |key| row.get(&format!("choice_{i}_{key}"));
-            let text = |key| field(key).and_then(Value::as_str);
-            let Some(serial) = field("serial").and_then(Value::as_u64) else {
-                continue;
-            };
+        for choice in crate::telemetry::choices(&row) {
+            let serial = choice.serial;
+            let text = |key| choice.fields.text(key);
             if serial <= last {
                 continue;
             }
@@ -194,8 +191,8 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 }
             }
             last = serial;
-            let kind = text("event");
-            if kind == Some("ui:open")
+            let kind = choice.event;
+            if kind == "ui:open"
                 && matches!(
                     text("class"),
                     Some("SelectionMenu" | "MagicMirrorMenu" | "SandmanMenu")
@@ -204,19 +201,17 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 let window = windows.entry((session, serial)).or_default();
                 window.kind = text("class").unwrap_or_default().into();
             }
-            let Some(owner) = field("screen_serial").and_then(Value::as_u64) else {
+            let Some(owner) = choice.fields.number("screen_serial") else {
                 continue;
             };
             let Some(w) = windows.get_mut(&(session, owner)) else {
                 continue;
             };
             match kind {
-                Some("sandman_buy") => w.finished = true,
-                Some("skill_proposed") => {
+                "sandman_buy" => w.finished = true,
+                "skill_proposed" => {
                     w.finished = true;
-                    w.expected = field("skill_count")
-                        .and_then(Value::as_u64)
-                        .map(|n| n as usize);
+                    w.expected = choice.fields.number("skill_count").map(|n| n as usize);
                     let tier = match text("skill_rarity") {
                         Some("Common") => 0,
                         Some("Rare") => 1,
@@ -231,21 +226,21 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                     w.proposals
                         .push(skill_key(w.hero, text("skill_name").unwrap_or("?"), tier));
                 }
-                Some("object_proposed") => {
+                "object_proposed" => {
                     w.finished = true;
                     w.proposals
                         .push(text("object_name").unwrap_or("?").to_owned());
                 }
-                Some("event_end") if text("type") == Some("refugee") => {
+                "event_end" if text("type") == Some("refugee") => {
                     let id = text("event_name").unwrap_or("unknown");
                     w.outcome = history::scenario_name(id).unwrap_or(id).to_owned();
                     w.finished = true;
                 }
-                Some("skill_selected" | "object_selected") => {
+                "skill_selected" | "object_selected" => {
                     let name = text("skill_name")
                         .or_else(|| text("object_name"))
                         .unwrap_or("unknown");
-                    if kind == Some("object_selected")
+                    if kind == "object_selected"
                         && matches!(w.evidence, "item offers" | "single offer")
                     {
                         w.selected_outside = !w.cards.iter().any(|id| id == name);
@@ -255,7 +250,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                         .to_owned();
                     w.finished = true;
                 }
-                Some("ui:close")
+                "ui:close"
                     if matches!(
                         text("class"),
                         Some("SelectionMenu" | "SandmanMenu" | "MagicMirrorMenu")

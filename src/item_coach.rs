@@ -2,11 +2,8 @@ use crate::coach::{Advice, AdviceKind, Row};
 use serde_json::Value;
 
 fn reward_room(row: &Row) -> bool {
-    for i in (1..=12).rev() {
-        let field = |key| {
-            row.get(&format!("choice_{i}_{key}"))
-                .and_then(Value::as_str)
-        };
+    for slot in crate::telemetry::slots(row).rev() {
+        let field = |key| slot.text(key);
         match field("event") {
             Some("ui:open") if field("class") == Some("SelectionMenu") => continue,
             Some("event_end") => {

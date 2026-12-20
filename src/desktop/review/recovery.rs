@@ -55,16 +55,14 @@ impl Build {
         } else if self.known.is_empty() || self.known.get("hero_name") != row.get("hero_name") {
             return;
         }
-        for i in 1..=12 {
-            let Some(serial) = num(row, &format!("choice_{i}_serial")) else {
-                continue;
-            };
+        for event in crate::telemetry::choices(row) {
+            let serial = event.serial;
             if serial <= self.serial {
                 continue;
             }
             self.serial = serial;
-            let field = |key| text(row, &format!("choice_{i}_{key}"));
-            match field("event") {
+            let field = |key| event.fields.text(key).unwrap_or_default();
+            match event.event {
                 "skill_selected" => {
                     let id = field("skill_name");
                     if let Some(name) = heroes::display(row, id)
@@ -73,7 +71,7 @@ impl Build {
                         self.newest.insert(0, name.to_owned());
                     }
                     if lost {
-                        let rarity = if num(row, &format!("choice_{i}_skill_tier")) == Some(2) {
+                        let rarity = if event.fields.number("skill_tier") == Some(2) {
                             "Ultimate"
                         } else {
                             field("skill_rarity")
@@ -81,13 +79,13 @@ impl Build {
                         self.talent(row, id, rarity, true);
                     }
                 }
-                "object_selected" => self.pickups.choice(row, i, field("object_name")),
+                "object_selected" => self.pickups.choice(row, &event, field("object_name")),
                 "sandman_buy" => {
                     let id = field("article_name");
                     if lost && id.starts_with("SkillController") {
                         self.talent(row, id, field("article_rarity"), false);
                     } else {
-                        self.pickups.choice(row, i, id);
+                        self.pickups.choice(row, &event, id);
                     }
                 }
                 "event_end"
@@ -95,7 +93,7 @@ impl Build {
                         && field("event_name") == "Refugee_Scenario_Old_Man_2"
                         && field("status") == "success" =>
                 {
-                    self.pickups.sale(row, i)
+                    self.pickups.sale(row, event.fields.number("screen_serial"))
                 }
                 "gameplay:RESET_SKILLS" => {
                     self.newest.clear();

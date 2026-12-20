@@ -49,16 +49,10 @@ pub fn follows(previous_id: &str, previous: &Row, next: &Row) -> bool {
 }
 
 pub fn boss(row: &Row) -> Option<u64> {
-    (1..=12).rev().find_map(|i| {
-        if row.get(&format!("choice_{i}_event"))?.as_str()? != "gameplay:BOSS_DEFEATED" {
-            return None;
-        }
-        Some(
-            row.get(&format!("choice_{i}_serial"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or_default(),
-        )
-    })
+    crate::telemetry::slots(row)
+        .rev()
+        .find(|s| s.text("event") == Some("gameplay:BOSS_DEFEATED"))
+        .map(|s| s.number("serial").unwrap_or_default())
 }
 
 pub fn id(path: &Path) -> Option<&str> {

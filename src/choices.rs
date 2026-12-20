@@ -58,11 +58,10 @@ fn legacy_menu(row: &coach::Row) -> Option<(u64, &'static str)> {
         (false, false, true) => "shop",
         _ => return None,
     };
-    for i in (1..=12).rev() {
-        let field = |key| row.get(&format!("choice_{i}_{key}"));
-        match field("event").and_then(Value::as_str) {
+    for slot in crate::telemetry::slots(row).rev() {
+        match slot.text("event") {
             Some("ui:open") => {
-                let class = field("class")?.as_str()?;
+                let class = slot.text("class")?;
                 if class
                     != if kind == "shop" {
                         "SandmanMenu"
@@ -72,7 +71,7 @@ fn legacy_menu(row: &coach::Row) -> Option<(u64, &'static str)> {
                 {
                     return None;
                 }
-                return Some((field("serial")?.as_u64()?, kind));
+                return Some((slot.number("serial")?, kind));
             }
             Some("ui:close") => return None,
             _ => (),

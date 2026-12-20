@@ -269,18 +269,17 @@ impl Replay {
     }
 
     fn observe_choices(&mut self, row: &Row) {
-        let latest = (1..=12)
-            .filter_map(|i| number(row, &format!("choice_{i}_serial")))
+        let latest = crate::telemetry::slots(row)
+            .filter_map(|s| s.number("serial"))
             .max();
         if latest.is_some_and(|n| n < self.last_event) {
             self.flush();
             self.last_event = 0;
         }
-        for i in 1..=12 {
-            let field = |key| format!("choice_{i}_{key}");
-            let Some(serial) = number(row, &field("serial")) else {
-                continue;
-            };
+        for choice in crate::telemetry::choices(row) {
+            let serial = choice.serial;
+            let event = choice.event;
+            let choice = choice.fields;
             if serial <= self.last_event {
                 continue;
             }
@@ -290,36 +289,35 @@ impl Replay {
                 }
             }
             self.last_event = serial;
-            let event = text(row, &field("event"));
-            let selected = matches!(event, Some("skill_selected" | "object_selected"));
+            let selected = matches!(event, "skill_selected" | "object_selected");
             if selected {
                 self.report.selections += 1;
             }
             if !matches!(
                 event,
-                Some(
-                    "skill_proposed"
-                        | "skill_selected"
-                        | "object_proposed"
-                        | "object_selected"
-                        | "ui:close"
-                )
+                "skill_proposed"
+                    | "skill_selected"
+                    | "object_proposed"
+                    | "object_selected"
+                    | "ui:close"
             ) {
                 continue;
             }
-            let Some(owner) = number(row, &field("screen_serial")) else {
+            let Some(owner) = choice.number("screen_serial") else {
                 continue;
             };
             let menu = self.menus.entry(owner).or_default();
             let name = match event {
-                Some("skill_proposed" | "skill_selected") => {
-                    menu.expected = number(row, &field("skill_count")).or(menu.expected);
-                    text(row, &field("skill_name")).and_then(|id| heroes::display(row, id))
+                "skill_proposed" | "skill_selected" => {
+                    menu.expected = choice.number("skill_count").or(menu.expected);
+                    choice
+                        .text("skill_name")
+                        .and_then(|id| heroes::display(row, id))
                 }
-                Some("object_proposed" | "object_selected") => {
-                    text(row, &field("object_name")).map(items::name)
+                "object_proposed" | "object_selected" => {
+                    choice.text("object_name").map(items::name)
                 }
-                Some("ui:close") if text(row, &field("class")) == Some("SelectionMenu") => {
+                "ui:close" if choice.text("class") == Some("SelectionMenu") => {
                     menu.finished = true;
                     continue;
                 }

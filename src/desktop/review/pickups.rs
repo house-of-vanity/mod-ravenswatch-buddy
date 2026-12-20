@@ -33,25 +33,25 @@ impl Pickups {
         }
     }
 
-    pub fn choice(&mut self, row: &Row, i: usize, id: &str) {
-        let screen = num(row, &format!("choice_{i}_screen_serial")).unwrap_or_default();
+    pub fn choice(&mut self, row: &Row, choice: &crate::telemetry::Choice<'_>, id: &str) {
+        let screen = choice.fields.number("screen_serial").unwrap_or_default();
         // A locked chest reports a single selection even when two copies drop.
         // The post-pick "locked" flag is already clear after spending the key.
         let doubled = self.chest.as_ref().is_some_and(|(serial, ids)| {
-            screen == *serial
+            choice.event == "object_selected"
+                && screen == *serial
                 && ids.iter().any(|offer| offer == id)
-                && text(row, &format!("choice_{i}_event")) == "object_selected"
-                && (1..=12).any(|j| {
-                    text(row, &format!("choice_{j}_event")) == "open_chest"
-                        && num(row, &format!("choice_{j}_screen_serial")) == Some(screen)
+                && crate::telemetry::slots(row).any(|s| {
+                    s.text("event") == Some("open_chest")
+                        && s.number("screen_serial") == Some(screen)
                 })
         });
         self.record(screen, id, true, if doubled { 2 } else { 1 });
     }
 
-    pub fn sale(&mut self, row: &Row, i: usize) {
+    pub fn sale(&mut self, row: &Row, screen: Option<u64>) {
         if let Some(menu) = self.menu.take()
-            && let Some(id) = menu.sold_raven(row, i)
+            && let Some(id) = menu.sold_raven(row, screen)
             && self.counts.get(id).copied().unwrap_or_default()
                 > self.sold.get(id).copied().unwrap_or_default()
         {
@@ -167,8 +167,8 @@ impl Trade {
         })
     }
 
-    fn sold_raven(&self, row: &Row, i: usize) -> Option<&'static str> {
-        if num(row, &format!("choice_{i}_screen_serial"))? != self.screen
+    fn sold_raven(&self, row: &Row, screen: Option<u64>) -> Option<&'static str> {
+        if screen? != self.screen
             || (row.get("shards")?.as_f64()? - self.shards - 450.).abs() > 0.001
         {
             return None;

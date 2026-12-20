@@ -26,12 +26,12 @@ pub fn classify(row: &Row) -> Screen {
         return Screen::Blocked;
     }
     let mut class = text("selection_screen");
-    for i in (1..=12).rev() {
-        let event = text(&format!("choice_{i}_event"));
+    for slot in crate::telemetry::slots(row).rev() {
+        let event = slot.text("event");
         if !matches!(event, Some("ui:open" | "ui:close")) {
             continue;
         }
-        let ui = text(&format!("choice_{i}_class"));
+        let ui = slot.text("class");
         if event == Some("ui:open") {
             match ui {
                 Some(
