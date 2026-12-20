@@ -205,16 +205,43 @@ struct LiveProfile {
     player: heroes::Player,
     ranks: Option<inventory::Ranks>,
     checkpoint: std::cell::OnceCell<Option<inventory::Checkpoint>>,
+    invalid_recording_poll: bool,
 }
 
 impl LiveProfile {
-    fn sample(&mut self, path: &std::path::Path) -> Result<Snapshot> {
-        let mut snapshot = inspect(
+    fn read(path: &std::path::Path) -> Result<Snapshot> {
+        Ok(inspect(
             path,
             SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)?
                 .as_secs_f64(),
-        )?;
+        )?)
+    }
+
+    fn sample(&mut self, path: &std::path::Path) -> Result<Snapshot> {
+        Ok(self.enrich(Self::read(path)?, path))
+    }
+
+    fn sample_recording(
+        &mut self,
+        path: &std::path::Path,
+        tolerate_io_errors: bool,
+    ) -> Result<Option<Snapshot>> {
+        let snapshot = match Self::read(path) {
+            Ok(snapshot) => snapshot,
+            Err(_) if tolerate_io_errors => Snapshot::Invalid,
+            Err(error) => return Err(error),
+        };
+        let invalid = matches!(snapshot, Snapshot::Invalid);
+        let was_invalid = std::mem::replace(&mut self.invalid_recording_poll, invalid);
+        if invalid && !was_invalid {
+            // A poll can catch RSMM in the middle of writing the state file.
+            return Ok(None);
+        }
+        Ok(Some(self.enrich(snapshot, path)))
+    }
+
+    fn enrich(&mut self, mut snapshot: Snapshot, path: &std::path::Path) -> Snapshot {
         if let Snapshot::Fresh(row) = &mut snapshot {
             heroes::annotate(row);
             heroes::attach_rank(
@@ -239,7 +266,7 @@ impl LiveProfile {
             self.ranks = None;
             self.checkpoint.take();
         }
-        Ok(snapshot)
+        snapshot
     }
 }
 
@@ -250,8 +277,9 @@ fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
     let mut previous = None;
     let mut profile = LiveProfile::default();
     loop {
-        let snapshot = profile.sample(&path)?;
-        if previous.as_ref() != Some(&snapshot) {
+        if let Some(snapshot) = profile.sample_recording(&path, false)?
+            && previous.as_ref() != Some(&snapshot)
+        {
             let event = Event {
                 version: 1,
                 elapsed_ms: start.elapsed().as_millis() as u64,
@@ -492,6 +520,41 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorder_waits_for_a_second_invalid_poll_and_resets_after_recovery() {
+        let tmp = library::tests::Temp::new();
+        let path = tmp.0.join(".rsmm_state");
+        let mut profile = LiveProfile::default();
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let fresh =
+            format!("s\toverlay.meta\t{{\"heartbeat\":{now}}}\ns\toverlay.rows\t[{{\"level\":1}}]");
+        let incomplete = "s\toverlay.rows\t[";
+        std::fs::write(&path, incomplete).unwrap();
+        assert_eq!(profile.sample_recording(&path, false).unwrap(), None);
+        std::fs::write(&path, fresh).unwrap();
+        assert!(matches!(
+            profile.sample_recording(&path, false).unwrap(),
+            Some(Snapshot::Fresh(_))
+        ));
+        std::fs::write(&path, incomplete).unwrap();
+        assert_eq!(profile.sample_recording(&path, false).unwrap(), None);
+        assert_eq!(
+            profile.sample_recording(&path, false).unwrap(),
+            Some(Snapshot::Invalid)
+        );
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(
+            profile.sample_recording(&path, false).unwrap(),
+            Some(Snapshot::Inactive)
+        );
+        std::fs::write(&path, incomplete).unwrap();
+        assert_eq!(profile.sample_recording(&path, false).unwrap(), None);
+    }
+
     #[cfg(feature = "desktop")]
     #[test]
     fn portable_accepts_viewer_options_only() {

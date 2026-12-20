@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Ignore a single unreadable telemetry sample so a partial state-file write does not create a gap in a recording.
 - **Desktop + In-game** — Lead ranked talent suggestions with the strongest specific interaction and keep item conflicts visible when completing a set.
 - **Desktop + In-game** — Validate checkpoint profile filenames before verification or retention cleanup.
 - **Desktop** — Run History reports unreadable library files and retries them after they change, while keeping readable runs available.
