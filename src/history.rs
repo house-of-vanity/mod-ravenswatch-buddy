@@ -79,6 +79,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut previous_menu = None;
     let mut mirror_before = None;
     let mut generation = None;
+    let mut reveal_total = 0_u64;
     let mut last_vitals: Option<Vitals> = None;
     let mut idol: Option<Vitals> = None;
     for event in player_events(input) {
@@ -93,10 +94,18 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         };
         let sec = event.elapsed_ms / 1000;
         let stamp = format!("{:02}:{:02}", sec / 60, sec % 60);
-        if let Some(id) = row.get("map_generation").and_then(Value::as_u64)
-            && id != 0
-            && generation.replace(id) != Some(id)
+        let current = row
+            .get("map_generation")
+            .and_then(Value::as_u64)
+            .filter(|id| *id != 0);
+        let new_map = current.is_some() && current != generation;
+        if new_map {
+            reveal_total = 0;
+            generation = current;
+        }
+        if let Some(id) = current
             && let Some(named) = row.get("map_named_tiles").and_then(Value::as_u64)
+            && new_map
         {
             write!(out, "{stamp}  Map {id}  {named} named tiles")?;
             if let Some(misses) = row.get("map_misses").and_then(Value::as_u64) {
@@ -104,7 +113,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             }
             writeln!(out)?;
         }
-        let mut reveals = 0;
+        let mut reveals = 0_u64;
         let mut dispatchers = HashSet::new();
         let mut labelled = 0;
         if let Some(n) = row.get("revives").and_then(Value::as_u64)
@@ -193,6 +202,13 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 continue;
             }
             if kind == "gameplay:CROWS_MAP_REVEAL" {
+                if current.is_some()
+                    && field("generation")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|id| Some(id) != current)
+                {
+                    continue;
+                }
                 reveals += 1;
                 if let Some(label) = field("dispatcher_label").and_then(Value::as_u64) {
                     labelled += 1;
@@ -320,6 +336,13 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 "{stamp}  Mirror  {name}  {spent} shards (balance change)"
             )?;
         }
+        // The rolling choice window may have lost the beginning of a reveal burst.
+        if current.is_some() {
+            if let Some(total) = row.get("map_reveal_events").and_then(Value::as_u64) {
+                reveals = reveals.max(total.saturating_sub(reveal_total));
+            }
+            reveal_total = reveal_total.saturating_add(reveals);
+        }
         if mirror::open(&row) {
             mirror_before = Some(row);
         }
@@ -422,6 +445,33 @@ fn reveal_events_are_not_marker_counts() {
     let mut out = vec![];
     run(format!("{line}\n{line}\n").as_bytes(), &mut out).unwrap();
     assert_eq!(out,b"00:05  Map 1  139 named tiles  0 unreadable\n00:05  Map reveal events  3  Distinct dispatchers  2\n");
+}
+
+#[test]
+fn map_counter_recovers_bursts_without_inventing_dispatchers() {
+    let rows = [
+        serde_json::json!({"map_generation":2,"map_reveal_events":4,
+            "choice_1_event":"gameplay:CROWS_MAP_REVEAL","choice_1_serial":65,
+            "choice_1_generation":2,"choice_1_dispatcher_label":4}),
+        serde_json::json!({"map_generation":2,"map_reveal_events":4}),
+        serde_json::json!({"map_generation":2,"map_reveal_events":8}),
+        serde_json::json!({"map_generation":3,"map_reveal_events":2,
+            "choice_1_event":"gameplay:CROWS_MAP_REVEAL","choice_1_serial":87,
+            "choice_1_generation":2,"choice_1_dispatcher_label":7}),
+    ];
+    let input = rows
+        .map(|data| {
+            serde_json::json!({"version":1,"elapsed_ms":5000,
+        "snapshot":{"status":"fresh","data":data}})
+            .to_string()
+        })
+        .join("\n");
+    let mut out = vec![];
+    run(input.as_bytes(), &mut out).unwrap();
+    assert_eq!(
+        out,
+        b"00:05  Map reveal events  4\n00:05  Map reveal events  4\n00:05  Map reveal events  2\n"
+    );
 }
 
 #[test]

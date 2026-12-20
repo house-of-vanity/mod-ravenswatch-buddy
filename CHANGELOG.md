@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **In-game** — Record map reveals and interactions separately from choice events. On supported builds, advanced telemetry also samples marker activity for the full map and minimap. These readings stay off the overlay.
+
 ### Changed
 
 - **Desktop** — Run History keeps Events and Latest in the footer and removes the duplicate buttons above the timeline.
@@ -17,6 +21,7 @@
 - **Desktop + In-game** — Validate checkpoint profile filenames before verification or retention cleanup.
 - **Desktop** — Run History reports unreadable library files and retries them after they change, while keeping readable runs available.
 - **Desktop** — Limit decompressed recording size and individual line length while reading Run History files.
+- **CLI** — `history` recovers missing map reveal counts from chapter totals when several events arrive together.
 - **Desktop** — Switching to a controller or keyboard clears lingering mouse highlights and tooltips, including the Favorite hint.
 
 ## [0.2.0] - 2026-12-20
