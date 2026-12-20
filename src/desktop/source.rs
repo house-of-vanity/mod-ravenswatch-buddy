@@ -8,6 +8,27 @@ use std::{
 
 pub const ALL_DEVICES: &str = "all://";
 
+#[cfg(windows)]
+fn system_ssh() -> Result<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::{
+        Foundation::MAX_PATH, System::SystemInformation::GetSystemDirectoryW,
+    };
+
+    let mut buffer = [0; MAX_PATH as usize];
+    // SAFETY: The buffer is writable for the supplied number of UTF-16 units.
+    let len = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), MAX_PATH) } as usize;
+    if len == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    if len >= buffer.len() {
+        return Err("The Windows system directory path is too long".into());
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..len]))
+        .join("OpenSSH")
+        .join("ssh.exe"))
+}
+
 #[derive(Clone, Debug)]
 pub struct Source {
     pub root: PathBuf,
@@ -111,7 +132,20 @@ impl Source {
     }
 
     fn ssh(host: &str, script: &str) -> Result<Vec<u8>> {
-        let out = Command::new("ssh")
+        #[cfg(not(windows))]
+        let ssh = "ssh";
+        #[cfg(windows)]
+        let ssh = {
+            let path = system_ssh()?;
+            if !path.is_file() {
+                return Err(
+                    "Add server on Windows requires the Windows OpenSSH Client optional feature"
+                        .into(),
+                );
+            }
+            path
+        };
+        let out = Command::new(ssh)
             .args([
                 "-T",
                 "-oBatchMode=yes",
@@ -402,6 +436,15 @@ pub fn collect(dir: &Path, depth: u8, files: &mut Vec<PathBuf>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ssh_uses_an_absolute_system_path() {
+        let path = system_ssh().unwrap();
+        assert!(path.is_absolute());
+        assert!(path.ends_with(Path::new("OpenSSH").join("ssh.exe")));
+    }
+
     #[test]
     fn aliases_and_saved_servers() {
         let mut servers = Servers::default();

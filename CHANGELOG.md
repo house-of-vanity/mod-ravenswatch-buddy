@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **Desktop** — Use the Windows system OpenSSH client for remote libraries.
 - **Desktop** — Use Windows XInput for compatible controllers and load its DLL from the Windows system directory.
 - **Desktop + In-game** — Ignore a single unreadable telemetry sample so a partial state-file write does not create a gap in a recording.
 - **Desktop + In-game** — Lead ranked talent suggestions with the strongest specific interaction and keep item conflicts visible when completing a set.
