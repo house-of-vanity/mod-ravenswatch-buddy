@@ -103,6 +103,7 @@ mod tests {
     #[test]
     fn first_king_outgains_a_third_ace_with_the_same_damage_share() {
         let mut r = sample();
+        r["revives"] = json!(1);
         let best = picks(&r).remove(0);
         assert_eq!(best.id, "Damage_Power");
         assert_eq!(best.reason, "Power 50% · about +10% total damage");
@@ -145,7 +146,7 @@ mod tests {
             ("attack_power_basic", json!(0.2)),
             ("transformed_hero", json!("Merlin")),
             ("recent_burst_power", json!(4000)),
-            ("revives", json!(1)),
+            ("revives", json!(0)),
         ] {
             let mut r = sample();
             r[k] = v;

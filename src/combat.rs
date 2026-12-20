@@ -632,7 +632,11 @@ mod tests {
         assert_eq!(id, "Damage_Power");
         assert!(why.contains("57%"));
         row.insert("revives".into(), json!(1));
+        assert_eq!(best(&row, "Increase_Shield").0, "Damage_Power");
+        row.insert("hp".into(), json!(20));
+        row.insert("max_hp".into(), json!(100));
         assert_eq!(best(&row, "Increase_Shield").0, "Increase_Shield");
+        row.insert("hp".into(), json!(100));
         row.remove("revives");
         row.insert("item_stacks".into(), json!({"Damage_Attack":3}));
         assert!(best(&row, "Damage_Attack").1.contains("Set 4/4"));
