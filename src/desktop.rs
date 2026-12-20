@@ -596,11 +596,16 @@ impl eframe::App for App {
         } else {
             self.show(ctx);
         }
-        ctx.request_repaint_after(Duration::from_millis(if ctx.input(|i| i.focused) {
+        // Keyboard and pointer events wake egui. Only connected controllers
+        // need continuous low-latency polling while the window has focus.
+        let delay = if !ctx.input(|i| i.focused) {
+            500
+        } else if self.controls.polling() || self.pending != 0 {
             33
         } else {
-            300
-        }));
+            250
+        };
+        ctx.request_repaint_after(Duration::from_millis(delay));
     }
 }
 

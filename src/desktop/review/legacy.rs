@@ -1,7 +1,7 @@
 use super::*;
 
 // Early files followed the game process, sometimes across multiple starts.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Session {
     pub inactive: bool,
     serial: u64,

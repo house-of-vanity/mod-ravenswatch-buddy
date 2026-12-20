@@ -98,6 +98,7 @@ struct Sample {
 
 struct Pad {
     controller: Controller,
+    connected: bool,
     previous: [bool; 15],
     previous_direction: [i32; 2],
     repeat: Instant,
@@ -106,6 +107,7 @@ impl Pad {
     fn new() -> Option<Self> {
         Some(Self {
             controller: Controller::new()?,
+            connected: false,
             previous: [false; 15],
             previous_direction: [0, 0],
             repeat: Instant::now(),
@@ -122,6 +124,7 @@ impl Pad {
             family,
         }) = self.controller.sample()
         else {
+            self.connected = false;
             if device.pad() {
                 *device = Device::Keys;
             }
@@ -130,6 +133,7 @@ impl Pad {
             return;
         };
         let now = Instant::now();
+        self.connected = true;
         let old = self.previous;
         // Keep shoulder shortcuts alongside analog triggers.
         for (button, value) in [9, 10].into_iter().zip(triggers) {
@@ -179,6 +183,9 @@ pub struct Controls {
     pad: Option<Pad>,
 }
 impl Controls {
+    pub fn polling(&self) -> bool {
+        self.pad.as_ref().is_some_and(|p| p.connected)
+    }
     pub fn clear_stale_hover(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Steam can keep the last cursor position after switching to a controller.
         if self.device != Device::Mouse

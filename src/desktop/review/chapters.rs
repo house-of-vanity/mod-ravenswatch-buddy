@@ -7,7 +7,7 @@ impl Run {
         self.parts.iter().any(|id| settings.favorites.contains(id))
     }
 
-    fn append(&mut self, next: &Run, saves: &[Arc<Run>]) {
+    pub(super) fn append(&mut self, next: &Run, saves: &[Arc<Run>]) {
         let mut offset = self.end().saturating_add(1);
         // Only a recording starting in Dark Hills shares the save's time origin.
         if num(&self.frames[0].party[0], "chapter") == Some(0)
@@ -29,7 +29,7 @@ impl Run {
         self.marks.retain(|m| m.kind != Kind::Result);
         let mut opening = true;
         for source in &next.frames {
-            let mut frame = source.clone();
+            let mut frame = source.expanded().into_owned();
             frame.ms = frame.ms.saturating_add(offset);
             let row = &mut Arc::make_mut(&mut frame.party)[0];
             // The first sample can precede the hero controller scan.
@@ -70,10 +70,11 @@ impl Run {
 }
 
 fn resume_time(next: &Run, saves: &[Arc<Run>]) -> Option<u64> {
-    let row =
-        next.frames.iter().map(|f| &f.party[0]).find(|r| {
-            r.contains_key("checkpoint_play_ms") || r.contains_key("checkpoint_damage")
-        })?;
+    let row = next
+        .frames
+        .iter()
+        .filter_map(|f| f.party.first())
+        .find(|r| r.contains_key("checkpoint_play_ms") || r.contains_key("checkpoint_damage"))?;
     if let Some(ms) = num(row, "checkpoint_play_ms") {
         return Some(ms);
     }
