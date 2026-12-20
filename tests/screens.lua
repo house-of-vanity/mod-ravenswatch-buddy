@@ -92,7 +92,6 @@ fire("sandman_buy",nil,{article_name="Damage_Attack", article_price=90})
 assert(row().shop_last_price == 90 and row().shop_purchases == 1)
 fire("ui:close", "SandmanMenu")
 assert(row({hero_count=1}).observed_shop_spent == 90)
-assert(not row({hero_count=2}).observed_shop_spent)
 fire("ui:open", "SandmanMenu")
 assert(row().shop_purchases == 0 and not row().shop_last_article)
 
@@ -103,6 +102,9 @@ for _, price in ipairs({0, -50, 1.5, 4294967295}) do
     fire("sandman_buy",nil,{article_name="Damage_Attack", article_price=price})
 end
 assert(row({hero_count=1}).observed_shop_spent == 180)
+assert(not row({hero_count=1,reported_players=2}).observed_shop_spent)
+assert(not row({hero_count=2}).observed_shop_spent)
+assert(not row({hero_count=1}).observed_shop_spent)
 fire("gameplay:GAME_END_NEXT_CHAPTER")
 assert(not row({hero_count=1}).observed_shop_spent)
 fire("ui:open","SandmanMenu")

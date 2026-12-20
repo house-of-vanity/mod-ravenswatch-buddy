@@ -107,7 +107,7 @@ function M.event(event, ev, serial)
         current.last_purchase, current.last_price = ev.article_name, ev.article_price
         -- Count reported prices only. Shard losses can also be theft or death.
         local price = math.tointeger(ev.article_price)
-        if type(article) == "string" and article ~= "" and price and price > 0 and price <= 10000 then
+        if shop_spent and type(article) == "string" and article ~= "" and price and price > 0 and price <= 10000 then
             shop_spent = shop_spent + price
         end
     elseif event == "event_start" or event == "event_end" then
@@ -154,7 +154,12 @@ local function classify(batch, count)
 end
 
 function M.attach(row)
-    if row.hero_count == 1 and shop_spent > 0 then row.observed_shop_spent = shop_spent end
+    -- Purchase events have no buyer ID. Do not recover a mixed total after a disconnect.
+    if (row.hero_count or 0) > 1 or (row.game_session_size or 0) > 1 or (row.reported_players or 0) > 1 then
+        shop_spent = nil
+    elseif row.hero_count == 1 and shop_spent and shop_spent > 0 then
+        row.observed_shop_spent = shop_spent
+    end
     if saved and ((row.talent_count and saved.count ~= row.talent_count)
         or (row.held_talents and saved.held ~= row.held_talents)
         or (row.hero_name and saved.hero ~= row.hero_name)) then

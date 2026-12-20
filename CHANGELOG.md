@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Ignore unattributed Sandman spending when scoring Golden Egg in co-op, even when only one hero has spawned.
 - **In-game** — Keep overlapping co-op interactions separate so another player’s request or cancellation cannot replace your pending reward context.
 - **Desktop + In-game** — Keep solo checkpoints, restore markers, pickup recovery and reroll assumptions out of co-op. Party menus no longer pause the estimated clock when the game clock is missing.
 - **Desktop** — Forgetting a server clears its local cache and removes it from All Devices. Combine artwork from available libraries so older caches cannot hide difficulty and modifier icons.

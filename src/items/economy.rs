@@ -86,7 +86,10 @@ impl Build<'_> {
         if id == "AP_For_Dream_Shards_Stack" {
             // A lower bound only. A resumed run can have earlier spending.
             let dmg = self.row.get("observed_shop_spent")?.as_u64()? / 150;
-            if dmg > 0 && self.row.get("hero_count")?.as_u64()? == 1 {
+            if dmg > 0
+                && self.row.get("hero_count")?.as_u64()? == 1
+                && !crate::coach::party(self.row)
+            {
                 let score = if self.late { 72 } else { 66 };
                 return Some((
                     score + 3 * dmg.min(6) as u8,
@@ -559,5 +562,14 @@ mod tests {
         row["shards"] = json!(0);
         assert!(egg(&row).score > base.score);
         assert!(egg(&row).reason.contains("At least +2 DMG"));
+
+        for field in ["game_session_size", "reported_players"] {
+            let mut party = row.clone();
+            party[field] = json!(2);
+            let observed = egg(&party);
+            party.as_object_mut().unwrap().remove("observed_shop_spent");
+            assert_eq!(observed.score, egg(&party).score);
+            assert!(!observed.reason.contains("shop spending"));
+        }
     }
 }
