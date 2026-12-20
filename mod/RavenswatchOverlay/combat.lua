@@ -41,7 +41,7 @@ local function observe(hit)
     local kind = kinds[hit.damage_kind] and hit.damage_kind or "other"
     if hit.is_local ~= true then
         if hit.is_local ~= false or type(hit.slot) ~= "number"
-            or hit.slot < 0 or hit.slot % 1 ~= 0 then return end
+            or hit.slot < 1 or hit.slot > 4 or hit.slot % 1 ~= 0 then return end
         local index
         for i, slot in ipairs(peers) do
             if slot == hit.slot then index = i; break end
@@ -52,7 +52,14 @@ local function observe(hit)
             peers[index] = hit.slot
         end
         local prefix = "party_" .. index .. "_"
-        counters[prefix .. "label"] = hit.label or ("Player " .. hit.slot)
+        counters[prefix .. "slot"] = hit.slot
+        counters[prefix .. "label"] = "Ally " .. index
+        if hit.is_enemy == true then
+            add(prefix .. "enemy_hits", 1)
+            if type(hit.killed) == "boolean" then
+                add(prefix .. "enemy_kills", hit.killed and 1 or 0)
+            end
+        end
         add(prefix .. "dealt_" .. kind, amount)
         local key = hit.is_enemy == true and ("enemy_damage_" .. kind)
             or (hit.is_enemy == false and "scenery_damage" or "unknown_target_damage")
@@ -90,6 +97,14 @@ if ok and enabled then
         window, next_hit, peers = {}, 1, {}
         counters = {combat_run=run}
     end)
+    -- SDK slots can change owners when controllers respawn on a new map.
+    R.on("gameplay:MAP_GENERATION_DONE", function()
+        if not counters then return end
+        for key in pairs(counters) do
+            if key:match("^party_") then counters[key] = nil end
+        end
+        peers = {}
+    end)
     R.on("run:end", function()
         final = counters or final
         if counters and R.log then
@@ -115,7 +130,7 @@ function M.result(row)
         row["final_damage_" .. kind] = totals["enemy_damage_" .. kind] or 0
     end
     for key, value in pairs(totals) do
-        if key ~= "combat_run" and not key:match("^party_") and not key:match("^enemy_damage_") then
+        if key ~= "combat_run" and not key:match("^enemy_damage_") then
             row["final_" .. key] = value
         end
     end

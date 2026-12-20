@@ -34,6 +34,15 @@ for _, n in ipairs({0, -1, 1.5, 5}) do
     assert(not row.hero_count and not row.deathdoor_hero_count)
 end
 scene.hero_count, scene.deathdoor_hero_count, scene.perma_death_hero_count = 2, 1, 3
+local entity = package.loaded.rsmm.entity
+local owned = entity.hero
+entity.hero = function(opts) if not opts then return 1 end end
+collector.refresh_records()
+assert(not collector.sample())
+register(nil, 1, 55, 1)
+entity.hero = owned
+assert(not collector.sample())
+collector.refresh_records()
 row = collector.sample()
 assert(row.hero_count == 2 and row.deathdoor_hero_count == 1 and not row.perma_death_hero_count)
 stats.free_reroll = 1
@@ -44,6 +53,8 @@ playing = false
 collector.refresh_records()
 assert(not collector.sample())
 playing = true
+assert(not collector.sample())
+scene.hero_count = 1
 assert(not collector.sample().extra_mo_choice)
 
 register(nil, 2, 55, 1)

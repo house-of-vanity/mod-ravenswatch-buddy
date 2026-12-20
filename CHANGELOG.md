@@ -4,6 +4,8 @@
 
 ### Added
 
+- **In-game** — Track observed teammate hits and enemy damage by chapter. Keep lobby picks separate from combat slots unless RSMM identifies their owner. Buddy omits player names and account IDs from these observations.
+
 - **In-game** — Record map reveals and interactions separately from choice events. On supported builds, advanced telemetry also samples marker activity for the full map and minimap. These readings stay off the overlay.
 
 ### Changed
