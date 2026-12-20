@@ -31,7 +31,9 @@ impl App {
             .unwrap_or(total);
         paper(ui.ctx()).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let label = if saved.is_none() && text(row, "grant_history") == "resumed" {
+                let label = if row.contains_key("peer_partial") && row.contains_key("epoch") {
+                    "Chapter damage"
+                } else if saved.is_none() && text(row, "grant_history") == "resumed" {
                     "Since resume"
                 } else {
                     "Damage"
@@ -129,7 +131,7 @@ impl App {
         let lengths = groups.each_ref().map(Vec::len);
         let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2. - 30.;
         let columns = grid_columns(width);
-        let id = ui.id().with(("inspect", self.player));
+        let id = ui.id().with(("inspect", &self.player));
         let mut focus = ui.data(|d| d.get_temp::<(usize, usize)>(id));
         if input.inspect != [0, 0] {
             focus = navigate(focus, lengths, columns, input.inspect);

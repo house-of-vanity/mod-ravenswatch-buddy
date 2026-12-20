@@ -1,3 +1,4 @@
+local party = require "party"
 local R = require "rsmm"
 local inventory_owner = require "inventory_owner"
 local observers = require "observers"
@@ -47,7 +48,7 @@ local game_values = {
 
 local scene_values = {
     "hero_count", "deathdoor_hero_count", "perma_death_hero_count",
-    "dream_shard_costs_modifier", "game_session_size", "is_session_host",
+    "dream_shard_costs_modifier", "game_session_size", "is_session_host", "is_connected_to_session", "ally_death_door",
     "hero_death_door", "hero_permadeath", "current_map_id", "random_seed",
     "is_in_boss_fighting", "is_in_overtime", "is_in_safe_zone", "current_hourglass_time",
 }
@@ -78,7 +79,7 @@ for _, slot in ipairs({"basic", "primary", "secondary", "defensive", "trait", "u
         tracked_stats[#tracked_stats + 1] = family .. "_" .. slot
     end
 end
-local stats = {}
+local stats, stats_hero = {}, nil
 local counters = {"reroll_count", "current_dream_shards_count"}
 function M.refresh_records()
     for _, name in ipairs(game_values) do R.game.get(name) end
@@ -92,7 +93,9 @@ function M.refresh_records()
     if R.game.get("is_in_defeat_sequence") == 1 then results.signal("defeat") end
     stats = {}
     run_modifiers = nil
-    if R.run.playing() and R.entity.hero() then
+    party.refresh()
+    stats_hero = R.run.playing() and party.hero()
+    if stats_hero then
         run_modifiers = modifiers.read()
         for _, name in ipairs(tracked_stats) do
             if not R.stat.keys or R.stat.keys[name] then
@@ -132,7 +135,7 @@ local function balance(name, read, limit, detached, checks)
 end
 
 function M.rerolls()
-    local hero = R.entity.hero()
+    local hero = party.hero()
     if not hero then return nil end
     local owner, checks = inventory_owner.current(hero)
     if owner == hero and not R.hp.max() then return nil end
@@ -147,9 +150,10 @@ function M.sample()
     end
     saw_menu = false
     if R.run.playing() ~= true or R.game.cached("is_in_loading_screen") == 1 then return nil end
-    local hero = R.entity.hero()
+    local hero = party.hero()
     if not hero then return nil end
 
+    if party.size() and stats_hero ~= hero then return nil end
     local owner, checks = inventory_owner.current(hero)
     local totals = inventory_available and registrations[owner]
     local detached = owner ~= hero
@@ -197,6 +201,7 @@ function M.sample()
     row.max_health, row.cooldown_reduction_primary, row.cooldown_reduction_secondary = nil, nil, nil
     scene(row)
     combat.attach(row, damage)
+    party.attach(row)
     return row
 end
 

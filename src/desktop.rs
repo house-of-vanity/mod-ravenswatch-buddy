@@ -349,7 +349,7 @@ struct App {
     selected: Option<(String, u64)>,
     challenge_focus: Option<Instant>,
     cursor: u64,
-    player: usize,
+    player: Option<review::Member>,
     search: String,
     starred: bool,
     scroll: bool,
@@ -403,7 +403,7 @@ impl App {
             selected: None,
             challenge_focus: None,
             cursor: 0,
-            player: 0,
+            player: None,
             search: String::new(),
             starred: false,
             scroll: false,
@@ -431,7 +431,7 @@ impl App {
         }
         self.connection = Connection::new(src.host.is_some());
         self.toast = None;
-        self.player = 0;
+        self.player = None;
         self.follow = true;
         self.cursor = 0;
         self.address = if let Some(host) = &src.host {
@@ -482,7 +482,7 @@ impl App {
         self.selected = Some((run.id.clone(), run.offset));
         self.cursor = run.end();
         self.follow = true;
-        self.player = 0;
+        self.player = None;
         self.scroll = true;
     }
     fn matches(&self, r: &Run) -> bool {

@@ -4,6 +4,10 @@
 
 ### Added
 
+- **CLI** — Compare host and guest telemetry with `party <recording>`. The report shows observed co-op signals without player names, account IDs or file paths.
+- **Desktop** — Switch between your hero and observed allies in Run History. Review each ally’s damage at the selected moment and distinguish shared feather use from a revival.
+- **In-game** — Show observed ally damage for the current chapter only while the map is open. Keep party-wide Death’s Door alerts visible during combat.
+- **In-game** — Track observed teammate hits and enemy damage by chapter. Record co-op display names and lobby picks locally without account IDs. Only link them to combat slots when RSMM identifies their owner.
 - **In-game** — Record map reveals and interactions separately from choice events. On supported builds, advanced telemetry also samples marker activity for the full map and minimap. These readings stay off the overlay.
 
 ### Changed
@@ -17,6 +21,9 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Ignore unattributed Sandman spending when scoring Golden Egg in co-op, even when only one hero has spawned.
+- **In-game** — Keep overlapping co-op interactions separate so another player’s request or cancellation cannot replace your pending reward context.
+- **Desktop + In-game** — Keep solo checkpoints, restore markers, pickup recovery and reroll assumptions out of co-op. Party menus no longer pause the estimated clock when the game clock is missing.
 - **Desktop** — Forgetting a server clears its local cache and removes it from All Devices. Combine artwork from available libraries so older caches cannot hide difficulty and modifier icons.
 - **Desktop** — Show partial SSH refreshes and their limits while keeping reachable hosts online. Report malformed recordings and keep a readable live copy available when its archive is corrupt.
 - **Desktop + In-game** — Check the telemetry version and event window before using live data. Preserve older recordings and report unknown item grants even when the collector cannot name them.

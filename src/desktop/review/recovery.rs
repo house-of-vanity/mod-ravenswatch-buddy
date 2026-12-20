@@ -14,7 +14,7 @@ impl Build {
     pub fn update(&mut self, row: &mut Row) {
         if num(row, "hero_count") != Some(1)
             || num(row, "game_session_size") != Some(1)
-            || row.contains_key("party_rows")
+            || crate::coach::party(row)
             || row.contains_key("hero_unresolved")
         {
             *self = Self::default();

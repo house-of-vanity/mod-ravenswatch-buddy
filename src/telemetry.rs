@@ -42,6 +42,9 @@ pub fn diagnostics(path: &Path, now: f64) -> io::Result<String> {
             "\nBuddy protocol     {version}\nGame build         {}",
             game_build(path).unwrap_or("unavailable")
         ));
+        if let Some(state) = crate::party::report::status(row) {
+            result.push_str(&format!("\nCo-op              {state}"));
+        }
         if row.get("catalog_miss") == Some(&Value::Bool(true)) {
             result.push_str("\nUnknown magical object. Check for an updated item catalog.");
         }

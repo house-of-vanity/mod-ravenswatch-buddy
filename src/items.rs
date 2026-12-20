@@ -279,6 +279,7 @@ struct Build<'a> {
 }
 pub(crate) fn keyed_offers(row: &Row, fewer_choices: bool) -> Vec<String> {
     if row.get("keyed_chest_inferred").and_then(|v| v.as_bool()) != Some(true)
+        || crate::coach::party(row)
         || row.get("hero_count").and_then(|v| v.as_f64()) != Some(1.)
         || row
             .get("game_session_size")

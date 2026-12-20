@@ -177,7 +177,8 @@ impl Checkpoint {
     // Older recordings label the whole resumed chapter as partial. Only
     // reconstruct its opening fields when explicitly given a matching save.
     pub fn matches_opening(&self, row: &Row) -> bool {
-        row.get("grant_totals").and_then(Value::as_str) == Some("")
+        !crate::coach::party(row)
+            && row.get("grant_totals").and_then(Value::as_str) == Some("")
             && !row.contains_key("item_registrations")
             && row.get("chapter").and_then(Value::as_u64) == Some(self.chapter.into())
             && row.get("level").and_then(Value::as_u64) == Some(self.level.into())
@@ -192,7 +193,8 @@ impl Checkpoint {
     }
 
     pub(crate) fn matches_resume(&self, row: &Row) -> bool {
-        row.get("grant_history").and_then(Value::as_str) == Some("resumed")
+        !crate::coach::party(row)
+            && row.get("grant_history").and_then(Value::as_str) == Some("resumed")
             && row.get("resume_chapter").and_then(Value::as_u64) == Some(self.chapter.into())
             && row.get("resume_level").and_then(Value::as_u64) == Some(self.level.into())
             && self.matches_shards(row.get("resume_shards"))
@@ -354,6 +356,15 @@ pub(crate) mod tests {
         .as_object()
         .unwrap()
         .clone()
+    }
+
+    #[test]
+    fn party_cannot_inherit_a_matching_solo_checkpoint() {
+        let checkpoint = Checkpoint::parse(&profile()).unwrap();
+        let mut row = resumed();
+        row.insert("reported_players".into(), 2.into());
+        assert!(!checkpoint.attach(&mut row));
+        assert!(!row.contains_key("checkpoint_items"));
     }
 
     #[test]

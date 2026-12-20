@@ -748,31 +748,47 @@ impl App {
             paper(ui.ctx()).show(ui, |ui| self.timeline(ui, r, input));
         }
         let frame = r.at(self.cursor);
-        if frame.party.len() > 1 {
+        let local = &frame.party[0];
+        let mut selected = frame.selected(self.player.as_ref());
+        if let Some(size) = crate::party::size(local)
+            .or_else(|| (frame.party.len() > 1).then_some(frame.party.len()))
+        {
             if input.player {
-                self.player = (self.player + 1) % frame.party.len();
+                selected = (selected + 1) % frame.party.len();
             }
             ui.horizontal_wrapped(|ui| {
-                for (i, p) in frame.party.iter().enumerate() {
-                    ui.selectable_value(&mut self.player, i, hero(p));
-                }
-                ui.label(small(match self.controls.device {
-                    super::input::Device::PlayStation | super::input::Device::DualSense => {
-                        "Share · switch"
+                ui.label(title(format!("Party of {size}"), 16.).color(GOLD));
+                if frame.party.len() > 1 {
+                    for (i, p) in frame.party.iter().enumerate() {
+                        let label = if i == 0 {
+                            format!("You · {}", hero(p))
+                        } else {
+                            hero(p).to_owned()
+                        };
+                        ui.selectable_value(&mut selected, i, title(label, 16.));
                     }
-                    super::input::Device::Switch => "− · switch",
-                    super::input::Device::Xbox => "View · switch",
-                    _ => "P · switch",
-                }));
+                    ui.label(small(match self.controls.device {
+                        super::input::Device::PlayStation | super::input::Device::DualSense => {
+                            "Share · switch"
+                        }
+                        super::input::Device::Switch => "− · switch",
+                        super::input::Device::Xbox => "View · switch",
+                        _ => "P · switch",
+                    }));
+                }
+                if let Some(picks) = crate::party::picks(local)
+                    && (1..size).any(|i| crate::party::matched_pick(local, i).is_none())
+                {
+                    ui.label(small(format!("Lobby picks · {}", picks.join(" / "))));
+                }
+                if let Some(down @ 1..) = crate::party::down(local) {
+                    ui.label(small(format!("Death’s Door · {down}")).color(RED));
+                }
             });
-        } else {
-            self.player = 0;
         }
-        let Some(row) = frame.row(self.player) else {
-            self.player = 0;
-            return;
-        };
-        let scroll_id = (&r.id, r.offset, self.player);
+        self.player = frame.member(selected);
+        let row = &frame.party[selected];
+        let scroll_id = (&r.id, r.offset, selected);
         let area = ui.available_rect_before_wrap();
         let sidebar = chronicle_rect(area, saved);
         let side = sidebar.is_some();
@@ -806,7 +822,7 @@ impl App {
                         ui.label("Safety copy of your profile before a restore. No saved chapter.");
                         return;
                     }
-                    if self.player == 0 {
+                    if selected == 0 {
                         stats::show(ui, row);
                         if !frame.offers.is_empty() {
                             paper(ui.ctx()).show(ui, |ui| {
@@ -820,17 +836,26 @@ impl App {
                                 }
                             });
                         }
-                    } else if row.get("peer_partial").is_some() {
-                        ui.label(small(
-                            "Party observation · only damage visible to this client is available",
-                        ));
-                        self.damage(ui, row);
-                        return;
+                    } else if row.contains_key("peer_partial") {
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(small("Observed on this device"));
+                            if let Some(hits) = num(row,"enemy_hits") {
+                                ui.label(title(format!("{hits} hits"),16.).color(ICE));
+                            }
+                            if let Some(kills) = num(row,"enemy_kills") {
+                                ui.label(title(format!("{kills} kills"),16.).color(MINT));
+                            }
+                        });
+                        if combat::damage_totals(row).observed < 1. {
+                            ui.label(small("No confirmed enemy damage yet"));
+                        }
                     } else {
                         stats::show(ui, row);
                     }
                     self.damage(ui, row);
-                    self.build(ui, row, input);
+                    if !row.contains_key("peer_partial") {
+                        self.build(ui, row, input);
+                    }
                     if !side && !saved { self.events(ui, r, input, false); }
             };
             ScrollArea::vertical()
@@ -842,7 +867,15 @@ impl App {
 
     fn events(&mut self, ui: &mut Ui, r: &Run, input: &Input, sidebar: bool) {
         paper(ui.ctx()).show(ui, |ui| {
-            section(ui, "Chronicle", Some(r.marks.len()));
+            section(
+                ui,
+                if self.player.is_some() {
+                    "Your Chronicle"
+                } else {
+                    "Chronicle"
+                },
+                Some(r.marks.len()),
+            );
             let index = r.marks.partition_point(|m| m.ms <= self.cursor);
             let id = ui.id().with(("chronicle", &r.id, r.offset));
             let selection = (index, sidebar, ui.available_height().round() as i32);

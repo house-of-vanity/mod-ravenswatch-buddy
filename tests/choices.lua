@@ -407,3 +407,54 @@ timers.publish()
 assert(row.choice_1_removal_dispatcher_match == true and row.choice_2_removal_dispatcher_match == false)
 assert(row.choice_3_removal_dispatcher_match == nil and not row.choice_1_dispatcher)
 assert(row.grant_history == "removal")
+
+-- Co-op: another character can gain an item while our talent menu is open.
+handlers["run:start"]()
+local coop = {hero_count=2,game_session_size=2,current_chapter=0}
+R.game = {cached=function(k) return coop[k] end}
+local local_controller = 2
+R.entity.hero = function(opts)
+    if opts and opts.local_only then return local_controller end
+    return 7
+end
+R.talent.owned = function() return 1 end
+R.talent.controllers = function()
+    return {{held=true,name="Virtuoso",tier=1},
+        {ptr=101,name="First"},{ptr=102,name="Second"}}
+end
+package.loaded.collector.sample = function()
+    return {hero_count=coop.hero_count,game_session_size=2,chapter=0,skill_menu=1,rerolls=3}
+end
+timers[2]()
+handlers["ui:open"]({class="SelectionMenu",flow="talent"})
+observe_tier(nil, 101, 0)
+observe_tier(nil, 102, 1)
+timers.publish()
+assert(row.offer_1=="First" and row.offer_2=="Second")
+local serial = row.selection_serial
+grant(nil, 7, 555, 3, 0)
+observe_tier(nil, 201, 2)
+handlers.sandman_buy({article_name="Damage_Power",article_price=100})
+timers.publish()
+assert(row.selection_serial==serial and row.offer_1=="First" and row.offer_2=="Second")
+assert(row.grant_calls==0 and not row.shop_last_article)
+local_controller = nil
+grant(nil, 7, 555, 3, 0)
+observe_tier(nil, 101, 2)
+local_controller = 2
+timers.publish()
+assert(row.grant_calls==0 and row.offer_tier_1==0)
+handlers["ui:close"]({class="SelectionMenu"})
+grant(nil, 2, 555, 1, 0)
+timers.publish()
+assert(row.grant_totals=="TestItem=1" and not row.offer_1)
+-- A single spawned hero does not prove a solo session.
+coop.hero_count=1
+handlers["ui:open"]({class="SandmanMenu"})
+handlers.sandman_buy({article_name="Damage_Attack",article_price=150})
+timers.publish()
+assert(not row.observed_shop_spent)
+package.loaded.collector.sample = function() return {chapter=0,hero_count=1,game_session_size=1} end
+handlers.sandman_buy({article_name="Damage_Attack",article_price=150})
+timers.publish()
+assert(not row.observed_shop_spent)

@@ -17,6 +17,7 @@ mod items;
 mod library;
 mod melodies;
 mod modifiers;
+mod party;
 mod screens;
 mod steam;
 mod telemetry;
@@ -141,6 +142,8 @@ enum Command {
         #[arg(long)]
         checkpoint: Option<PathBuf>,
     },
+    /// Summarize co-op signals without player names or account IDs.
+    Party { input: PathBuf },
     /// Compare offers and estimated shop prices with recorded outcomes.
     Audit { input: PathBuf },
     /// Audit local recording files or directories, emitting one JSON report per file.
@@ -464,6 +467,9 @@ fn run() -> Result<()> {
                 .transpose()?
                 .as_ref(),
         )?,
+        Command::Party { input } => {
+            party::report::run(library::reader(&input)?, io::stdout().lock())?
+        }
         Command::Audit { input } => audit::run(library::reader(&input)?, io::stdout().lock())?,
         Command::Regression {
             inputs,

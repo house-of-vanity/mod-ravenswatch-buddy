@@ -78,6 +78,10 @@ static HEROES: LazyLock<Vec<Hero>> = LazyLock::new(|| {
         .collect()
 });
 
+pub(crate) fn known(name: &str) -> bool {
+    HEROES.iter().any(|h| h.name == name)
+}
+
 fn key(raw: &str) -> String {
     let raw = raw.strip_prefix("Skill_").unwrap_or(raw);
     let compact: String = raw.chars().filter(char::is_ascii_alphanumeric).collect();
@@ -341,15 +345,13 @@ pub fn attach_rank(row: &mut Row, ranks: &crate::inventory::Ranks) {
 
 fn partner_present(row: &Row, name: &str) -> bool {
     let Some(rows) = row.get("party_rows").and_then(Value::as_array) else {
-        return false;
+        // A lobby request alone can be stale. Require a live, identified combat slot.
+        return (1..=3).any(|i| crate::party::matched_pick(row, i) == Some(name));
     };
-    (2..=4).contains(&rows.len())
-        && ["game_session_size", "hero_count"].iter().all(|k| {
-            row.get(*k)
-                .is_none_or(|v| v.as_u64() == Some(rows.len() as u64))
-        })
+    crate::party::compatible(row, rows.len())
         && rows.iter().skip(1).filter_map(Value::as_object).any(|p| {
-            !p.contains_key("transformed_hero")
+            !p.contains_key("peer_partial")
+                && !p.contains_key("transformed_hero")
                 && !p.contains_key("hero_binding_lost")
                 && identify(p).is_some_and(|h| h.name == name)
         })
@@ -1179,6 +1181,31 @@ mod tests {
         row["party_rows"][1]["transformed_hero"] = json!("Romeo");
         assert!(locked(&row));
     }
+    #[test]
+    fn live_partner_requires_corroboration_and_the_right_local_hero() {
+        let mut v = json!({"hero_name":"Juliet","hero_rank":6,"hero_count":2,
+            "local_confirmed":true,"game_session_size":2,"roster_status":"matched",
+            "lobby_self":"Juliet","lobby_allies":"Romeo","party_1_slot":2,"party_1_pick":"Romeo"});
+        let eligible =
+            |r: &Value| restriction(r.as_object().unwrap(), "PassiveBonusObject").is_none();
+        assert!(eligible(&v));
+        for (k, bad) in [
+            ("roster_status", json!("lobby")),
+            ("reported_players", json!(3)),
+            ("is_connected_to_session", json!(0)),
+            ("party_1_pick", json!("Merlin")),
+            ("party_2_slot", json!(2)),
+            ("local_confirmed", json!(false)),
+            ("lobby_self", json!("Romeo")),
+            ("hero_binding_lost", json!(true)),
+        ] {
+            let backup = v.clone();
+            v[k] = bad;
+            assert!(!eligible(&v), "{k}");
+            v = backup;
+        }
+    }
+
     #[test]
     fn allied_healing_breaks_an_otherwise_equal_choice() {
         let mut v = json!({"hero_name":"Juliet","hero_rank":9,"offer_count":2,"offer_1":"SpecialHeal","offer_tier_1":0,"offer_2":"PowerMoreRange","offer_tier_2":0});

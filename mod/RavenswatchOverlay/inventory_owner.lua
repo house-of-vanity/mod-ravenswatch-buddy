@@ -1,3 +1,4 @@
+local party = require "party"
 -- Compare callback owners with the last local controller that supplied a
 -- talent roster. Never dereference a remembered address or publish it.
 local R = require "rsmm"
@@ -11,7 +12,7 @@ end
 
 local function solo_chapter()
     local cached = R.game and R.game.cached
-    if not cached or (R.game.keys and not R.game.keys.game_session_size)
+    if party.size() or not cached or (R.game.keys and not R.game.keys.game_session_size)
         or not R.run.playing() or cached("hero_count") ~= 1
         or cached("game_session_size") ~= 1 or cached("is_in_loading_screen") ~= 0
         or cached("is_in_main_menu") ~= 0 then return end
@@ -44,7 +45,7 @@ function M.current(current)
 end
 
 function M.matches(controller)
-    return controller and controller ~= 0 and controller == M.current(R.entity.hero())
+    return controller and controller ~= 0 and controller == M.current(party.hero())
 end
 
 return M

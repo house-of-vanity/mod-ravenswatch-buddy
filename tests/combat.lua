@@ -63,10 +63,10 @@ R.damage.enable = function() error("unavailable") end
 package.loaded.combat = nil
 assert(require("combat").attach({}) == nil)
 handlers["run:start"]()
-hit{kind="dealt", slot=2, label="Ally", is_local=false, damage_kind="attack", amount=10, is_enemy=true}
+hit{kind="dealt", slot=2, label="Private tag", is_local=false, damage_kind="attack", amount=10, is_enemy=true}
 hit{kind="dealt", slot=2, label="Ally", is_local=false, damage_kind="attack", amount=6, is_enemy=false}
 row=sample()
-assert(row.party_1_label=="Ally" and row.party_1_enemy_damage_attack==10)
+assert(row.party_1_label=="Ally 1" and row.party_1_slot==2 and row.party_1_enemy_damage_attack==10)
 assert(row.party_1_dealt_attack==16 and not row.dealt_attack and not row.party_2_label)
 handlers["run:end"]()
 handlers["run:start"]()
@@ -124,6 +124,29 @@ handlers["run:end"]()
 result = {}
 combat.result(result)
 assert(result.final_enemy_kills_power == 1 and result.final_dealt_power == 9)
-assert(result.final_damage_taken == 25 and not result.final_party_1_enemy_damage_power)
+assert(result.final_damage_taken == 25 and result.final_party_1_enemy_damage_power == 6 and result.final_party_1_enemy_kills==1)
 handlers["run:start"]()
 assert(not sample().damage_taken and not sample().discarded_hits and not sample().enemy_kills_power)
+
+-- Rank and guessed names never identify a combat slot.
+local function ally(slot, amount)
+    hit{kind="dealt", slot=slot, label="Hidden", is_local=false, damage_kind="dash",
+        amount=amount, is_enemy=true}
+end
+for _, slot in ipairs({0, 5, 1.5, -1}) do ally(slot, 90) end
+assert(not sample().party_1_slot)
+ally(4, 8)
+ally(2, 20)
+ally(4, 3)
+ally(3, 10)
+ally(1, 91)
+row = sample()
+assert(row.party_1_slot == 4 and row.party_1_enemy_damage_dash == 11)
+assert(row.party_1_enemy_hits == 2 and row.party_2_enemy_damage_dash == 20)
+assert(not row.party_4_slot and not row.recent_damage_dash)
+hit{kind="dealt", is_local=true, damage_kind="dash", amount=8, is_enemy=true}
+handlers["gameplay:MAP_GENERATION_DONE"]()
+ally(2, 7)
+row = sample()
+assert(row.party_1_slot == 2 and row.party_1_enemy_damage_dash == 7)
+assert(not row.party_2_slot and row.enemy_damage_dash == 8)

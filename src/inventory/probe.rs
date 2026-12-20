@@ -85,7 +85,7 @@ impl Probe {
             || row.contains_key("hero_binding_lost")
             || row.contains_key("transformed_hero")
             || row.contains_key("hero_unresolved")
-            || row.contains_key("party_rows")
+            || crate::coach::party(row)
             || row.get("hero_count").and_then(Value::as_u64) != Some(1)
             || row.get("game_session_size").and_then(Value::as_u64) != Some(1)
         {

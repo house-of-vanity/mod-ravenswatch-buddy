@@ -1,3 +1,4 @@
+local party = require "party"
 -- Analytics can repeat per chapter. Keep the latest report, never add reports.
 local R = require "rsmm"
 local M = {}
@@ -28,13 +29,14 @@ local function float(bits)
 end
 
 local function reset()
+    party.reset()
     data, chapter, modifier, hero, template = {}, nil, nil, nil, nil
 end
 reset()
 R.on("run:start", reset)
 R.on("run_start", function(ev)
     local n = integer(ev.player_count, 4)
-    if n and n > 0 then data.reported_players = n end
+    if n and n > 0 then data.reported_players = n; party.report(n) end
 end)
 R.on("chapter_end", function(ev)
     chapter = {}
@@ -82,7 +84,7 @@ end)
 function M.refresh()
     hero, template = nil, nil
     if not (R.hero and R.hero.entity and R.run.playing()) then return end
-    local current = R.entity.hero()
+    local current = party.hero()
     if not current then return end
     local ok, name = pcall(R.hero.entity)
     if ok and type(name) == "string" then
@@ -95,7 +97,7 @@ function M.refresh()
 end
 
 function M.attach(row, terminal)
-    if not terminal and hero and hero == R.entity.hero() then row.hero_template = template end
+    if not terminal and hero and hero == party.hero() then row.hero_template = template end
     for k, v in pairs(data) do row[k] = v end
     if chapter then for k, v in pairs(chapter) do row[k] = v end end
     if modifier then for k, v in pairs(modifier) do row[k] = v end end

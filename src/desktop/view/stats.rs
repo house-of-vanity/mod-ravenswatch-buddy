@@ -41,6 +41,11 @@ fn values(row: &Row) -> Vec<(&'static str, String)> {
             "crit_damage" => format!("{:.0}%", 100. * (combat::BASE_CRIT_DAMAGE + n)),
             _ => format!("{n:.0}"),
         };
+        let label = if field == "revives" && crate::coach::party(row) {
+            "Shared feathers"
+        } else {
+            label
+        };
         list.push((label, value));
     }
     list

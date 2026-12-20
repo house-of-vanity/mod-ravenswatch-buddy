@@ -107,8 +107,13 @@ impl Renderer {
             let x = width - INSET - self.heading().measure(value, 13.).ceil() as u32;
             self.heading()
                 .text(img, (INSET, y + 19), x - INSET - 6, 12.5, MUTED, label);
+            let color = if label == "Death’s Door" {
+                GOLD
+            } else {
+                MINT
+            };
             self.heading()
-                .text(img, (x, y + 19), width - x, 13., MINT, value);
+                .text(img, (x, y + 19), width - x, 13., color, value);
             y += ROW;
         }
     }

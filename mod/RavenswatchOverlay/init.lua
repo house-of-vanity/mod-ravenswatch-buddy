@@ -1,3 +1,4 @@
+local party = require "party"
 local protocol = require "protocol"
 local R = require "rsmm"
 local inventory_owner = require "inventory_owner"
@@ -81,8 +82,9 @@ local function reset(started)
     inventory.reset(started)
 end
 R.on("run:start", function() results.reset(); reset(true) end)
-R.on("run:end", function(ev) results.finish(ev); reset(false) end)
+R.on("run:end", function(ev) results.finish(ev); party.reset(); reset(false) end)
 R.on("gameplay:MAP_GENERATION_DONE", function()
+    party.clear()
     inventory_owner.reset()
     captured, by_controller, roster, last_count = nil, {}, nil, nil
     held, tiers = nil, nil
@@ -223,7 +225,7 @@ R.log("[buddy] choice listeners ready")
 
 local function refresh_held()
     if not R.run.playing() or not R.talent.owned or not R.talent.controllers then return end
-    local hero = R.entity.hero()
+    local hero = party.hero()
     -- Keep the confirmed controller lookup through a temporary solo actor swap.
     -- Only scan and publish the roster while that hero is current.
     if not hero or inventory_owner.current(hero) ~= hero then return end
@@ -299,7 +301,7 @@ R.schedule.every(publish_interval, function()
         for _, name in pairs(life_events) do snapshot[name] = life[name] or 0 end
         snapshot.pickup_requests = pickup_requests
         inventory.attach(snapshot, recent)
-        if captured and captured == R.entity.hero() then
+        if captured and captured == party.hero() then
             snapshot.hero_controllers = roster
             snapshot.held_talents = held
             snapshot.talent_tiers = tiers
