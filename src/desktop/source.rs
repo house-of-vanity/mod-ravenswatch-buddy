@@ -47,16 +47,39 @@ fn cached_bytes(dir: &Path) -> io::Result<u64> {
     Ok(total)
 }
 
-fn lock_cache(dir: &Path) -> Result<fs::File> {
+struct CacheLock(fs::File);
+
+impl Drop for CacheLock {
+    fn drop(&mut self) {
+        // Release immediately, even if another thread just spawned a child.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_cache(dir: &Path) -> Result<CacheLock> {
     fs::create_dir_all(dir)?;
+    #[cfg(not(windows))]
     let lock = fs::File::options()
         .write(true)
         .create(true)
         .truncate(false)
         .open(dir.join(".refresh.lock"))?;
+    // Windows refuses to rename a directory containing an open lock file.
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        let path = dir.canonicalize()?;
+        let key = blake3::hash(path.as_os_str().as_encoded_bytes());
+        fs::File::options()
+            .write(true)
+            .create_new(true)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(path.with_file_name(format!(".{key}.lock")))?
+    };
     lock.try_lock()
         .map_err(|error| format!("Cannot lock the remote library cache: {error}"))?;
-    Ok(lock)
+    Ok(CacheLock(lock))
 }
 
 #[cfg(windows)]
@@ -119,7 +142,7 @@ fn valid_path(path: &str) -> bool {
                 && (path.ends_with(".ob") || path.ends_with("/summary.json"))))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Servers(pub Vec<String>);
 
 impl Servers {
@@ -133,6 +156,50 @@ impl Servers {
             }
         }
         servers
+    }
+
+    pub fn forget(&mut self, root: &Path, host: &str, active: &Source) -> Result<()> {
+        if !valid_host(host)
+            || !self.0.iter().any(|entry| entry == host)
+            || active.host.as_deref() == Some(host)
+        {
+            return Err("Select another library before forgetting this server".into());
+        }
+        let remote = root.join("remote");
+        let dir = remote.join(host);
+        if remote.is_symlink() || dir.is_symlink() {
+            return Err("Cannot remove a linked cache directory".into());
+        }
+        if dir.try_exists()? {
+            let path = dir.canonicalize()?;
+            if !dir.is_dir()
+                || path.parent() != Some(remote.canonicalize()?.as_path())
+                || active
+                    .root
+                    .canonicalize()
+                    .is_ok_and(|p| p.starts_with(&path))
+                || self.0.iter().any(|other| {
+                    other != host && remote.join(other).canonicalize().is_ok_and(|p| p == path)
+                })
+            {
+                return Err("Cache directory is shared or in use".into());
+            }
+            // A previous library worker may still be finishing an SSH refresh.
+            let lock = lock_cache(&dir)?;
+            let retired = remote.join(format!(".forget-{}", std::process::id()));
+            if retired.try_exists()? {
+                return Err("A previous cache cleanup is incomplete".into());
+            }
+            fs::rename(&dir, &retired)?;
+            drop(lock);
+            if let Err(e) = fs::remove_dir_all(&retired) {
+                fs::rename(&retired, &dir)?;
+                return Err(e.into());
+            }
+        }
+        self.0.retain(|entry| entry != host);
+        library::atomic(&root.join("desktop-servers"), self.0.join("\n").as_bytes())?;
+        Ok(())
     }
 
     pub fn add(&mut self, host: &str) {
@@ -278,6 +345,7 @@ impl Source {
             return Ok(root);
         }
         let base = format!("game=$(\n{}) && cd \"$game\" && ", crate::steam::DISCOVER);
+        let _lock = lock_cache(&self.root)?;
         let raw = Self::ssh(
             host,
             &format!("{base}cat asset_map.json"),
@@ -310,7 +378,7 @@ impl Source {
         if files.is_empty() {
             return Err("No compatible game art".into());
         }
-        let _lock = lock_cache(&root)?;
+        fs::create_dir_all(&root)?;
         let cache = root.join("DarkTalesResources/_Cooking");
         let mut remaining = MAX_ART_CACHE_BYTES.saturating_sub(cached_bytes(&cache)?);
         let missing: Vec<_> = files
@@ -396,6 +464,7 @@ impl Source {
         let Some(host) = &self.host else {
             return Ok(SyncReport::default());
         };
+        let _lock = lock_cache(&self.root)?;
         let fetch = |script: &str, limit: u64| {
             Self::ssh(
                 host,
@@ -417,7 +486,6 @@ impl Source {
         list: &[u8],
         fetch: impl Fn(&str, u64) -> Result<Vec<u8>>,
     ) -> Result<SyncReport> {
-        let _lock = lock_cache(&self.root)?;
         let mut report = SyncReport::default();
         let mut attempts = 0;
         let mut remaining = MAX_SYNC_BYTES;
@@ -513,11 +581,18 @@ pub fn caches(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(remote) else {
         return Vec::new();
     };
+    // With no saved list, CLI-only libraries still discover their downloaded hosts.
+    let saved = fs::read_to_string(root.join("desktop-servers")).ok();
     let mut caches: Vec<_> = entries
         .flatten()
         .filter(|e| {
             e.file_type().is_ok_and(|ty| ty.is_dir())
-                && e.file_name().to_str().is_some_and(valid_host)
+                && e.file_name().to_str().is_some_and(|host| {
+                    valid_host(host)
+                        && saved
+                            .as_ref()
+                            .is_none_or(|list| list.lines().any(|h| h == host))
+                })
         })
         .map(|e| e.path())
         .collect();
@@ -644,6 +719,67 @@ mod tests {
         assert!(!valid_path("recordings/a'file.jsonl"));
         assert!(valid_path("checkpoints/save-12/Profile_1.ob"));
         assert!(valid_path("recordings/recovered-test.pauses.json"));
+    }
+
+    #[test]
+    fn forgetting_removes_only_the_selected_cache_and_excludes_stale_hosts() {
+        let tmp = library::tests::Temp::new();
+        let root = &tmp.0;
+        let active = Source {
+            root: root.clone(),
+            host: None,
+            local: false,
+            all_devices: true,
+        };
+        let remote = root.join("remote");
+        let dir = remote.join("old");
+        let mut servers = Servers(vec!["old".into(), "other".into(), "empty".into()]);
+        for host in ["old", "other", "stale"] {
+            for file in [
+                "recordings/test.jsonl",
+                "checkpoints/test.ob",
+                ".art/asset_map.json",
+                "favorites",
+            ] {
+                let path = remote.join(host).join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, b"keep").unwrap();
+            }
+        }
+        let lock = lock_cache(&dir).unwrap();
+        assert!(servers.forget(root, "old", &active).is_err());
+        drop(lock);
+        assert!(
+            servers
+                .forget(
+                    root,
+                    "old",
+                    &Source {
+                        host: Some("old".into()),
+                        ..active.clone()
+                    }
+                )
+                .is_err()
+        );
+        assert!(servers.forget(root, "../other", &active).is_err());
+        assert!(dir.join("favorites").is_file());
+        servers.forget(root, "old", &active).unwrap();
+        servers.forget(root, "empty", &active).unwrap();
+        assert!(!dir.exists());
+        assert_eq!(
+            fs::read_to_string(root.join("desktop-servers")).unwrap(),
+            "other"
+        );
+        assert_eq!(caches(root), [remote.join("other")]);
+        assert!(remote.join("other/favorites").is_file());
+        assert!(remote.join("stale/recordings/test.jsonl").is_file());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(remote.join("other"), &dir).unwrap();
+            servers.add("old");
+            assert!(servers.forget(root, "old", &active).is_err());
+            assert!(remote.join("other/favorites").is_file());
+        }
     }
 
     #[test]

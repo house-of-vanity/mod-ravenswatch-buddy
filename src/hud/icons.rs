@@ -8,6 +8,8 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Icons {
     paths: HashMap<String, (PathBuf, Option<Round>)>,
+    #[cfg(feature = "desktop")]
+    alternatives: HashMap<String, Vec<PathBuf>>,
     bonus: Option<RgbaImage>,
     astral: Option<RgbaImage>,
     cache: HashMap<String, Option<RgbaImage>>,
@@ -72,6 +74,32 @@ impl Icons {
         })
     }
 
+    #[cfg(feature = "desktop")]
+    pub fn combined(games: impl Iterator<Item = PathBuf>) -> Self {
+        let mut sources = games.filter_map(|game| Self::load(&game).ok());
+        let mut icons = sources.next().unwrap_or_default();
+        for other in sources {
+            icons.bonus = icons.bonus.or(other.bonus);
+            icons.astral = icons.astral.or(other.astral);
+            for (key, (path, round)) in other.paths {
+                use std::collections::hash_map::Entry;
+                match icons.paths.entry(key) {
+                    Entry::Vacant(slot) => {
+                        slot.insert((path, round));
+                    }
+                    Entry::Occupied(slot) => {
+                        icons
+                            .alternatives
+                            .entry(slot.key().clone())
+                            .or_default()
+                            .push(path);
+                    }
+                }
+            }
+        }
+        icons
+    }
+
     pub fn get(&mut self, hero: &str, title: &str) -> Option<(&RgbaImage, bool)> {
         let label = icon_name(title);
         let mut key = format!("{hero}/{label}");
@@ -79,10 +107,15 @@ impl Icons {
             key = label.to_owned();
         }
         let (path, round) = self.paths.get(&key)?;
+        #[cfg(feature = "desktop")]
+        let alternatives = self.alternatives.get(&key);
         self.cache
             .entry(key)
             .or_insert_with(|| {
-                let art = load_texture(path)?;
+                let art = load_texture(path);
+                #[cfg(feature = "desktop")]
+                let art = art.or_else(|| alternatives?.iter().find_map(|p| load_texture(p)));
+                let art = art?;
                 let ring = match round {
                     Some(Round::Bonus) => self.bonus.as_ref(),
                     Some(Round::Astral) => self.astral.as_ref(),
@@ -208,6 +241,55 @@ pub(super) use frame::paint;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn combined_icons_survive_an_incomplete_or_corrupt_first_library() {
+        use std::fs;
+        let tmp = crate::library::tests::Temp::new();
+        let roots = ["invalid", "partial", "other"].map(|name| tmp.0.join(name));
+        let mut texture = vec![0u8; 1800];
+        texture[20..29].copy_from_slice(b"oCTexture");
+        for (offset, value) in [
+            (137, 40u32),
+            (141, 40),
+            (149, 5),
+            (153, 1600),
+            (157, 1600),
+            (1796, 0xaabb2222),
+        ] {
+            texture[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let map = serde_json::json!({
+            "Jd/a":"Ui/Common/Difficulty Icons/Icon_NewDifficulty_1.png.Texture.dxt",
+            "Jd/b":"Ui/Challenges/UI_Icon_Modifier_FastWalker.png.Texture.dxt"
+        });
+        for (i, root) in roots.iter().enumerate() {
+            let files = root.join("DarkTalesResources/_Cooking/Jd");
+            fs::create_dir_all(&files).unwrap();
+            let mut entries = map.clone();
+            if i == 1 {
+                entries.as_object_mut().unwrap().remove("Jd/b");
+                fs::write(files.join("a"), b"truncated").unwrap();
+            } else if i == 2 {
+                fs::write(files.join("a"), &texture).unwrap();
+                fs::write(files.join("b"), &texture).unwrap();
+            }
+            fs::write(
+                root.join("asset_map.json"),
+                if i == 0 {
+                    "{".into()
+                } else {
+                    entries.to_string()
+                },
+            )
+            .unwrap();
+        }
+        let mut icons = super::Icons::combined(roots.into_iter());
+        for id in ["Twilight", "DashLowCooldown"] {
+            assert!(icons.get("@Challenge", id).is_some());
+        }
+    }
+
     use super::*;
 
     #[test]
