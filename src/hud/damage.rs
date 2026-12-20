@@ -16,7 +16,6 @@ struct Source {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Breakdown {
-    label: &'static str,
     total: u64,
     sources: Vec<Source>,
 }
@@ -28,7 +27,6 @@ impl Breakdown {
 
     fn build(row: &Row, final_screen: bool, checkpoint_verified: bool) -> Option<Self> {
         let totals = combat::damage_totals(row);
-        let resumed = row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed");
         let saved = totals
             .saved
             .filter(|_| checkpoint_verified || totals.verified.is_some());
@@ -40,11 +38,6 @@ impl Breakdown {
         if !sum.is_finite() || (!final_screen && sum < 1.) {
             return None;
         }
-        let label = if resumed && saved.is_none() {
-            "Since resume"
-        } else {
-            "Run damage"
-        };
         let total = totals.verified.unwrap_or(sum) as u64;
         let mut sources = Vec::new();
         for (kind, session) in combat::KINDS
@@ -98,11 +91,7 @@ impl Breakdown {
         if !final_screen {
             sources.truncate(3);
         }
-        (!sources.is_empty()).then_some(Self {
-            label,
-            total,
-            sources,
-        })
+        (!sources.is_empty()).then_some(Self { total, sources })
     }
 
     fn visible(&self, panel: &Panel) -> &[Source] {
@@ -121,22 +110,52 @@ impl Breakdown {
 // Only the HUD retains the enriched gameplay row. Recordings keep the terminal marker separate.
 #[cfg(any(target_os = "linux", windows, test))]
 #[derive(Default)]
-pub(super) struct EndScreen(Option<Row>);
+pub(super) struct EndScreen {
+    last: Option<Row>,
+    light_feet: Option<(u64, u64)>,
+}
 
 #[cfg(any(target_os = "linux", windows, test))]
 impl EndScreen {
+    // A discarded form can report neutral stats while Light Feet remains active.
+    // Carry only the confirmed modifier, never transient bonuses or raw telemetry.
+    fn keep_light_feet(&mut self, row: &Row, panel: &mut Panel) {
+        let session = row
+            .get("combat_run")
+            .and_then(|v| v.as_u64())
+            .zip(row.get("chapter").and_then(|v| v.as_u64()));
+        if panel.hero != "Sun Wukong"
+            || session.is_none()
+            || crate::coach::party(row)
+            || !crate::modifiers::Modifiers::read(row).light_feet
+        {
+            self.light_feet = None;
+            return;
+        }
+        let dash = row.get("cooldown_reduction_dash").and_then(|v| v.as_f64());
+        if !row.contains_key("transformed_hero") && !row.contains_key("wukong_form") {
+            self.light_feet = session.filter(|_| dash == Some(0.2));
+        } else if self.light_feet == session
+            && matches!(dash, None | Some(1.0))
+            && panel.bonuses.len() < 2
+        {
+            panel.bonuses.push(("Dash cooldown".into(), "-80%".into()));
+        }
+    }
+
     pub(super) fn panel(&mut self, snapshot: crate::Snapshot) -> Option<Panel> {
         let mut panel = Panel::from(&snapshot)?;
         let crate::Snapshot::Fresh(row) = snapshot else {
             return None;
         };
         if !panel.banner {
+            self.keep_light_feet(&row, &mut panel);
             if row.contains_key("combat_run") {
-                self.0 = Some(row);
+                self.last = Some(row);
             }
         } else if let Some(run) = row.get("final_run") {
             let mut last = self
-                .0
+                .last
                 .as_ref()
                 .filter(|r| r.get("combat_run") == Some(run))
                 .cloned()
@@ -159,7 +178,7 @@ impl EndScreen {
             }
             panel.damage = Breakdown::build(&last, true, verified);
         } else {
-            self.0 = None;
+            *self = Self::default();
         }
         Some(panel)
     }
@@ -212,7 +231,7 @@ impl Renderer {
             face.text(img, (end - w, baseline), w, size, color, text);
         };
         self.heading()
-            .text(img, (left, y + 20), 122, 15., GOLD, d.label);
+            .text(img, (left, y + 20), 122, 15., GOLD, "Damage");
         align(
             img,
             self.heading(),
@@ -291,6 +310,32 @@ mod tests {
     use super::*;
     use crate::Snapshot;
     use serde_json::json;
+
+    #[test]
+    fn discarded_form_keeps_only_the_confirmed_light_feet_modifier() {
+        let mut hud = EndScreen::default();
+        let mut row = json!({"combat_run":1,"chapter":1,"hero_name":"Sun Wukong",
+            "game_session_size":1,"hero_count":1,"level":9,"run_modifiers":"DashLowCooldown|NoBossTimer",
+            "cooldown_reduction_dash":0.2,"crit_chance_secondary":0.4});
+        let mut stats = |v: &serde_json::Value| {
+            hud.panel(Snapshot::Fresh(v.as_object().unwrap().clone()))
+                .unwrap()
+                .bonuses
+        };
+        assert_eq!(stats(&row).len(), 2);
+        row["transformed_hero"] = json!("Kintaro");
+        row["crit_chance_secondary"] = json!(0);
+        row["cooldown_reduction_dash"] = json!(1);
+        assert_eq!(stats(&row), [("Dash cooldown".into(), "-80%".into())]);
+        row["cooldown_reduction_dash"] = json!(0.15);
+        assert_eq!(stats(&row)[0].1, "-85%");
+        row["cooldown_reduction_dash"] = json!(1);
+        row["chapter"] = json!(2);
+        assert!(stats(&row).is_empty());
+        row["chapter"] = json!(1);
+        row["run_modifiers"] = json!("NoBossTimer");
+        assert!(stats(&row).is_empty());
+    }
 
     #[test]
     fn solo_projectiles_keep_icons_without_restoring_a_stale_build() {
@@ -379,7 +424,7 @@ mod tests {
                 .damage
                 .is_none()
         );
-        assert!(hud.0.is_none());
+        assert!(hud.last.is_none());
     }
 
     #[test]
@@ -481,7 +526,7 @@ mod tests {
         assert_eq!((full.total, full.sources[0].tenths), (1000, 900));
         r.insert("damage".into(), json!(100));
         let partial = Breakdown::read(&r).unwrap();
-        assert_eq!((partial.label, partial.total), ("Since resume", 100));
+        assert_eq!(partial.total, 100);
         r.remove("dealt_attack");
         assert!(Breakdown::read(&r).is_none());
     }

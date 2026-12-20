@@ -70,6 +70,12 @@ impl Transfiguration {
                 });
             if self.owner.is_none() {
                 self.inventory = None;
+            } else if row.get("wukong_form") == Some(&Value::Bool(true))
+                && !crate::coach::party(row)
+                && let Some(form) = template_form(row)
+            {
+                // The collector verified Wukong's roster independently of the actor.
+                row.insert("transformed_hero".into(), form.into());
             }
             return;
         }
@@ -202,6 +208,35 @@ mod tests {
             "held_talents":"Skill Controller Ultimate Power 2","grant_observer":true,
             "grant_history":"first_chapter","item_registrations_unknown":0,
             "grant_totals":"Damage_Attack=3|Damage_Power=2|Power_Up_Critical_Chance=1"})
+    }
+
+    #[test]
+    fn independent_roster_updates_during_a_form_and_stale_template_is_ignored() {
+        let mut tracker = Transfiguration::default();
+        let mut row = wukong();
+        row["hero_template"] = "Hero_Beowulf_Default_LowRes".into();
+        row["wukong_form"] = true.into();
+        row["held_talents"] =
+            "Skill Controller Ultimate Power 2 | Skill Controller Dash Sprint".into();
+        let active = sample(&mut tracker, row.clone(), 6);
+        assert_eq!(active["transformed_hero"], "Beowulf");
+        assert_eq!(active["held_talents"], row["held_talents"]);
+        row["wukong_form"] = false.into();
+        let returned = sample(&mut tracker, row.clone(), 6);
+        assert_eq!(returned["hero_name"], "Sun Wukong");
+        assert!(returned.get("transformed_hero").is_none());
+        row["wukong_form"] = true.into();
+        row["hero_template"] = "Hero_Merlin_Default".into();
+        assert_eq!(
+            sample(&mut tracker, row.clone(), 6)["transformed_hero"],
+            "Merlin"
+        );
+        row["held_talents"] = "".into();
+        assert!(
+            sample(&mut tracker, row, 6)
+                .get("transformed_hero")
+                .is_none()
+        );
     }
 
     #[test]

@@ -107,7 +107,8 @@ impl Checkpoint {
         // HeroScoreData's first field can stay at 5 across chapter transitions.
         let group = record(buf, "oCDtEntityCpntGroupLevelPersistentData")?;
         let level = word(group.get(17..)?)?;
-        if !(1..=10).contains(&level)
+        // Group levels can exceed 10 before the final chapter.
+        if !(1..=u32::from(u8::MAX)).contains(&level)
             || word(group.get(25..)?)? != 0xaabb2222
             || !run.ends_with(score)
             || !buf.ends_with(&0xaabb2222u32.to_le_bytes())
@@ -375,14 +376,18 @@ pub(crate) mod tests {
                 .unwrap()
                 .len()
             + 17;
-        b[offset..offset + 4].copy_from_slice(&8u32.to_le_bytes());
-        let checkpoint = Checkpoint::parse(&b).unwrap();
-        let mut row = resumed();
-        assert!(!checkpoint.attach(&mut row));
-        row.insert("resume_level".into(), json!(8));
-        assert!(checkpoint.attach(&mut row));
-        b[offset..offset + 4].copy_from_slice(&0u32.to_le_bytes());
-        assert!(Checkpoint::parse(&b).is_none());
+        for level in [8u32, 11, 14] {
+            b[offset..offset + 4].copy_from_slice(&level.to_le_bytes());
+            let checkpoint = Checkpoint::parse(&b).unwrap();
+            let mut row = resumed();
+            assert!(!checkpoint.attach(&mut row));
+            row.insert("resume_level".into(), json!(level));
+            assert!(checkpoint.attach(&mut row));
+        }
+        for level in [0u32, 256, u32::MAX] {
+            b[offset..offset + 4].copy_from_slice(&level.to_le_bytes());
+            assert!(Checkpoint::parse(&b).is_none());
+        }
     }
 
     #[test]

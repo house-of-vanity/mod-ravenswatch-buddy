@@ -1,5 +1,6 @@
 local R = require "rsmm"
 local M = {}
+local inventory_owner = require "inventory_owner"
 local kinds = {attack=true, power=true, special=true, defense=true,
     trait=true, ultimate=true, dash=true, other=true}
 local counters, run = nil, 0
@@ -24,6 +25,7 @@ end
 
 local function observe(hit)
     if not counters or type(hit) ~= "table" or not positive(hit.amount) then return end
+    inventory_owner.hit(hit)
     local amount = hit.amount
     if hit.kind ~= "dealt" then
         -- Only the bookkeeping hook reports processed damage. Resolver
