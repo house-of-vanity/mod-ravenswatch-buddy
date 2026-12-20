@@ -1,15 +1,26 @@
 use eframe::egui::{self, Key};
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod sdl;
+#[cfg(windows)]
+mod xinput;
 #[cfg(target_os = "macos")]
 use macos::Controller;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use sdl::Controller;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
+use xinput::Controller;
 
 #[derive(Clone, Copy, PartialEq, Default)]
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(
+        dead_code,
+        reason = "XInput reports Xbox-style controls for every device"
+    )
+)]
 pub enum Device {
     #[default]
     Mouse,

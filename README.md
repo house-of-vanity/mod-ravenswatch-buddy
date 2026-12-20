@@ -59,6 +59,7 @@ The viewer can open existing libraries without the game or mod. New runs record 
 
 - In **Run History**, select a run and scrub the timeline or select a Chronicle event. Hover over a talent or item for details. A tilde marks an estimated duration.
 - With a controller, change tabs with the triggers, browse runs and events with the D-pad, inspect items with the left stick, and scroll the Chronicle with the right stick.
+- On Windows, the viewer supports Xbox and other XInput-compatible controllers.
 - To browse another device, select **Add server** and enter an SSH alias or `user@host` with working key authentication. Remote access is read-only. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer.
 
 ## Save and restore
