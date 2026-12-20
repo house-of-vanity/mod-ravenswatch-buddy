@@ -100,3 +100,10 @@ assert(not inventory.definition(123))
 n, def = 1, 234
 inventory.refresh()
 assert(inventory.definition(234) == id and not inventory.definition(123))
+
+inventory.reset(true)
+package.loaded.runtime_items.owner_resource = function() return "object", nil, 1, "catalog_miss" end
+grant(nil, 1, "New_Item", 1, 1)
+assert(snapshot().catalog_miss and snapshot().grant_totals == "")
+inventory.reset(true)
+assert(not snapshot().catalog_miss)

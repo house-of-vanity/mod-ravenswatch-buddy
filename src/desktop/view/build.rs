@@ -160,7 +160,10 @@ impl App {
                         Some(entries.iter().map(|e| e.count as usize).sum()),
                     );
                     if group == 1
-                        && let Some(warning) = crate::grants::catalog_warning(row)
+                        && let Some(warning) = crate::grants::catalog_warning(row).or_else(|| {
+                            (text(row, "game_build") == "unverified")
+                                .then_some("Game build unverified")
+                        })
                     {
                         ui.label(small(warning));
                     }

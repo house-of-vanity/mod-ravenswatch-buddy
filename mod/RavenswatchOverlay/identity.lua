@@ -47,6 +47,7 @@ function M.resource(def, known)
         local stem = text:match("([%w_]+)%.entity%.ot$") or text
         local id = known[stem:lower()]
         if id then return id, "resource+" .. off end
+        if off == 0x28 and text:match("[%w_]+%.entity%.ot$") then return nil, "catalog_miss" end
     end
 end
 

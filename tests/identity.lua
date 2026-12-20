@@ -33,3 +33,9 @@ R.interact.name = function() return "apple", 40, {{text="apple"}} end
 check(nil,nil)
 R.interact.name = function() return "apple", 40, {{text="apple", via="EntitySettings"}} end
 check("Apple","resource+40")
+
+local label = "items/Unknown.entity.ot"
+R.interact.name = function() return label, 40, {{text=label, via="EntitySettings"}} end
+check(nil,"catalog_miss")
+R.interact.name = function() return label, 40, {{text=label}} end
+check(nil,nil)

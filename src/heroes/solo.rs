@@ -121,21 +121,13 @@ impl Solo {
 // The rolling event buffer repeats. Only newer confirmations can replace
 // the damage icon, and no inferred talents enter the build used for scoring.
 fn update_icon(row: &Row, owner: &Row, last: &mut u64, icon: &mut Option<&'static str>) {
-    for i in 1..=12 {
-        let Some(serial) = row
-            .get(&format!("choice_{i}_serial"))
-            .and_then(Value::as_u64)
-        else {
-            continue;
-        };
+    for choice in crate::telemetry::choices(row) {
+        let serial = choice.serial;
         if serial <= *last {
             continue;
         }
         *last = serial;
-        let field = |key| {
-            row.get(&format!("choice_{i}_{key}"))
-                .and_then(Value::as_str)
-        };
+        let field = |key| choice.text(key);
         match field("event") {
             Some("gameplay:RESET_SKILLS") => *icon = None,
             Some("skill_selected") => {

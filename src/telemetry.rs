@@ -1,3 +1,5 @@
+mod protocol;
+pub use protocol::choices;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{fs, io, path::Path};
@@ -28,7 +30,42 @@ fn read(path: &Path, now: f64) -> io::Result<(Snapshot, Value)> {
 
 pub fn diagnostics(path: &Path, now: f64) -> io::Result<String> {
     let (snapshot, meta) = read(path, now)?;
-    Ok(report(&snapshot, &meta))
+    let mut result = report(&snapshot, &meta);
+    if let Snapshot::Fresh(row) = &snapshot {
+        let version = row
+            .get("buddy_protocol")
+            .and_then(Value::as_u64)
+            .map_or_else(|| "legacy".to_string(), |v| v.to_string());
+        result.push_str(&format!(
+            "\nBuddy protocol     {version}\nGame build         {}",
+            game_build(path).unwrap_or("unavailable")
+        ));
+        if row.get("catalog_miss") == Some(&Value::Bool(true)) {
+            result.push_str("\nUnknown magical object. Check for an updated item catalog.");
+        }
+    }
+    Ok(result)
+}
+
+// Compare the executable installed beside the mod with the verified catalog build.
+const GAME_BUILD: &str = "e04db5c457dd301016e2f22d18bd780b368ae9e3a34653fa363457b42dd17a68";
+pub fn game_build(state: &Path) -> Option<&'static str> {
+    use sha2::{Digest, Sha256};
+    let mods = state.parent()?.parent()?;
+    if mods.file_name()? != "mods" || state.file_name()? != ".rsmm_state" {
+        return None;
+    }
+    let mut exe = fs::File::open(mods.parent()?.join("Ravenswatch.exe")).ok()?;
+    if !exe.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    io::copy(&mut exe, &mut hash).ok()?;
+    Some(if format!("{:x}", hash.finalize()) == GAME_BUILD {
+        "verified"
+    } else {
+        "unverified"
+    })
 }
 
 fn report(snapshot: &Snapshot, meta: &Value) -> String {
@@ -39,6 +76,9 @@ fn report(snapshot: &Snapshot, meta: &Value) -> String {
         }
         Snapshot::Inactive => {
             return "No active telemetry. Start a run and retry after loading.".into();
+        }
+        Snapshot::Invalid if meta.get("protocol_error").is_some() => {
+            return "Unsupported or malformed Buddy telemetry. Update the collector and companion together.".into();
         }
         Snapshot::Invalid => {
             return "Unreadable telemetry. Check the state file and reapply the Buddy mod.".into();
@@ -127,6 +167,12 @@ fn parse(text: &str, now: f64) -> Option<(Snapshot, Value)> {
     }
     let row = rows.first()?.as_object()?;
     let meta = meta?;
+    if !protocol::valid(rows) {
+        return Some((
+            Snapshot::Invalid,
+            serde_json::json!({"protocol_error":true}),
+        ));
+    }
     let age = now - meta.get("heartbeat")?.as_f64()?;
     let snapshot = if age < 0.0 {
         Snapshot::Future
@@ -145,6 +191,31 @@ fn parse(text: &str, now: f64) -> Option<(Snapshot, Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn versioned_rows_require_complete_ordered_events() {
+        let row = serde_json::json!({"buddy_protocol":1,"choice_count":1,"choice_1_event":"ui:open","choice_1_time":1,"choice_1_serial":5,"extension":true});
+        assert!(protocol::valid(std::slice::from_ref(&row)));
+        for (key, v) in [
+            ("buddy_protocol", serde_json::json!(2)),
+            ("choice_count", 0.into()),
+            ("choice_count", 2.into()),
+            ("choice_1_serial", "5".into()),
+            ("choice_1_time", false.into()),
+            ("grant_totals", 5.into()),
+        ] {
+            let mut bad = row.clone();
+            bad[key] = v;
+            assert!(!protocol::valid(&[row.clone(), bad]));
+        }
+        let (snapshot,meta) = parse("s\toverlay.meta\t{\"heartbeat\":1}\ns\toverlay.rows\t[{\"buddy_protocol\":2,\"choice_count\":0}]",1.).unwrap();
+        assert_eq!(snapshot, Snapshot::Invalid);
+        assert!(report(&snapshot, &meta).contains("Update"));
+    }
+    #[test]
+    fn verified_build_matches_probe_guard() {
+        assert!(include_str!("../mod/RavenswatchOverlay/probe_guard.lua").contains(GAME_BUILD));
+        assert_eq!(game_build(Path::new("other/.rsmm_state")), None);
+    }
     #[test]
     fn freshness_and_escaping() {
         let input = "s\toverlay.meta\t{\"heartbeat\":100}\ns\toverlay.rows\t[{\"hp\":42,\"name\":\"a\\\\tb\"}]";

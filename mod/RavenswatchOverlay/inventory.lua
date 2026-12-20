@@ -41,11 +41,13 @@ function M.prototype(def)
     return found, found and "name" or "unknown"
 end
 
+local catalog_miss
 local copies, origin, interrupted, resume
 local previous, chapter_registrations, grant_calls, unresolved
 function M.reset(started)
     probe.clear()
     previous, chapter_registrations = nil, 0
+    catalog_miss = nil
     grant_calls, unresolved = 0, 0
     resume = nil
     copies, origin, interrupted = {}, started and "starting" or "partial", nil
@@ -131,9 +133,10 @@ local grant_armed = observers.observe("grant", "Hero_GrantMagicalObject", "vppuu
         entry.serial = grant_serial
         local screen = screens.current()
         entry.screen = screen and screen.serial
-        local ok, kind, resource = pcall(runtime.owner_resource, def, M)
+        local ok, kind, resource, _, method = pcall(runtime.owner_resource, def, M)
         if ok then
             entry.kind = kind
+            if method == "catalog_miss" then catalog_miss = true end
             if type(resource) == "string" and known[resource:lower()] == resource then
                 entry.resource = resource
             end
@@ -209,6 +212,7 @@ function M.attach(snapshot, events)
     end
     table.sort(totals)
     snapshot.grant_totals = table.concat(totals, "|")
+    snapshot.catalog_miss = catalog_miss
     snapshot.grant_history = interrupted or (origin == "starting" and "partial" or origin)
     track_chapter(snapshot, #totals, granted)
     -- Cumulative local grants only. Neither count establishes current ownership.
