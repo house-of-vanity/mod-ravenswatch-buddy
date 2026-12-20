@@ -58,11 +58,25 @@ impl Drop for CacheLock {
 
 fn lock_cache(dir: &Path) -> Result<CacheLock> {
     fs::create_dir_all(dir)?;
+    #[cfg(not(windows))]
     let lock = fs::File::options()
         .write(true)
         .create(true)
         .truncate(false)
         .open(dir.join(".refresh.lock"))?;
+    // Windows refuses to rename a directory containing an open lock file.
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        let path = dir.canonicalize()?;
+        let key = blake3::hash(path.as_os_str().as_encoded_bytes());
+        fs::File::options()
+            .write(true)
+            .create_new(true)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(path.with_file_name(format!(".{key}.lock")))?
+    };
     lock.try_lock()
         .map_err(|error| format!("Cannot lock the remote library cache: {error}"))?;
     Ok(CacheLock(lock))
