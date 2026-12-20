@@ -8,7 +8,7 @@ use chrono::{DateTime, Local};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    io::BufRead,
+    io::{BufRead, Read},
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
@@ -453,6 +453,29 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
     }
 }
 
+const MAX_RECORDING_BYTES: u64 = 512 << 20;
+const MAX_RECORDING_LINE_BYTES: u64 = 8 << 20;
+
+fn read_recording_line(
+    input: &mut impl BufRead,
+    line: &mut String,
+    remaining: &mut u64,
+    line_limit: u64,
+) -> Result<bool> {
+    line.clear();
+    let read = input
+        .take((*remaining).min(line_limit) + 1)
+        .read_line(line)? as u64;
+    if read > *remaining {
+        return Err("Recording exceeds 512 MiB".into());
+    }
+    if read > line_limit {
+        return Err("Recording contains a line longer than 8 MiB".into());
+    }
+    *remaining -= read;
+    Ok(read != 0)
+}
+
 fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     let name = path.file_name().unwrap().to_string_lossy();
     let saved = name.ends_with(".ob");
@@ -504,19 +527,16 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     let mut recovery = recovery::Build::default();
     let mut end = 0;
     let mut last_boss = None;
-    let mut size = 0;
+    let mut remaining = MAX_RECORDING_BYTES;
     let mut input = library::reader(path)?;
     let mut line = String::new();
-    loop {
-        line.clear();
-        if input.read_line(&mut line)? == 0 {
-            break;
-        }
+    while read_recording_line(
+        &mut input,
+        &mut line,
+        &mut remaining,
+        MAX_RECORDING_LINE_BYTES,
+    )? {
         let line = line.trim_end_matches(['\r', '\n']);
-        size += line.len();
-        if size > 512 << 20 {
-            return Err("Recording exceeds 512 MiB".into());
-        }
         let Ok(ev) = serde_json::from_str::<Event>(line) else {
             continue;
         };
@@ -815,6 +835,34 @@ impl Index {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn recording_line_reads_are_bounded_before_allocation() {
+        let mut input = std::io::Cursor::new(b"1234567890\n");
+        let mut line = String::new();
+        let mut remaining = 20;
+        assert!(read_recording_line(&mut input, &mut line, &mut remaining, 4).is_err());
+        assert_eq!(input.position(), 5);
+    }
+
+    #[test]
+    fn recording_budget_counts_line_endings_and_allows_exact_eof() {
+        let mut line = String::new();
+        for bytes in [b"ab\r\ncd".as_slice(), b"ab\r\ncd\n"] {
+            let mut input = std::io::Cursor::new(bytes);
+            let mut remaining = 6;
+            assert!(read_recording_line(&mut input, &mut line, &mut remaining, 6).unwrap());
+            assert_eq!(remaining, 2);
+            let next = read_recording_line(&mut input, &mut line, &mut remaining, 6);
+            if bytes.len() == 6 {
+                assert!(next.unwrap());
+                assert_eq!(line, "cd");
+                assert!(!read_recording_line(&mut input, &mut line, &mut remaining, 6).unwrap());
+            } else {
+                assert!(next.is_err());
+            }
+        }
+    }
     #[test]
     fn history_drops_outdated_advice_after_spending_a_star() {
         let open = json!({"selection_kind":"item_or_reward","selection_serial":4,
