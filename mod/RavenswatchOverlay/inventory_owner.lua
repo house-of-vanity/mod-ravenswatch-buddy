@@ -3,11 +3,13 @@ local party = require "party"
 -- talent roster. Never dereference a remembered address or publish it.
 local R = require "rsmm"
 local M = {}
-local owner, chapter, checks
+local owner, chapter, checks, wukong
+local last_slot, owner_slot, actor, returned, split
 local local_only = {local_only = true}
 
 function M.reset()
-    owner, chapter, checks = nil, nil, nil
+    owner, chapter, checks, wukong = nil, nil, nil, nil
+    last_slot, owner_slot, actor, returned, split = nil, nil, nil, nil, nil
 end
 
 local function solo_chapter()
@@ -19,11 +21,26 @@ local function solo_chapter()
     return cached("current_chapter")
 end
 
-function M.confirm(controller)
+-- A solo Transfiguration can create a second local SDK damage row.
+-- Use direct actions only, never delayed damage from a previous form.
+function M.hit(hit)
+    if hit.is_local ~= true or hit.source ~= "hero-stats" or not hit.slot
+        or not (hit.kind == "taken" or hit.kind == "dealt" and hit.damage_kind == "attack") then return end
+    last_slot = hit.slot
+    if not wukong then return end
+    if not actor then owner_slot = hit.slot
+    elseif owner_slot and hit.slot ~= owner_slot then
+        split, returned = true, false
+    elseif split then returned = true end
+end
+
+function M.confirm(controller, transfiguration)
     local ch = solo_chapter()
     if ch and controller and controller ~= 0 and R.entity.hero(local_only) == controller then
         if owner ~= controller or chapter ~= ch then checks = {} end
         owner, chapter = controller, ch
+        wukong = transfiguration
+        owner_slot, actor, returned, split = last_slot, nil, nil, nil
     else
         M.reset()
     end
@@ -33,6 +50,11 @@ function M.current(current)
     if owner then
         if solo_chapter() ~= chapter then M.reset()
         elseif not current then return owner, checks
+        elseif current == owner then
+            actor, returned, split = nil, nil, nil
+        elseif wukong then
+            if current ~= actor then actor, returned, split = current, false, nil end
+            return owner, checks
         elseif current ~= owner then
             -- A projectile can temporarily replace the SDK's hero. A different
             -- controller with a working health mirror must establish its own roster.
@@ -42,6 +64,14 @@ function M.current(current)
         end
     end
     return current, checks
+end
+
+function M.form(controller)
+    if wukong and owner == controller and actor then return not returned end
+end
+
+function M.selected()
+    if actor then returned = true end
 end
 
 function M.matches(controller)

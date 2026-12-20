@@ -458,3 +458,51 @@ package.loaded.collector.sample = function() return {chapter=0,hero_count=1,game
 handlers.sandman_buy({article_name="Damage_Attack",article_price=150})
 timers.publish()
 assert(not row.observed_shop_spent)
+
+-- Solo Wukong, followed by a Beowulf controller that never leaves the SDK slot.
+handlers["run:end"]()
+handlers["run:start"]()
+local solo = {hero_count=1,game_session_size=1,current_chapter=1,
+    is_in_loading_screen=0,is_in_main_menu=0}
+R.game.cached=function(k) return solo[k] end
+local current = 40
+R.entity.hero=function() return current end
+R.hero={entity=function() return "Hero_SunWukong_Dragon.entity.ot" end}
+local skills={}
+for i,id in ipairs({"Ultimate Power 2","Trait Fire","Attack Finisher","Power Lightning",
+                    "Special Attack AOE","Special Debuff","Dash Attack","Dash Sprint"}) do
+    skills[i]={ptr=50+i, name="Skill Controller "..id, held=i<=6, tier=i==1 and 4 or 1}
+end
+R.talent.owned=function() return current==40 and 6 or 0 end
+R.talent.controllers=function() return current==40 and skills or {} end
+local owner = require "inventory_owner"
+package.loaded.collector.sample=function()
+    owner.current(current)
+    return {hero_count=1,game_session_size=1,chapter=1}
+end
+timers[2]()
+timers.publish()
+assert(row.talent_count==6)
+local function hit(slot)
+    owner.hit({source="hero-stats",kind="dealt",slot=slot,is_local=true,damage_kind="attack"})
+end
+hit(1)
+current=41
+timers.publish()
+hit(2)
+timers[2]()
+timers.publish()
+assert(row.wukong_form and row.talent_count==6 and row.held_talents:find("Ultimate Power 2"))
+hit(1)
+handlers.skill_selected({skill_name="SkillControllerDashAttack"})
+handlers.skill_selected({skill_name="SkillControllerDashSprint"})
+package.loaded.wukong_probe.refresh=function(controller, known)
+    assert(controller==40 and known[58].name=="Skill Controller Dash Sprint")
+    return skills
+end
+timers[2]()
+grant(nil, 41, 555, 3, 0)
+grant(nil, 40, 555, 1, 0)
+timers.publish()
+assert(row.wukong_form==false and row.talent_count==8 and row.held_talents:find("Dash Sprint"))
+assert(row.grant_totals=="TestItem=1")

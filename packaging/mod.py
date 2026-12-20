@@ -6,7 +6,7 @@ import zipfile
 parser = argparse.ArgumentParser()
 parser.add_argument("--standard", action="store_true", help="omit SDK-private diagnostics")
 standard = parser.parse_args().standard
-diagnostics = {"map_probe.lua", "marker_trace.lua", "roll_probe.lua", "sandman.lua", "inventory_probe.lua"}
+diagnostics = {"map_probe.lua", "marker_trace.lua", "roll_probe.lua", "sandman.lua", "inventory_probe.lua", "wukong_probe.lua"}
 
 with zipfile.ZipFile("target/RavenswatchOverlay.zip", "w", compression=zipfile.ZIP_DEFLATED) as mod:
     for path in sorted(Path("mod/RavenswatchOverlay").iterdir()):

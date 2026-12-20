@@ -35,6 +35,7 @@ local function attach_config(row)
     row.keep_saves = tonumber(config.keep_saves) or 0
 end
 local captured, roster, last_count
+local wukong_probe = require "wukong_probe"
 local by_controller = {}
 
 -- A tier assignment can be a roll or an upgrade. Only associate it with the current menu.
@@ -158,6 +159,7 @@ local function observe(event, fields)
             offers.clear()
             if current then current.checked = nil end
         end
+        if event == "skill_selected" then inventory_owner.selected() end
         if event:find("SKILL") or event == "skill_selected" or event == "sandman_buy" then
             last_count = nil
         end
@@ -223,19 +225,62 @@ for _, event in ipairs(R.events.known("gameplay")) do
 end
 R.log("[buddy] choice listeners ready")
 
+local function has_form(names)
+    if not names then return false end
+    local ids = "|" .. names:gsub("[%s_]", "") .. "|"
+    return ids:find("|SkillControllerUltimatePower2|", 1, true) ~= nil
+end
+
+local function confirm(hero)
+    local wukong = false
+    if has_form(held) and R.hero and R.hero.entity then
+        local ok, name = pcall(R.hero.entity)
+        if ok and type(name) == "string" then
+            local base = name:match("([^/\\]+)$")
+            base = base and base:gsub("%.entity%.ot$", "")
+            wukong = base == "Hero_SunWukong" or base and base:match("^Hero_SunWukong_[%w_]+$") ~= nil
+        end
+    end
+    inventory_owner.confirm(hero, wukong)
+end
+
+local function refresh_form()
+    local skills = wukong_probe.refresh(captured, by_controller)
+    if not skills then return end
+    local names, levels = {}, {}
+    for _, skill in ipairs(skills) do
+        names[#names + 1] = skill.name
+        levels[#levels + 1] = skill.name .. "=" .. skill.tier
+    end
+    table.sort(names)
+    table.sort(levels)
+    local next_held = table.concat(names, " | ")
+    if not has_form(next_held) then return end
+    for _, t in pairs(by_controller) do t.held = false end
+    for _, skill in ipairs(skills) do
+        local t = by_controller[skill.ptr]
+        t.held, t.tier = true, skill.tier
+    end
+    held, tiers, last_count = next_held, table.concat(levels, " | "), #skills
+end
+
 local function refresh_held()
     if not R.run.playing() or not R.talent.owned or not R.talent.controllers then return end
     local hero = party.hero()
     -- Keep the confirmed controller lookup through a temporary solo actor swap.
-    -- Only scan and publish the roster while that hero is current.
-    if not hero or inventory_owner.current(hero) ~= hero then return end
+    -- A temporary form may remain the SDK hero after the player switches back.
+    if not hero then return end
+    if inventory_owner.current(hero) ~= hero then
+        if inventory_owner.form(captured) ~= nil then refresh_form() end
+        return
+    end
     if hero ~= captured then
         captured, held, tiers, last_count, by_controller, roster = hero, nil, nil, nil, {}, nil
     end
     local count = R.talent.owned()
     if not count then return end
     if count == last_count and roster then
-        inventory_owner.confirm(hero)
+        confirm(hero)
         return
     end
     local names, levels, lookup, controllers = {}, {}, {}, {}
@@ -251,7 +296,6 @@ local function refresh_held()
         end
     end
     if #controllers >= 8 then
-        inventory_owner.confirm(hero)
         table.sort(controllers)
         roster = table.concat(controllers, "|")
     else
@@ -264,6 +308,7 @@ local function refresh_held()
     table.sort(levels)
     tiers = table.concat(levels, " | ")
     held = table.concat(names, " | ")
+    if roster then confirm(hero) end
     if previous ~= tiers then R.log("[buddy] held", count, held) end
 end
 
@@ -301,7 +346,9 @@ R.schedule.every(publish_interval, function()
         for _, name in pairs(life_events) do snapshot[name] = life[name] or 0 end
         snapshot.pickup_requests = pickup_requests
         inventory.attach(snapshot, recent)
-        if captured and captured == party.hero() then
+        local form = inventory_owner.form(captured)
+        if captured and (captured == party.hero() or form ~= nil) then
+            snapshot.wukong_form = form
             snapshot.hero_controllers = roster
             snapshot.held_talents = held
             snapshot.talent_tiers = tiers
