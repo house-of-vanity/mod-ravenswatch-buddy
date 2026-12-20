@@ -542,6 +542,10 @@ fn apply_viewer_zoom(ctx: &egui::Context, game_mode: bool) {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.controls.clear_stale_hover(ctx, raw);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if !self.game_mode
             && ctx.cumulative_frame_nr() == 0
