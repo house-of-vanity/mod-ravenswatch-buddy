@@ -1,5 +1,6 @@
 mod chapters;
 mod legacy;
+mod pages;
 mod pickups;
 mod recovery;
 mod timing;
@@ -108,6 +109,7 @@ pub fn stacks(r: &Row) -> BTreeMap<String, u64> {
 pub struct Frame {
     pub ms: u64,
     pub party: Arc<[Row]>,
+    page: Option<pages::Entry>,
     pub gap: bool,
     pub offers: String,
     pub advice: String,
@@ -154,11 +156,12 @@ impl Run {
     pub fn end(&self) -> u64 {
         self.frames.last().map_or(0, |f| f.ms)
     }
-    pub fn at(&self, ms: u64) -> &Frame {
-        &self.frames[self
+    pub fn at(&self, ms: u64) -> std::borrow::Cow<'_, Frame> {
+        self.frames[self
             .frames
             .partition_point(|f| f.ms <= ms)
             .saturating_sub(1)]
+        .expanded()
     }
     pub fn last(&self) -> &Row {
         &self.frames.last().unwrap().party[0]
@@ -448,6 +451,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
     Frame {
         ms,
         party: party.into(),
+        page: None,
         gap: false,
         offers,
         advice,
@@ -479,12 +483,14 @@ fn read_recording_line(
 
 #[cfg(test)]
 fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
-    load_file(path, modified, &mut None)
+    load_file(path, modified, &mut None, &mut None, false)
 }
 fn load_file(
     path: &Path,
     modified: SystemTime,
     warning: &mut Option<String>,
+    resume: &mut Option<Box<Tail>>,
+    track: bool,
 ) -> Result<Vec<Arc<Run>>> {
     let name = path.file_name().unwrap().to_string_lossy();
     let saved = name.ends_with(".ob");
@@ -527,33 +533,42 @@ fn load_file(
         run.frames.push(snapshot(row, 0, &mut Default::default()));
         return Ok(vec![Arc::new(run)]);
     }
-    let mut runs = Vec::new();
-    let mut current: Option<Run> = None;
-    let mut legacy = legacy::Session::default();
-    let mut timer = timing::Clock::default();
-    let mut player = heroes::Player::default();
-    let mut roll = crate::choices::RecordedRoll::default();
-    let mut recovery = recovery::Build::default();
-    let mut end = 0;
-    let mut last_boss = None;
-    let mut number = 0;
     let live = name.ends_with(".jsonl");
-    let mut remaining = MAX_RECORDING_BYTES;
     let mut input = library::reader(path)?;
+    let mut hash = blake3::Hasher::new();
+    let mut state = Progress::default();
+    let mut remaining = MAX_RECORDING_BYTES;
+    // A remote cache refresh replaces the file. Verify the previously parsed
+    // bytes before reusing player identity, roll evidence or the game clock.
+    if let Some(old) = resume.take() {
+        let read = std::io::copy(&mut input.by_ref().take(old.bytes), &mut hash)?;
+        if read == old.bytes && hash.finalize() == old.hash {
+            remaining -= read;
+            state = old.state;
+        } else {
+            hash.reset();
+            input = library::reader(path)?;
+        }
+    }
+    let track = track && live;
     let mut line = String::new();
+    let mut complete = true;
     while read_recording_line(
         &mut input,
         &mut line,
         &mut remaining,
         MAX_RECORDING_LINE_BYTES,
     )? {
-        number += 1;
-        let ev = match Event::parse(&line, end) {
-            Ok(ev) => ev,
-            // A live writer may still be appending the last line.
+        complete = line.ends_with('\n');
+        if track {
+            hash.update(line.as_bytes());
+        }
+        state.number += 1;
+        match Event::parse(&line, state.end) {
+            Ok(ev) => state.ingest(ev, &base),
             Err(err)
                 if live
-                    && !line.ends_with('\n')
+                    && !complete
                     && err
                         .downcast_ref::<serde_json::Error>()
                         .is_some_and(|e| e.is_eof()) =>
@@ -561,45 +576,84 @@ fn load_file(
                 break;
             }
             Err(e) => {
-                warning.get_or_insert_with(|| format!("line {number}: {e}"));
-                continue;
+                warning.get_or_insert_with(|| format!("line {}: {e}", state.number));
             }
-        };
-        end = ev.elapsed_ms;
+        }
+    }
+    if !live && state.number == 0 {
+        *warning = Some("Empty recording".into());
+    }
+    if track && complete && warning.is_none() && state.current.is_some() && state.runs.is_empty() {
+        let result = state.preview(modified);
+        *resume = Some(Box::new(Tail {
+            bytes: MAX_RECORDING_BYTES - remaining,
+            hash: hash.finalize(),
+            state,
+        }));
+        Ok(result)
+    } else {
+        Ok(state.finish(modified, true))
+    }
+}
+
+struct Tail {
+    bytes: u64,
+    hash: blake3::Hash,
+    state: Progress,
+}
+
+#[derive(Default)]
+struct Progress {
+    runs: Vec<Run>,
+    current: Option<Run>,
+    player: heroes::Player,
+    legacy: legacy::Session,
+    roll: crate::choices::RecordedRoll,
+    timer: timing::Clock,
+    recovery: recovery::Build,
+    last_boss: Option<(u64, Option<u64>)>,
+    end: u64,
+    number: u64,
+}
+
+impl Progress {
+    fn ingest(&mut self, ev: Event, base: &impl Fn(u64) -> Run) {
+        self.end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
-            player.gap(&ev.snapshot);
+            self.player.gap(&ev.snapshot);
             if matches!(ev.snapshot, Snapshot::Inactive) {
-                roll = Default::default();
-                legacy.inactive = true;
+                self.roll = Default::default();
+                self.legacy.inactive = true;
             }
-            if let Some(run) = &mut current
+            if let Some(run) = &mut self.current
                 && let Some(last) = run.frames.last()
                 && !last.gap
             {
                 run.observe(Frame {
-                    ms: end - run.offset,
+                    ms: self.end - run.offset,
                     party: last.party.clone(),
+                    page: None,
                     gap: true,
                     offers: String::new(),
                     advice: String::new(),
                 });
             }
-            continue;
+            return;
         };
-        player.observe(&mut row);
-        roll.observe(&mut row);
+        self.player.observe(&mut row);
+        self.roll.observe(&mut row);
         if let Some(serial) = library::continuity::boss(&row) {
             let chapter = num(&row, "chapter");
-            if last_boss.is_none_or(|(seen, _)| seen != serial) {
-                last_boss = Some((serial, chapter));
+            if self.last_boss.is_none_or(|(seen, _)| seen != serial) {
+                self.last_boss = Some((serial, chapter));
             }
-            if last_boss == Some((serial, chapter)) {
+            if self.last_boss == Some((serial, chapter)) {
                 row.insert("chapter_boss".into(), true.into());
             }
         }
         let status = text(&row, "buddy_status");
         if !status.is_empty() {
-            if let Some(mut run) = current.take() {
+            if let Some(mut run) = self.current.take() {
                 // Stop at the last gameplay sample, before the loading screen.
                 run.trim_tail_gap();
                 if matches!(status, "victory" | "defeat") && row.contains_key("final_run") {
@@ -645,62 +699,84 @@ fn load_file(
                 }
                 .into();
                 run.mark(run.end(), Kind::Result, run.result.clone());
-                std::mem::take(&mut legacy).finish(&mut run);
-                std::mem::take(&mut timer).finish(&mut run);
-                run.wall_ms = end - run.offset;
-                runs.push(run);
+                std::mem::take(&mut self.legacy).finish(&mut run);
+                std::mem::take(&mut self.timer).finish(&mut run);
+                run.wall_ms = self.end - run.offset;
+                self.runs.push(run);
             }
-            continue;
+            return;
         }
         if !row.contains_key("level") && !row.contains_key("hp") {
-            continue;
+            return;
         }
-        if current
+        if self
+            .current
             .as_ref()
-            .is_some_and(|r| library::restarted(r.last(), &row) || legacy.restarted(&row))
+            .is_some_and(|r| library::restarted(r.last(), &row) || self.legacy.restarted(&row))
         {
-            let mut run = current.take().unwrap();
+            let mut run = self.current.take().unwrap();
             run.trim_tail_gap();
-            last_boss = None;
-            std::mem::take(&mut legacy).finish(&mut run);
-            std::mem::take(&mut timer).finish(&mut run);
-            runs.push(run);
+            self.last_boss = None;
+            std::mem::take(&mut self.legacy).finish(&mut run);
+            std::mem::take(&mut self.timer).finish(&mut run);
+            self.runs.push(run);
         }
-        let run = current.get_or_insert_with(|| {
-            recovery = Default::default();
-            base(end)
+        let run = self.current.get_or_insert_with(|| {
+            self.recovery = Default::default();
+            base(self.end)
         });
-        legacy.observe(&row);
-        timer.record(end - run.offset, &row);
+        self.legacy.observe(&row);
+        self.timer.record(self.end - run.offset, &row);
         if !row.contains_key("item_stacks") {
-            player.reconcile(&mut row);
+            self.player.reconcile(&mut row);
         } else if hero(&row) == "Sun Wukong" {
             // Validate future carry-over independently of recorded stacks.
-            player.reconcile(&mut row.clone());
+            self.player.reconcile(&mut row.clone());
         }
-        run.observe(snapshot(row, end - run.offset, &mut recovery));
+        run.observe(snapshot(row, self.end - run.offset, &mut self.recovery));
     }
-    if !live && number == 0 {
-        *warning = Some("Empty recording".into());
+    // Finalization remaps timestamps and can infer legacy identity. Keep
+    // the live accumulator in wall-clock time until the next sample.
+    fn preview(&self, modified: SystemTime) -> Vec<Arc<Run>> {
+        Self {
+            current: self.current.clone(),
+            legacy: self.legacy.clone(),
+            timer: self.timer.clone(),
+            end: self.end,
+            ..Self::default()
+        }
+        .finish(modified, false)
     }
-    if let Some(mut run) = current {
-        legacy.finish(&mut run);
-        timer.finish(&mut run);
-        runs.push(run);
+    fn finish(self, modified: SystemTime, compact: bool) -> Vec<Arc<Run>> {
+        let Self {
+            current,
+            legacy,
+            timer,
+            end,
+            mut runs,
+            ..
+        } = self;
+        if let Some(mut run) = current {
+            legacy.finish(&mut run);
+            timer.finish(&mut run);
+            runs.push(run);
+        }
+        let start = modified
+            .checked_sub(std::time::Duration::from_millis(end))
+            .unwrap_or(modified);
+        runs.into_iter()
+            .map(|mut run| {
+                run.when = start
+                    .checked_add(std::time::Duration::from_millis(run.offset))
+                    .unwrap_or(modified)
+                    .into();
+                if compact {
+                    run.compact();
+                }
+                Arc::new(run)
+            })
+            .collect()
     }
-    let start = modified
-        .checked_sub(std::time::Duration::from_millis(end))
-        .unwrap_or(modified);
-    Ok(runs
-        .into_iter()
-        .map(|mut run| {
-            run.when = start
-                .checked_add(std::time::Duration::from_millis(run.offset))
-                .unwrap_or(modified)
-                .into();
-            Arc::new(run)
-        })
-        .collect())
 }
 
 type FileStamp = (SystemTime, u64);
@@ -713,12 +789,20 @@ struct Pending {
     deps: [Option<FileStamp>; 2],
     records: Loaded,
     warning: Option<String>,
+    resume: Option<Box<Tail>>,
+    track: bool,
 }
 
 fn read_changes(files: &mut [Pending]) {
     let read = |file: &mut Pending| {
-        file.records = load_file(&file.path, file.stamp.0, &mut file.warning)
-            .map_err(|error| error.to_string());
+        file.records = load_file(
+            &file.path,
+            file.stamp.0,
+            &mut file.warning,
+            &mut file.resume,
+            file.track,
+        )
+        .map_err(|error| error.to_string());
     };
     if files.len() < 2 {
         files.iter_mut().for_each(read);
@@ -768,6 +852,7 @@ fn dependencies(path: &Path) -> [Option<FileStamp>; 2] {
 #[derive(Default)]
 pub struct Index {
     files: HashMap<PathBuf, Cached>,
+    tails: HashMap<PathBuf, Box<Tail>>,
     grouped: Option<Vec<Arc<Run>>>,
     aliases: chapters::devices::Aliases,
     all_devices: bool,
@@ -816,6 +901,7 @@ impl Index {
         let count = self.files.len();
         let present: std::collections::HashSet<_> = paths.iter().collect();
         self.files.retain(|p, _| present.contains(p));
+        self.tails.retain(|p, _| present.contains(p));
         if self.files.len() != count {
             self.grouped = None;
         }
@@ -833,13 +919,35 @@ impl Index {
                 continue;
             }
             self.grouped = None;
+            let resume = self.tails.remove(&p).filter(|old| {
+                stamp.1 > old.bytes && self.files.get(&p).is_some_and(|prev| prev.1 == deps)
+            });
             pending.push(Pending {
+                resume,
                 path: p,
                 stamp,
                 deps,
                 records: Ok(Vec::new()),
+                track: false,
                 warning: None,
             });
+        }
+        // Keep parser state only for the newest live stream per device.
+        let mut latest = HashMap::new();
+        for (i, file) in pending.iter().enumerate() {
+            if file.path.extension().is_some_and(|s| s == "jsonl")
+                && file.stamp.0.elapsed().is_ok_and(|d| d.as_secs() < 3600)
+            {
+                let key = file.path.parent().map(Path::to_path_buf);
+                let choice = latest.entry(key).or_insert(i);
+                if file.stamp.0 > pending[*choice].stamp.0 {
+                    *choice = i;
+                }
+            }
+        }
+        for (dir, index) in latest {
+            self.tails.retain(|p, _| p.parent() != dir.as_deref());
+            pending[index].track = true;
         }
         read_changes(&mut pending);
         for Pending {
@@ -848,6 +956,8 @@ impl Index {
             deps,
             mut records,
             warning,
+            resume,
+            ..
         } in pending
         {
             if self.all_devices
@@ -862,6 +972,9 @@ impl Index {
                     run.id = format!("{folder}/{}", run.id);
                     run.parts[0].clone_from(&run.id);
                 }
+            }
+            if let Some(tail) = resume {
+                self.tails.insert(p.clone(), tail);
             }
             self.files.insert(p, (stamp, deps, records, warning));
         }
@@ -1627,7 +1740,8 @@ mod tests {
         assert_eq!(r.at(1999).party.len(), 1);
         assert!(stacks(r.at(1999).row(0).unwrap()).is_empty());
         assert_eq!(stacks(r.at(2000).row(0).unwrap())["egg"], 1);
-        let ally = r.at(2000).row(1).unwrap();
+        let frame = r.at(2000);
+        let ally = frame.row(1).unwrap();
         assert_eq!(ally["enemy_damage_power"], 77);
         assert!(stacks(ally).is_empty());
         assert!(r.marks.iter().any(|m| m.kind == Kind::Level));
@@ -1658,6 +1772,83 @@ mod tests {
                 .iter()
                 .any(|r| r.id == "next" && r.last()["level"] == 10)
         );
+    }
+
+    #[test]
+    fn growing_history_matches_a_clean_read_after_append_rewrite_and_truncation() {
+        use std::{fs, io::Write};
+        let tmp = library::tests::Temp::new();
+        let file = tmp.0.join("live.jsonl");
+        let line = |i, hp| {
+            format!(
+                "{}\n",
+                json!({"version":1,"elapsed_ms":500*i,"snapshot":{"status":"fresh","data":{"hero_name":"Juliet","level":4,"chapter":0,"hp":hp,"play_ms":i*400}}})
+            )
+        };
+        let body = (0..128).map(|i| line(i, i)).collect::<String>();
+        fs::write(&file, &body).unwrap();
+        let mut index = Index::default();
+        let runs = index.scan(&tmp.0).unwrap();
+        assert_eq!(index.tails[&file].state.number, 128);
+        assert!(runs[0].frames.iter().all(|f| f.page.is_none()));
+        let mut writer = fs::OpenOptions::new().append(true).open(&file).unwrap();
+        writer.write_all(line(128, 128).as_bytes()).unwrap();
+        let after = index.scan(&tmp.0).unwrap();
+        assert_eq!(after[0].frames.len(), 129);
+        assert_eq!(runs[0].frames.len(), 128);
+        let fresh = Index::default().scan(&tmp.0).unwrap();
+        assert_eq!(after[0].end(), fresh[0].end());
+        for (i, f) in after[0].frames.iter().enumerate() {
+            assert_eq!(f.ms, fresh[0].frames[i].ms);
+            assert_eq!(after[0].at(f.ms).party[0]["hp"], i);
+        }
+        let tail = line(129, 99);
+        writer.write_all(&tail.as_bytes()[..10]).unwrap();
+        assert_eq!(index.scan(&tmp.0).unwrap()[0].frames.len(), 129);
+        assert!(index.warning().is_none());
+        writer.write_all(&tail.as_bytes()[10..]).unwrap();
+        assert_eq!(index.scan(&tmp.0).unwrap()[0].frames.len(), 130);
+        drop(writer);
+        fs::write(
+            &file,
+            (0..135).map(|i| line(i, 800 + i)).collect::<String>(),
+        )
+        .unwrap();
+        assert_eq!(index.scan(&tmp.0).unwrap()[0].at(0).party[0]["hp"], 800);
+        fs::write(&file, line(0, 42)).unwrap();
+        assert_eq!(index.scan(&tmp.0).unwrap()[0].last()["hp"], 42);
+    }
+
+    #[test]
+    fn compressed_frames_preserve_selection_and_joined_chapter_context() {
+        let tmp = library::tests::Temp::new();
+        let mut runs = Vec::new();
+        for chapter in 0..2 {
+            let body=(0..128).map(|i|{
+                let mut row=json!({"level":4,"chapter":chapter,"hp":i,"play_ms":i*500,"hero_name":"Juliet","grant_totals":""});
+                if chapter==1 && i==67 {row["checkpoint_play_ms"]=json!(64000);}
+                if i==0 {row.as_object_mut().unwrap().remove("hero_name");}
+                format!("{}\n",json!({"version":1,"elapsed_ms":i*500,"snapshot":{"status":"fresh","data":row}}))
+            }).collect::<String>();
+            let path = tmp.0.join(format!("{chapter}.jsonl.zst"));
+            std::fs::write(&path, zstd::encode_all(body.as_bytes(), 1).unwrap()).unwrap();
+            let run = load(&path, SystemTime::now()).unwrap().remove(0);
+            assert!(run.frames.iter().any(|f| f.page.is_some()));
+            for (i, f) in run.frames.iter().enumerate() {
+                assert_eq!(run.at(f.ms).party[0]["hp"], i);
+            }
+            runs.push(run);
+        }
+        let mut combined = (*runs[0]).clone();
+        combined.append(&runs[1], &[]);
+        combined.compact();
+        for (i, f) in combined.frames.iter().enumerate() {
+            let frame = combined.at(f.ms);
+            assert_eq!(frame.party[0]["hp"], i % 128);
+            if i >= 128 {
+                assert!(frame.party[0].contains_key("saved_damage"));
+            }
+        }
     }
 
     #[test]

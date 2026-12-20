@@ -123,9 +123,13 @@ fn adjacent(prev: &Run, next: &Run) -> bool {
             .frames
             .iter()
             .chain(&next.frames)
-            .all(|f| f.party.len() == 1)
+            .all(|f| f.page.is_some() || f.party.len() == 1)
         && !name.is_empty()
-        && next.frames.iter().find_map(|f| f.party[0].get("hero_name")) == last.get("hero_name")
+        && next
+            .frames
+            .iter()
+            .find_map(|f| f.party.first()?.get("hero_name"))
+            == last.get("hero_name")
         && (parent.is_empty() || continuity::id(&prev.file) == Some(parent))
         && text(first, "grant_history") == "resumed"
         && num(first, "resume_chapter") == num(first, "chapter")
@@ -195,7 +199,7 @@ pub(super) fn join(
             let opening = next
                 .frames
                 .iter()
-                .map(|f| &f.party[0])
+                .filter_map(|f| f.party.first())
                 .find(|r| r.contains_key("recording_parent") || r.contains_key("hero_name"));
             if successors[a].is_none()
                 && roots[b]
@@ -218,6 +222,9 @@ pub(super) fn join(
         while let Some(next) = successors[i] {
             Arc::make_mut(&mut run).append(&sessions[next], saves);
             i = next;
+        }
+        if run.parts.len() > 1 {
+            Arc::make_mut(&mut run).compact();
         }
         runs.push(run);
     }

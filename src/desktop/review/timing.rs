@@ -39,6 +39,7 @@ pub enum Timing {
     Game,
 }
 
+#[derive(Clone)]
 struct Sample {
     wall: u64,
     chapter: Option<u64>,
@@ -46,7 +47,7 @@ struct Sample {
     paused: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Clock {
     samples: Vec<Sample>,
     multiplayer: bool,
