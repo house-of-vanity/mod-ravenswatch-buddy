@@ -12,16 +12,7 @@ if not ok or not available then return inactive end
 
 local M, session = {}, nil
 local MAX_TILES, MAX_TARGETS, MAX_WATCHES, MAX_EVENTS = 8, 16, 48, 64
-local marker, state = "oCDtEntityCpntMinimapMarker", "oCEntityCpntState"
-local names = {
-    ["Hero Presence Big Minimap Marker"] = "big",
-    ["Hero Presence Small Minimap Marker"] = "small",
-    ["Minimap Big Marker"] = "big",
-    ["Minimap Small Marker"] = "small",
-    ["State Hero Presence Detected"] = "detected",
-    ["State Minimap Marker Displayed"] = "display",
-    ["State Teleporter Activated"] = "activated",
-}
+local roles = require "marker_roles"
 
 -- The SDK replaces its event table on trace.start. In that case any watches
 -- now at the same addresses belong to the replacement trace.
@@ -45,10 +36,10 @@ local function scan(s, entity, owner)
     if not parts then return end
     local found = {}
     for _, part in ipairs(parts) do
-        local role = names[part.name]
+        local role = roles.names[part.name]
         if role and R.ptr.plausible(part.ptr) then
             local class = R.rtti.name(part.ptr)
-            local expected = (role == "big" or role == "small") and marker or state
+            local expected = (role == "big" or role == "small") and roles.marker or roles.state
             if class and class:match("([^:]+)$") == expected then
                 if found[role] then return end
                 found[role] = part.ptr

@@ -82,3 +82,28 @@ assert(not read().map_request_near_tile and not read().map_teleporter_activation
 assert(not event("LOCAL_INTERACTION_SUCCESS").prior_reveal_index)
 handlers["menu:enter"]()
 assert(not read().map_named_tiles and not read().map_request_label)
+
+-- Initial reveals survive menu bursts even before a player snapshot exists.
+callback(46)
+for i = 1, 4 do
+    m.observe({event="gameplay:CROWS_MAP_REVEAL"}, {dispatcher=i*16, seq=60+i})
+end
+for i = 1, 20 do m.observe({event="ui:open"}, {}) end
+local batch = read()
+assert(batch.map_signal_count == 4 and batch.map_signal_drops == 0)
+assert(batch.map_signals:find("1:reveal:1:61:1:", 1, true))
+assert(batch.map_signals:find("4:reveal:4:64:4:", 1, true))
+assert(not batch.map_signals:find("0x", 1, true))
+assert(read().map_signals == batch.map_signals and read().map_signals == batch.map_signals)
+assert(not read().map_signals)
+m.observe({event="gameplay:LOCAL_INTERACTION_SUCCESS"}, {dispatcher="0x0020", seq=100})
+local visit = read()
+assert(visit.map_signals:find("5:visit:2:100:2:", 1, true) and not visit.map_signals:find("reveal"))
+for i=1,40 do event("CROWS_MAP_REVEAL") end
+local burst = read()
+assert(burst.map_signal_drops == 9 and burst.map_signal_count == 45)
+assert(not burst.map_signals:find("visit"))
+handlers["gameplay:GAME_END_NEXT_CHAPTER"]()
+callback(47)
+assert(not read().map_signals and read().map_signal_count == 0)
+assert(not event("LOCAL_INTERACTION_SUCCESS").prior_reveal_index)
