@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **Desktop** — Limit decompressed recording size and individual line length while reading Run History files.
 - **Desktop** — Switching to a controller or keyboard clears lingering mouse highlights and tooltips, including the Favorite hint.
 
 ## [0.2.0] - 2026-12-20
