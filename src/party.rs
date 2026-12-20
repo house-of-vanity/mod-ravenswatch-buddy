@@ -79,6 +79,9 @@ pub(crate) fn line(row: &Row) -> Option<(String, String)> {
     if let Some(down @ 1..) = down(row) {
         return Some(("Death’s Door".into(), format!("{down} of {count}")));
     }
+    if row.get("map_open") != Some(&Value::Bool(true)) {
+        return None;
+    }
     let observed: f64 = (1..count)
         .flat_map(|i| {
             combat::KINDS.map(|kind| {
@@ -115,7 +118,7 @@ mod tests {
 
     #[test]
     fn only_a_matched_slot_labels_damage() {
-        let mut r = json!({"hero_name":"Juliet","local_confirmed":true,"hero_count":2,
+        let mut r = json!({"map_open":true,"hero_name":"Juliet","local_confirmed":true,"hero_count":2,
             "lobby_self":"Juliet","lobby_allies":"Romeo","roster_status":"lobby",
             "party_1_slot":2,"party_1_pick":"Romeo","party_1_dealt_attack":200,
             "party_1_unknown_target_damage":200});
@@ -129,6 +132,22 @@ mod tests {
         assert_eq!(read(&r).0, "Ally · Ch. damage");
         r["deathdoor_hero_count"] = json!(1);
         assert_eq!(read(&r), ("Death’s Door".into(), "1 of 2".into()));
+    }
+
+    #[test]
+    fn party_details_follow_the_map_but_down_alerts_survive_closing_it() {
+        let mut r = json!({"hero_count":3,"selection_blocked":true,
+            "party_1_enemy_damage_attack":30,"party_2_enemy_damage_power":5});
+        let read = |r: &Value| line(r.as_object().unwrap());
+        assert_eq!(read(&r), None);
+        r["map_open"] = json!(true);
+        assert_eq!(read(&r).unwrap().1, "35");
+        r["map_open"] = json!(false);
+        assert_eq!(read(&r), None);
+        r["deathdoor_hero_count"] = json!(2);
+        assert_eq!(read(&r).unwrap().1, "2 of 3");
+        r["is_connected_to_session"] = json!(0);
+        assert_eq!(read(&r), None);
     }
 
     #[test]

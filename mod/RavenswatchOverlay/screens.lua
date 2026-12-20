@@ -169,7 +169,11 @@ function M.attach(row)
     end
     local s = M.current()
     if not s then
-        if #stack > 0 then row.selection_blocked = true end
+        if #stack > 0 then
+            row.selection_blocked = true
+            -- RSMM calls the full-screen map InventoryMenu.
+            if stack[#stack].class == "InventoryMenu" then row.map_open = true end
+        end
         return
     end
     row.interaction_source = s.source
