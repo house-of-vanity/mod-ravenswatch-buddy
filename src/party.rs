@@ -1,3 +1,4 @@
+pub(crate) mod report;
 use crate::{coach::Row, combat, heroes};
 use serde_json::Value;
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- **CLI** — Compare host and guest telemetry with `party <recording>`. The report shows observed co-op signals without player names, account IDs or file paths.
 - **Desktop** — Switch between your hero and observed allies in Run History. Review each ally’s damage at the selected moment and distinguish shared feather use from a revival.
 - **In-game** — Show a compact co-op line above the minimap with observed ally damage for the current chapter. Death’s Door takes priority without assigning a down to a specific player.
 - **In-game** — Track observed teammate hits and enemy damage by chapter. Keep lobby picks separate from combat slots unless RSMM identifies their owner. Buddy omits player names and account IDs from these observations.

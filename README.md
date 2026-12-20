@@ -49,6 +49,14 @@ Run Setup again to update or to restore files after a vanilla launch. To remove 
 
 RSMM can disable public matchmaking while gameplay mods are active. See the [Windows build and troubleshooting notes](packaging/windows/README.md) for version checks, launch logs and instructions for testing on a current game build.
 
+## Private co-op test
+
+Start a private lobby. Each player who wants suggestions or a recording runs Buddy on their own machine. No connection between Buddy apps is required.
+
+- The overlay shows local suggestions and a compact party line. Ally damage covers confirmed enemy hits observed on this device in the current chapter. Death’s Door shows the party count.
+- In Run History, select an observed ally or press **P** (controller **View**, **Share** or **−**). The Chronicle and recommendations belong to the recording player. A lobby pick alone cannot identify a damage slot.
+- To compare clients, run `ravenswatch-buddy party <recording>` on each machine. The summary omits player names and account IDs. Keep raw recordings and saves private.
+
 ## Browse runs
 
 - **Linux** — Open **Ravenswatch Buddy** from the applications menu or run `ravenswatch-buddy` directly.
