@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Validate checkpoint profile filenames before verification or retention cleanup.
 - **Desktop** — Run History reports unreadable library files and retries them after they change, while keeping readable runs available.
 - **Desktop** — Limit decompressed recording size and individual line length while reading Run History files.
 - **Desktop** — Switching to a controller or keyboard clears lingering mouse highlights and tooltips, including the Favorite hint.
