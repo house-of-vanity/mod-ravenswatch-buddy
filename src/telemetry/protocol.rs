@@ -50,6 +50,11 @@ pub fn choices(row: &Row) -> impl DoubleEndedIterator<Item = Choice<'_>> {
     })
 }
 
+pub fn supported(row: &Row) -> bool {
+    row.get("buddy_protocol")
+        .is_none_or(|v| v.as_u64() == Some(VERSION))
+}
+
 pub fn valid(rows: &[Value]) -> bool {
     if rows.iter().all(|r| r.get("buddy_protocol").is_none()) {
         return true;

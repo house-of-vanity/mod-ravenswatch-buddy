@@ -3,7 +3,7 @@ mod challenges;
 mod commands;
 mod stats;
 use super::{
-    App, Request, Tab,
+    App, Connection, Request, Tab,
     input::Input,
     review::{self, Kind, Run, clock, hero, num, text},
     source::{ALL_DEVICES, Source},
@@ -1230,6 +1230,9 @@ impl App {
             .show(ctx, |ui| {
                 if compact(ctx) {
                     ui.spacing_mut().item_spacing.y = 4.;
+                }
+                if let Connection::Partial(reason) = &self.connection {
+                    ui.label(RichText::new(format!("Partial sync · {reason}")).color(GOLD));
                 }
                 if let Some(warning) = &self.library_warning {
                     ui.label(RichText::new("Some library files could not be read").color(GOLD))

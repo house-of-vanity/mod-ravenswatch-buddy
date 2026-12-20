@@ -51,7 +51,11 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
     });
     let source = Source::new(value.as_deref())?;
     if check {
-        eprintln!("Updated {} files", source.sync()?);
+        let sync = source.sync()?;
+        eprintln!("Updated {} files", sync.updated);
+        if let Some(reason) = sync.warning() {
+            eprintln!("Partial sync: {reason}");
+        }
         if source.host.is_some() {
             match source.art() {
                 Ok(dir) => eprintln!("Artwork: {}", dir.display()),
@@ -125,7 +129,7 @@ enum Request {
 enum Reply {
     Library(Vec<Arc<Run>>, Favorites, bool, Option<String>),
     Message(String),
-    Synced(std::result::Result<usize, String>),
+    Synced(std::result::Result<source::SyncReport, String>),
     Done,
     Artwork(Box<crate::hud::icons::Icons>),
 }
@@ -230,10 +234,10 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                         ));
                     }
                 }
-                if let Err(e) = src.compact_cache() {
+                let records = index.scan(&src.root)?;
+                if let Err(e) = src.compact_cache(|p| index.verified(p)) {
                     eprintln!("Cache cleanup: {e}");
                 }
-                let records = index.scan(&src.root)?;
                 let settings = Favorites::read(&preferences)?;
                 let ready = src.can_restore()
                     && state
@@ -273,6 +277,7 @@ enum Connection {
     Local,
     Connecting,
     Online(usize),
+    Partial(String),
     Offline(String),
 }
 
@@ -295,13 +300,14 @@ impl Connection {
         Duration::from_secs(match self {
             Self::Local => 4,
             Self::Offline(_) => 60,
-            Self::Connecting | Self::Online(_) => 30,
+            Self::Connecting | Self::Online(_) | Self::Partial(_) => 30,
         })
     }
     fn label(&self) -> String {
         match self {
             Self::Local => "Local library".into(),
             Self::Connecting => "Connecting…".into(),
+            Self::Partial(_) => "Connected · partial sync".into(),
             Self::Online(n) => format!("Connected · {n} updated"),
             Self::Offline(_) => "Offline · cached".into(),
         }
@@ -490,7 +496,9 @@ impl App {
                 }
                 Reply::Synced(result) => {
                     self.connection = match result {
-                        Ok(n) => Connection::Online(n),
+                        Ok(report) => report
+                            .warning()
+                            .map_or(Connection::Online(report.updated), Connection::Partial),
                         Err(error) => Connection::Offline(error),
                     };
                     self.next = Instant::now() + self.connection.interval();
@@ -720,7 +728,12 @@ mod tests {
             assert!(app.toast.is_none());
         }
         let start = Instant::now();
-        reply.send(Reply::Synced(Ok(2))).unwrap();
+        reply
+            .send(Reply::Synced(Ok(source::SyncReport {
+                updated: 2,
+                ..Default::default()
+            })))
+            .unwrap();
         reply.send(Reply::Done).unwrap();
         app.refresh();
         assert_eq!(app.connection, Connection::Online(2));

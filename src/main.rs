@@ -281,21 +281,52 @@ fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
     let mut previous = None;
     let mut profile = LiveProfile::default();
     loop {
-        if let Some(snapshot) = profile.sample_recording(&path, false)?
-            && previous.as_ref() != Some(&snapshot)
+        if let Some(event) =
+            Event::changed(start, &previous, profile.sample_recording(&path, false)?)
         {
-            let event = Event {
-                version: 1,
-                elapsed_ms: start.elapsed().as_millis() as u64,
-                snapshot,
-            };
-            writeln!(file, "{}", serde_json::to_string(&event)?)?;
+            event.write(&mut file)?;
             previous = Some(event.snapshot);
         }
         thread::sleep(Duration::from_millis(250));
         if seconds.is_some_and(|s| start.elapsed().as_secs() >= s) {
             return Ok(());
         }
+    }
+}
+
+impl Event {
+    fn changed(
+        start: Instant,
+        previous: &Option<Snapshot>,
+        sample: Option<Snapshot>,
+    ) -> Option<Self> {
+        let snapshot = sample.filter(|s| previous.as_ref() != Some(s))?;
+        Some(Self {
+            version: 1,
+            elapsed_ms: start.elapsed().as_millis() as u64,
+            snapshot,
+        })
+    }
+    fn write(&self, file: &mut File) -> Result<()> {
+        let mut bytes = serde_json::to_vec(self)?;
+        bytes.push(b'\n');
+        file.write_all(&bytes)?;
+        Ok(())
+    }
+    fn parse(line: &str, last: u64) -> Result<Self> {
+        let event: Self = serde_json::from_str(line)?;
+        if event.version != 1 {
+            return Err(format!("unsupported version {}", event.version).into());
+        }
+        if event.elapsed_ms < last {
+            return Err("timestamp moved backwards".into());
+        }
+        if let Snapshot::Fresh(row) = &event.snapshot
+            && !telemetry::supported(row)
+        {
+            return Err("unsupported telemetry version".into());
+        }
+        Ok(event)
     }
 }
 
@@ -306,14 +337,7 @@ fn events(input: impl BufRead) -> impl Iterator<Item = Result<Event>> {
         .enumerate()
         .map(move |(index, line)| -> Result<Event> {
             let n = index + 1;
-            let event: Event =
-                serde_json::from_str(&line?).map_err(|e| format!("line {n}: {e}"))?;
-            if event.version != 1 {
-                return Err(format!("line {n}: unsupported version {}", event.version).into());
-            }
-            if event.elapsed_ms < last {
-                return Err(format!("line {n}: timestamp moved backwards").into());
-            }
+            let event = Event::parse(&line?, last).map_err(|e| format!("line {n}: {e}"))?;
             last = event.elapsed_ms;
             Ok(event)
         })

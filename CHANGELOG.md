@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **Desktop** — Show partial SSH refreshes and their limits while keeping reachable hosts online. Report malformed recordings and keep a readable live copy available when its archive is corrupt.
 - **Desktop + In-game** — Check the telemetry version and event window before using live data. Preserve older recordings and report unknown item grants even when the collector cannot name them.
 - **Desktop + In-game** — Flag unverified game builds in Run History and diagnostics. Reuse item and skill catalogs across checkpoint reads.
 - **Desktop + In-game** — Show when an unrecognized item prevents Buddy from verifying the inventory against its catalog.

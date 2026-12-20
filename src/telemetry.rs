@@ -1,5 +1,5 @@
 mod protocol;
-pub use protocol::choices;
+pub use protocol::{choices, supported};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{fs, io, path::Path};

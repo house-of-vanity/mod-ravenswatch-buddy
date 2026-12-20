@@ -216,7 +216,7 @@ impl Session {
         {
             row.insert("recording_save".into(), hash.into());
         }
-        writeln!(self.file, "{}", serde_json::to_string(&event)?)?;
+        event.write(&mut self.file)?;
         Ok(())
     }
 
@@ -315,14 +315,8 @@ pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
             watcher.observe(row);
         }
         if let Some(a) = &mut active
-            && let Some(sample) = sample
-            && previous.as_ref() != Some(&sample)
+            && let Some(mut ev) = Event::changed(a.start, &previous, sample)
         {
-            let mut ev = Event {
-                version: 1,
-                elapsed_ms: a.start.elapsed().as_millis() as u64,
-                snapshot: sample,
-            };
             if status {
                 // Save & Quit can finish writing the profile after the menu appears.
                 if let Some((mut prior, event)) = closing.replace((active.take().unwrap(), ev)) {
@@ -330,7 +324,7 @@ pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
                     tx.send(prior)?;
                 }
             } else {
-                writeln!(a.file, "{}", serde_json::to_string(&ev)?)?;
+                ev.write(&mut a.file)?;
                 if let Snapshot::Fresh(row) = &mut ev.snapshot {
                     row.retain(|key, _| !key.starts_with("recording_"));
                 }
