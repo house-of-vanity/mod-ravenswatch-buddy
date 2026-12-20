@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- **Desktop** — Forgetting a server clears its local cache and removes it from All Devices. Combine artwork from available libraries so older caches cannot hide difficulty and modifier icons.
 - **Desktop** — Show partial SSH refreshes and their limits while keeping reachable hosts online. Report malformed recordings and keep a readable live copy available when its archive is corrupt.
 - **Desktop + In-game** — Check the telemetry version and event window before using live data. Preserve older recordings and report unknown item grants even when the collector cannot name them.
 - **Desktop + In-game** — Flag unverified game builds in Run History and diagnostics. Reuse item and skill catalogs across checkpoint reads.

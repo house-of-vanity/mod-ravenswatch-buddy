@@ -123,12 +123,14 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
 enum Request {
     Scan(bool),
     Remember(String, String),
+    Forget(source::Servers, String),
     Favorites(Favorites),
     Restore(PathBuf, String),
 }
 enum Reply {
     Library(Vec<Arc<Run>>, Favorites, bool, Option<String>),
     Message(String),
+    Forgotten(source::Servers),
     Synced(std::result::Result<source::SyncReport, String>),
     Done,
     Artwork(Box<crate::hud::icons::Icons>),
@@ -156,24 +158,23 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
         } else {
             None
         };
-        let game = std::env::var_os("RW_BUDDY_GAME_DIR")
-            .map(PathBuf::from)
-            .or_else(|| src.host.as_ref().map(|_| src.root.join(".art")))
-            .or_else(|| state.as_ref()?.ancestors().nth(3).map(PathBuf::from))
-            .or_else(|| {
-                if !src.all_devices {
-                    return None;
-                }
-                source::caches(&src.root)
-                    .into_iter()
-                    .map(|p| p.join(".art"))
-                    .find(|p| p.join("asset_map.json").is_file())
-            });
-        if let Some(game) = game
-            && let Ok(icons) = crate::hud::icons::Icons::load(&game)
-        {
-            let _ = reply.send(Reply::Artwork(Box::new(icons)));
-        }
+        let artwork = || {
+            let game = std::env::var_os("RW_BUDDY_GAME_DIR")
+                .map(PathBuf::from)
+                .or_else(|| src.host.as_ref().map(|_| src.root.join(".art")))
+                .or_else(|| state.as_ref()?.ancestors().nth(3).map(PathBuf::from));
+            let mut cached = Vec::new();
+            if src.all_devices {
+                cached.extend(
+                    source::caches(&src.root)
+                        .into_iter()
+                        .map(|p| p.join(".art")),
+                );
+                cached.sort_by_key(|p| !p.join("challenges-v1").is_file());
+            }
+            crate::hud::icons::Icons::combined(game.into_iter().chain(cached))
+        };
+        let _ = reply.send(Reply::Artwork(Box::new(artwork())));
         let mut attempted_art = src.art_ready();
         while let Ok(request) = requests.recv() {
             let run = || -> Result<()> {
@@ -185,6 +186,13 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                         library::atomic(&root.join("desktop-servers"), servers.as_bytes())?;
                         library::atomic(&root.join("desktop-source"), value.as_bytes())?;
                         return Ok(());
+                    }
+                    Request::Forget(mut servers, host) => {
+                        servers.forget(&library::root()?, &host, &src)?;
+                        let _ = reply.send(Reply::Forgotten(servers));
+                        if src.all_devices {
+                            let _ = reply.send(Reply::Artwork(Box::new(artwork())));
+                        }
                     }
                     Request::Scan(sync) => {
                         if src.local
@@ -245,7 +253,12 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                         .and_then(crate::inventory::single_profile)
                         .is_some()
                     && !vault::running(&src.root).unwrap_or(true);
-                let _ = reply.send(Reply::Library(records, settings, ready, index.warning()));
+                if reply
+                    .send(Reply::Library(records, settings, ready, index.warning()))
+                    .is_err()
+                {
+                    return Ok(());
+                }
                 if load_art
                     && let Ok(path) = src.art()
                     && let Ok(icons) = crate::hud::icons::Icons::load(&path)
@@ -323,6 +336,7 @@ struct App {
     connection: Connection,
     pending: usize,
     restoring: bool,
+    forgetting: bool,
     stop: Arc<AtomicBool>,
     next: Instant,
     send: mpsc::Sender<Request>,
@@ -376,6 +390,7 @@ impl App {
             src,
             pending: if remote { 2 } else { 1 },
             restoring: false,
+            forgetting: false,
             stop,
             next: Instant::now() + Duration::from_secs(8),
             send,
@@ -411,6 +426,9 @@ impl App {
         self.request(Request::Remember(value, self.servers.0.join("\n")));
     }
     fn switch(&mut self, src: Source) {
+        if self.forgetting {
+            return;
+        }
         self.connection = Connection::new(src.host.is_some());
         self.toast = None;
         self.player = 0;
@@ -449,10 +467,12 @@ impl App {
         self.toast = Some((message.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn request(&mut self, r: Request) {
+        self.forgetting |= matches!(r, Request::Forget(..));
         self.restoring |= matches!(r, Request::Restore(..));
         self.pending += 1;
         if self.send.send(r).is_err() {
             self.restoring = false;
+            self.forgetting = false;
             self.pending -= 1;
             self.tell("Library worker disconnected");
         }
@@ -488,6 +508,7 @@ impl App {
                 Reply::Done => {
                     self.pending = self.pending.saturating_sub(1);
                     if self.pending == 0 {
+                        self.forgetting = false;
                         self.restoring = false;
                     }
                     if self.src.host.is_none() {
@@ -503,7 +524,15 @@ impl App {
                     };
                     self.next = Instant::now() + self.connection.interval();
                 }
-                Reply::Artwork(icons) => self.icons = *icons,
+                Reply::Forgotten(servers) => {
+                    self.servers = servers;
+                    self.setting = 0;
+                    self.tell("Server and local cache removed");
+                }
+                Reply::Artwork(icons) => {
+                    self.textures.clear();
+                    self.icons = *icons;
+                }
             }
         }
         if self.pending == 0 && Instant::now() >= self.next {

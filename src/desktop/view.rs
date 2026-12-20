@@ -1010,7 +1010,7 @@ fn server_row(
             action,
             Button::new("Forget").stroke(Stroke::new(1_f32, EDGE)),
         )
-        .on_hover_text("Remove from list and keep cached files")
+        .on_hover_text("Forget this server and delete its local cache and favorites. Remote files are untouched.")
         .clicked()
     } else {
         false
@@ -1133,14 +1133,13 @@ impl App {
                         connect = true;
                     }
                     if remove {
+                        connect = false;
                         forget = server;
                     }
                 }
             });
-            if let Some(idx) = forget {
-                self.servers.0.remove(idx);
-                self.setting = 0;
-                self.remember();
+            if let Some(idx) = forget && !self.forgetting {
+                self.request(Request::Forget(self.servers.clone(), self.servers.0[idx].clone()));
             }
             ui.add_space(5.);
             ui.label(small(self.src.root.display().to_string()));
