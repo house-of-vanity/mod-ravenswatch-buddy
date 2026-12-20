@@ -168,6 +168,16 @@ pub struct Controls {
     pad: Option<Pad>,
 }
 impl Controls {
+    pub fn clear_stale_hover(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Steam can keep the last cursor position after switching to a controller.
+        if self.device != Device::Mouse
+            && ctx.input(|i| i.pointer.hover_pos().is_some() && !i.pointer.any_down())
+            && !raw.events.iter().any(mouse_event)
+        {
+            raw.events.push(egui::Event::PointerGone);
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             device: Device::Mouse,
@@ -179,9 +189,7 @@ impl Controls {
         ctx.input(|i| {
             for event in &i.events {
                 match event {
-                    Event::PointerMoved(_)
-                    | Event::PointerButton { .. }
-                    | Event::MouseWheel { .. } => self.device = Device::Mouse,
+                    e if mouse_event(e) => self.device = Device::Mouse,
                     Event::Key { pressed: true, .. } => self.device = Device::Keys,
                     _ => continue,
                 }
@@ -228,6 +236,47 @@ impl Controls {
                 player: p(Key::P),
             }
         })
+    }
+}
+
+fn mouse_event(event: &egui::Event) -> bool {
+    use egui::Event;
+    matches!(
+        event,
+        Event::PointerMoved(_) | Event::PointerButton { .. } | Event::MouseWheel { .. }
+    )
+}
+
+#[test]
+fn navigation_clears_parked_hover_until_the_mouse_returns() {
+    let ctx = egui::Context::default();
+    let mut controls = Controls::default();
+    let pos = egui::pos2(32., 24.);
+    let frame = |controls: &mut Controls, events| {
+        let mut raw = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        controls.clear_stale_hover(&ctx, &mut raw);
+        let _ = ctx.run(raw, |ctx| {
+            controls.read(ctx, false);
+        });
+        ctx.pointer_hover_pos()
+    };
+    for device in [
+        Device::DualSense,
+        Device::Xbox,
+        Device::Switch,
+        Device::Keys,
+    ] {
+        assert_eq!(
+            frame(&mut controls, vec![egui::Event::PointerMoved(pos)]),
+            Some(pos)
+        );
+        assert!(controls.device == Device::Mouse);
+        assert_eq!(frame(&mut controls, vec![]), Some(pos));
+        controls.device = device;
+        assert_eq!(frame(&mut controls, vec![]), None);
     }
 }
 

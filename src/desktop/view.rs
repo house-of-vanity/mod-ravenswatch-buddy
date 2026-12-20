@@ -543,7 +543,6 @@ impl App {
     }
     fn timeline(&mut self, ui: &mut Ui, r: &Run, input: &Input) {
         let end = r.end().max(1);
-        let mut seek = input.step;
         if input.accept {
             self.follow = true;
         }
@@ -551,6 +550,21 @@ impl App {
             self.cursor = r.end();
         }
         self.cursor = self.cursor.min(r.end());
+        if input.step != 0 {
+            self.cursor = if input.step < 0 {
+                r.marks
+                    .iter()
+                    .rev()
+                    .find(|m| m.ms < self.cursor)
+                    .map_or(0, |m| m.ms)
+            } else {
+                r.marks
+                    .iter()
+                    .find(|m| m.ms > self.cursor)
+                    .map_or(r.end(), |m| m.ms)
+            };
+            self.follow = false;
+        }
         ui.horizontal(|ui| {
             ui.label(title(clock(self.cursor), 22.).color(GOLD));
             let (label, reason) = match r.timing {
@@ -565,37 +579,12 @@ impl App {
             };
             ui.label(small(format!("/  {}   {label}", clock(r.end()))))
                 .on_hover_text(format!("{reason} Recording length {}", clock(r.wall_ms)));
-            ui.add_space(5.);
-            if ui.small_button("‹  Previous").clicked() {
-                seek = -1;
-            }
-            if ui.small_button("Next  ›").clicked() {
-                seek = 1;
-            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.selectable_label(self.follow, "Latest").clicked() {
-                    self.follow = true;
-                }
                 if ui.available_width() > 130. {
                     ui.label(small(format!("{} events", r.marks.len())));
                 }
             });
         });
-        if seek != 0 {
-            self.cursor = if seek < 0 {
-                r.marks
-                    .iter()
-                    .rev()
-                    .find(|m| m.ms < self.cursor)
-                    .map_or(0, |m| m.ms)
-            } else {
-                r.marks
-                    .iter()
-                    .find(|m| m.ms > self.cursor)
-                    .map_or(end, |m| m.ms)
-            };
-            self.follow = false;
-        }
         let (rect, resp) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
