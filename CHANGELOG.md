@@ -8,6 +8,7 @@
 
 ### Changed
 
+- **Desktop** — Run History shows the difficulty and all recorded modifiers in one tooltip with game icons and full descriptions. Hover over the badges or select a run with the D-pad.
 - **Desktop + In-game** — Read the same choice events during live play and replay. Flag incomplete event windows in new recordings while retaining support for older logs.
 - **Desktop** — Resume parsing growing recordings after checking the previous bytes. Keep long solo timelines in compressed blocks and reduce idle redraws when no controller is connected.
 - **Desktop + In-game** — Limit repeated talent matches, weigh rarity and specific interactions against competing offers, and account for nearby allies when ranking healing and shields.

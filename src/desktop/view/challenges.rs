@@ -310,3 +310,54 @@ fn badges_fit_compact_and_full_width_rows() {
         assert!(layout.center + 40. * s <= w);
     }
 }
+
+#[test]
+fn guide_fits_beside_rows_even_with_five_long_effects() {
+    let ctx = Context::default();
+    style(&ctx);
+    let mut settings = Challenges::default();
+    let data = serde_json::json!({"game_difficulty":3,
+        "run_modifiers":"LoseHpWhenNotInCombat|NoFeathers|StrongerLowLifeEnemies|OneMoreAbilityCharge|NoBossTimer"
+    });
+    settings.observe(data.as_object().unwrap());
+    assert_eq!(settings.modifiers.len(), 5);
+    for size in [vec2(760., 520.), vec2(1280., 800.), vec2(1440., 960.)] {
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        for y in [10., size.y - 90.] {
+            let mut bounds = Rect::NOTHING;
+            let mut icons = Vec::new();
+            for _ in 0..3 {
+                let input = RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        let row = ui.interact(
+                            Rect::from_min_size(pos2(10., y), vec2(262., 76.)),
+                            ui.id().with("run"),
+                            Sense::click(),
+                        );
+                        icons.clear();
+                        bounds = guide(&row, &settings, |_, id, _, _| {
+                            icons.push(id.to_owned());
+                            true
+                        })
+                        .unwrap();
+                    });
+                });
+            }
+            assert!(
+                screen.expand(1.).contains_rect(bounds),
+                "{size:?} {bounds:?}"
+            );
+            assert!(
+                bounds.left() >= 272. && bounds.width() >= 350.,
+                "{bounds:?}"
+            );
+            assert_eq!(icons.len(), 6);
+            assert_eq!(icons[0], "Nightmare");
+            assert_eq!(icons[5], "NoBossTimer");
+        }
+    }
+}
