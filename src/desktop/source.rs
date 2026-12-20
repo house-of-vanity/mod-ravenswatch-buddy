@@ -1,12 +1,63 @@
 use crate::{Result, library};
 use std::{
     fs,
+    io::{self, Read},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, SystemTime},
 };
 
 pub const ALL_DEVICES: &str = "all://";
+const MAX_SSH_METADATA_BYTES: u64 = 16 << 20;
+const MAX_SYNC_BYTES: u64 = 512 << 20;
+const MAX_SYNC_FILES: usize = 128;
+const MAX_LIBRARY_CACHE_BYTES: u64 = 8 << 30;
+const MAX_ART_CACHE_BYTES: u64 = 128 << 20;
+const MAX_ART_BATCH_BYTES: u64 = 64 << 20;
+
+fn read_ssh_response(input: impl Read, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("SSH response exceeded its {limit}-byte limit").into());
+    }
+    Ok(bytes)
+}
+
+fn cached_bytes(dir: &Path) -> io::Result<u64> {
+    let mut total = 0u64;
+    let mut pending = vec![dir.to_owned()];
+    while let Some(dir) = pending.pop() {
+        match dir.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_file() {
+                total = total.saturating_add(entry.metadata()?.len());
+            } else if kind.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(total)
+}
+
+fn lock_cache(dir: &Path) -> Result<fs::File> {
+    fs::create_dir_all(dir)?;
+    let lock = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".refresh.lock"))?;
+    lock.try_lock()
+        .map_err(|error| format!("Cannot lock the remote library cache: {error}"))?;
+    Ok(lock)
+}
 
 #[cfg(windows)]
 fn system_ssh() -> Result<PathBuf> {
@@ -131,7 +182,7 @@ impl Source {
         })
     }
 
-    fn ssh(host: &str, script: &str) -> Result<Vec<u8>> {
+    fn ssh(host: &str, script: &str, limit: u64) -> Result<Vec<u8>> {
         #[cfg(not(windows))]
         let ssh = "ssh";
         #[cfg(windows)]
@@ -145,7 +196,7 @@ impl Source {
             }
             path
         };
-        let out = Command::new(ssh)
+        let mut child = Command::new(ssh)
             .args([
                 "-T",
                 "-oBatchMode=yes",
@@ -159,19 +210,33 @@ impl Source {
                 host,
             ])
             .arg(script)
-            .output()?;
-        if !out.status.success() {
-            return Err(format!(
-                "SSH: {}",
-                String::from_utf8_lossy(&out.stderr)
-                    .trim()
-                    .chars()
-                    .take(180)
-                    .collect::<String>()
-            )
-            .into());
-        }
-        Ok(out.stdout)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let stdout = child.stdout.take().expect("piped SSH output");
+        let mut stderr = child.stderr.take().expect("piped SSH diagnostics");
+        std::thread::scope(|scope| {
+            let diagnostics = scope.spawn(move || -> io::Result<Vec<u8>> {
+                let mut bytes = Vec::new();
+                stderr.by_ref().take(4096).read_to_end(&mut bytes)?;
+                io::copy(&mut stderr, &mut io::sink())?;
+                Ok(bytes)
+            });
+            let response = read_ssh_response(stdout, limit);
+            if response.is_err() {
+                let _ = child.kill();
+            }
+            let status = child.wait()?;
+            let bytes = response?;
+            let diagnostics = diagnostics.join().map_err(|_| "SSH diagnostics failed")??;
+            if !status.success() {
+                let message = String::from_utf8_lossy(&diagnostics);
+                let message: String = message.trim().chars().take(180).collect();
+                return Err(format!("SSH: {message}").into());
+            }
+            Ok(bytes)
+        })
     }
 
     pub fn art_ready(&self) -> bool {
@@ -180,10 +245,7 @@ impl Source {
     }
 
     pub fn art(&self) -> Result<PathBuf> {
-        use std::{
-            collections::{BTreeMap, HashSet},
-            io::Read,
-        };
+        use std::collections::{BTreeMap, HashSet};
         let host = self.host.as_deref().ok_or("Missing SSH host")?;
         let root = self.root.join(".art");
         let map_file = root.join("asset_map.json");
@@ -191,7 +253,11 @@ impl Source {
             return Ok(root);
         }
         let base = format!("game=$(\n{}) && cd \"$game\" && ", crate::steam::DISCOVER);
-        let raw = Self::ssh(host, &format!("{base}cat asset_map.json"))?;
+        let raw = Self::ssh(
+            host,
+            &format!("{base}cat asset_map.json"),
+            MAX_SSH_METADATA_BYTES,
+        )?;
         let catalog: HashSet<_> = crate::hud::icons::catalog()
             .into_values()
             .chain([
@@ -219,7 +285,9 @@ impl Source {
         if files.is_empty() {
             return Err("No compatible game art".into());
         }
+        let _lock = lock_cache(&root)?;
         let cache = root.join("DarkTalesResources/_Cooking");
+        let mut remaining = MAX_ART_CACHE_BYTES.saturating_sub(cached_bytes(&cache)?);
         let missing: Vec<_> = files
             .keys()
             .filter(|name| !cache.join(name).is_file())
@@ -235,7 +303,9 @@ impl Source {
                 &format!(
                     r#"{base}cd DarkTalesResources/_Cooking && for f in {paths}; do if test -f "$f"; then stat -c %s -- "$f"; cat -- "$f"; else echo 0; fi; done"#
                 ),
+                MAX_ART_BATCH_BYTES.min(remaining),
             )?;
+            remaining -= bytes.len() as u64;
             let mut cursor = bytes.as_slice();
             for name in group {
                 let end = cursor
@@ -246,13 +316,14 @@ impl Source {
                 if n > 16 << 20 {
                     return Err("Icon exceeds limit".into());
                 }
-                cursor = &cursor[end + 1..];
+                let (pixels, rest) = cursor[end + 1..]
+                    .split_at_checked(n)
+                    .ok_or("Incomplete image data")?;
+                cursor = rest;
                 if n > 0 {
                     let p = cache.join(name);
                     fs::create_dir_all(p.parent().unwrap())?;
-                    let mut pixels = vec![0; n];
-                    cursor.read_exact(&mut pixels)?;
-                    library::atomic(&p, &pixels)?;
+                    library::atomic(&p, pixels)?;
                 }
             }
         }
@@ -294,18 +365,26 @@ impl Source {
 
     pub fn sync(&self) -> Result<usize> {
         let Some(host) = &self.host else { return Ok(0) };
-        let fetch = |script: &str| {
+        let fetch = |script: &str, limit: u64| {
             Self::ssh(
                 host,
                 &format!(
                     r#"cd "${{XDG_STATE_HOME:-$HOME/.local/state}}/ravenswatch-overlay" && {script}"#
                 ),
+                limit,
             )
         };
         let list = fetch(
             r#"for d in recordings checkpoints; do if test -d "$d"; then find "$d" -maxdepth 3 -type f -printf '%T@ %s %p\n'; fi; done"#,
+            MAX_SSH_METADATA_BYTES,
         )?;
+        let _lock = lock_cache(&self.root)?;
         let mut count = 0;
+        let mut attempts = 0;
+        let mut remaining = MAX_SYNC_BYTES;
+        let mut cached = cached_bytes(&self.root.join("recordings"))?
+            .saturating_add(cached_bytes(&self.root.join("checkpoints"))?);
+        let mut cache_full = false;
         for line in std::str::from_utf8(&list)?.lines() {
             let mut fields = line.splitn(3, ' ');
             let (Some(t), Some(size), Some(rel)) = (fields.next(), fields.next(), fields.next())
@@ -316,12 +395,15 @@ impl Source {
                 continue;
             }
             let size = size.parse::<u64>()?;
-            if size > 512 << 20 {
+            if size > remaining {
                 continue;
             }
-            let modified = SystemTime::UNIX_EPOCH + Duration::try_from_secs_f64(t.parse()?)?;
+            let modified = SystemTime::UNIX_EPOCH
+                .checked_add(Duration::try_from_secs_f64(t.parse()?)?)
+                .ok_or("Remote file modification time is out of range")?;
             let path = self.root.join(rel);
-            if path.metadata().is_ok_and(|m| {
+            let existing = path.symlink_metadata().ok().filter(|m| m.is_file());
+            if existing.as_ref().is_some_and(|m| {
                 m.len() == size
                     && m.modified().is_ok_and(|old| {
                         old.duration_since(modified)
@@ -331,7 +413,19 @@ impl Source {
             }) {
                 continue;
             }
-            let data = fetch(&format!("head -c {size} -- '{rel}'"))?;
+            let projected = cached
+                .saturating_sub(existing.map_or(0, |m| m.len()))
+                .saturating_add(size);
+            if projected > MAX_LIBRARY_CACHE_BYTES && projected > cached {
+                cache_full = true;
+                continue;
+            }
+            if attempts == MAX_SYNC_FILES {
+                break;
+            }
+            attempts += 1;
+            remaining -= size;
+            let data = fetch(&format!("head -c {size} -- '{rel}'"), size)?;
             if data.len() as u64 != size {
                 continue;
             }
@@ -342,6 +436,10 @@ impl Source {
                 .open(&path)?
                 .set_modified(modified)?;
             count += 1;
+            cached = projected;
+        }
+        if cache_full && count == 0 {
+            return Err("The remote library cache has reached its 8 GiB limit".into());
         }
         Ok(count)
     }
@@ -436,6 +534,25 @@ pub fn collect(dir: &Path, depth: u8, files: &mut Vec<PathBuf>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_responses_stop_at_one_byte_past_the_limit() {
+        let mut input = io::Cursor::new(b"123456");
+        assert!(read_ssh_response(&mut input, 3).is_err());
+        assert_eq!(input.position(), 4);
+        assert_eq!(read_ssh_response(&mut input, 2).unwrap(), b"56");
+    }
+
+    #[test]
+    fn cache_accounting_includes_nested_files() {
+        let temp = library::tests::Temp::new();
+        assert_eq!(cached_bytes(&temp.0.join("missing")).unwrap(), 0);
+        let checkpoint = temp.0.join("checkpoints/save-test");
+        fs::create_dir_all(&checkpoint).unwrap();
+        fs::write(checkpoint.join("summary.json"), b"metadata").unwrap();
+        fs::write(temp.0.join("run.jsonl"), b"recording").unwrap();
+        assert_eq!(cached_bytes(&temp.0).unwrap(), 17);
+    }
 
     #[cfg(windows)]
     #[test]
