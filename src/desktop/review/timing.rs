@@ -1,4 +1,4 @@
-use super::{Row, Run, num, text};
+use super::{Row, Run, num};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -74,23 +74,21 @@ impl Clock {
             return;
         }
         // The collector repeats the most recent 12 events in each snapshot.
-        for i in 1..=12 {
-            let Some(serial) = num(row, &format!("choice_{i}_serial")) else {
-                break;
-            };
+        for choice in crate::telemetry::choices(row) {
+            let serial = choice.serial;
             if serial <= self.serial {
                 continue;
             }
             self.serial = serial;
             self.menu_snapshot = None;
-            let name = text(row, &format!("choice_{i}_class"));
+            let name = choice.text("class").unwrap_or_default();
             if !matches!(name, "EscapeGameMenu" | "SelectionMenu" | "InventoryMenu") {
                 continue;
             }
-            let Some(time) = num(row, &format!("choice_{i}_time")) else {
+            let Some(time) = choice.time else {
                 continue;
             };
-            match text(row, &format!("choice_{i}_event")) {
+            match choice.event {
                 "ui:open" => {
                     self.open.insert(name.to_owned(), (wall, time));
                     self.menu_snapshot = Some((wall, row.clone()));

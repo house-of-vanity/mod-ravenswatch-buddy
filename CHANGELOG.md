@@ -12,6 +12,8 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Check the telemetry version and event window before using live data. Preserve older recordings and report unknown item grants even when the collector cannot name them.
+- **Desktop + In-game** — Flag unverified game builds in Run History and diagnostics. Reuse item and skill catalogs across checkpoint reads.
 - **Desktop + In-game** — Show when an unrecognized item prevents Buddy from verifying the inventory against its catalog.
 - **Desktop** — Bound SSH responses, per-refresh downloads, and the size of remote library and artwork caches.
 - **Desktop** — Use the Windows system OpenSSH client for remote libraries.

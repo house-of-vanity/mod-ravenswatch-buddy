@@ -407,6 +407,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "item_stacks"
                 | "review_stacks"
                 | "review_includes_save"
+                | "game_build"
                 | "inventory_status"
                 | "active_items"
                 | "grant_totals"

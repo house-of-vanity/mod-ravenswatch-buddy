@@ -14,6 +14,12 @@ pub(crate) struct Item {
     pub(crate) rarity: String,
 }
 pub(crate) type Catalog = HashMap<String, Item>;
+pub(crate) static CATALOG: std::sync::LazyLock<Catalog> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/items.json")).expect("embedded item catalog")
+});
+static SKILLS: std::sync::LazyLock<HashMap<String, String>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/save_skills.json")).expect("embedded skill catalog")
+});
 
 #[derive(Serialize)]
 struct Stack<'a> {
@@ -73,8 +79,7 @@ fn class_index(buf: &[u8], name: &str) -> Option<u32> {
 }
 
 pub(crate) fn saved_skills(buf: &[u8]) -> Option<(Vec<serde_json::Value>, Vec<serde_json::Value>)> {
-    let catalog = serde_json::from_str(include_str!("../data/save_skills.json")).ok()?;
-    let (mut held, mut pending) = skills(buf, &catalog)?;
+    let (mut held, mut pending) = skills(buf, &SKILLS)?;
     let row = Checkpoint::parse(buf)
         .map(|c| c.summary())
         .unwrap_or_default();
@@ -217,10 +222,9 @@ fn counts(owned: &[Stack<'_>], registered: Option<&[&Item]>) -> serde_json::Valu
 }
 
 pub fn inspect(path: &Path) -> super::Result<()> {
-    let catalog: Catalog = serde_json::from_str(include_str!("../data/items.json"))?;
     let buf = std::fs::read(path)?;
-    let owned = saved_stacks(&buf, &catalog)?;
-    let registered = registered_items(&buf, &catalog, &owned);
+    let owned = saved_stacks(&buf, &CATALOG)?;
+    let registered = registered_items(&buf, &CATALOG, &owned);
     let summary = counts(&owned, registered.as_deref());
     let powerups = registered.map(|items| {
         items

@@ -50,8 +50,9 @@ function M.owner_resource(p, inventory)
     if not p or p == 0 then return "unknown" end
     local kind = class(p)
     local entity = owner(p, kind)
-    local resource = entity and inventory.resource(entity) or nil
-    return kind, resource, entity
+    if not entity then return kind end
+    local resource, method = inventory.resource(entity)
+    return kind, resource, entity, method
 end
 
 local function inspect(p, rows, status, inventory)

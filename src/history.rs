@@ -128,15 +128,11 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             .get("selection_serial")
             .and_then(Value::as_u64)
             .zip(power);
-        for i in 1..=12 {
-            let field = |key: &str| row.get(&format!("choice_{i}_{key}"));
-            let string = |key: &str| field(key).and_then(Value::as_str);
-            let Some(serial) = field("serial").and_then(Value::as_u64) else {
-                continue;
-            };
-            let Some(kind) = string("event") else {
-                continue;
-            };
+        for choice in crate::telemetry::choices(&row) {
+            let field = |key: &str| choice.field(key);
+            let string = |key: &str| choice.text(key);
+            let serial = choice.serial;
+            let kind = choice.event;
             let (action, key, quality) = match kind {
                 "gameplay:ALTAR_OF_HEROES_PAID" | "altar_revive" => {
                     ("Altar of Heroes", "event", "status")
@@ -193,12 +189,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 _ => continue,
             };
             let id = string(key).unwrap_or("Unknown");
-            if !seen.insert((
-                serial,
-                field("time").and_then(Value::as_u64),
-                kind.to_owned(),
-                id.to_owned(),
-            )) {
+            if !seen.insert((serial, choice.time, kind.to_owned(), id.to_owned())) {
                 continue;
             }
             if kind == "gameplay:CROWS_MAP_REVEAL" {

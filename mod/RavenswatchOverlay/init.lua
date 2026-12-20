@@ -1,3 +1,4 @@
+local protocol = require "protocol"
 local R = require "rsmm"
 local inventory_owner = require "inventory_owner"
 local observers = require "observers"
@@ -170,7 +171,7 @@ local function observe(event, fields)
         end
         R.log("[buddy]", table.concat(parts, " "))
         recent[#recent + 1] = entry
-        if #recent > 12 then table.remove(recent, 1) end
+        if #recent > protocol.limit then table.remove(recent, 1) end
     end)
 end
 
@@ -288,7 +289,7 @@ R.schedule.every(publish_interval, function()
             encounters.attach(row, true)
         end
         attach_config(row)
-        R.overlay.publish{ rows = {row}, meta = observers.meta() }
+        R.overlay.publish{ rows = {protocol.stamp(row)}, meta = observers.meta() }
         return
     end
     local snapshot = collector.sample()
@@ -312,12 +313,7 @@ R.schedule.every(publish_interval, function()
             offers.attach(snapshot, menu)
             rolls.attach(snapshot, menu)
         end
-        for i, entry in ipairs(recent) do
-            for key, value in pairs(entry) do
-                snapshot["choice_" .. i .. "_" .. key] = value
-            end
-        end
-        R.overlay.publish{ rows = { snapshot }, meta = observers.meta() }
+        R.overlay.publish{ rows = { protocol.stamp(snapshot, recent) }, meta = observers.meta() }
     else
         R.overlay.clear()
     end

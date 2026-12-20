@@ -2,17 +2,15 @@ mod cards;
 mod economy;
 mod modifiers;
 mod synergy;
-use crate::inventory::{Catalog, Item};
+use crate::inventory::Item;
 use crate::melodies::Melody;
 use crate::{Result, coach::Row};
 pub(crate) use economy::{balance, sandman, shop_offers, slots};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-static CATALOG: LazyLock<Vec<Item>> = LazyLock::new(|| {
-    let data: Catalog =
-        serde_json::from_str(include_str!("../data/items.json")).expect("embedded item catalog");
-    let mut items: Vec<_> = data.into_values().collect();
+static CATALOG: LazyLock<Vec<&Item>> = LazyLock::new(|| {
+    let mut items: Vec<_> = crate::inventory::CATALOG.values().collect();
     items.sort_by(|a, b| a.id.cmp(&b.id));
     items
 });
@@ -81,7 +79,10 @@ pub fn reward_name(id: &str) -> Option<&'static str> {
 }
 
 pub fn catalog_item(id: &str) -> Option<&'static Item> {
-    CATALOG.iter().find(|x| x.id == id)
+    CATALOG
+        .binary_search_by_key(&id, |item| item.id.as_str())
+        .ok()
+        .map(|index| CATALOG[index])
 }
 
 pub fn name(id: &str) -> &str {
@@ -107,7 +108,7 @@ pub fn shop_price(id: &str) -> Option<u16> {
             _ => return None,
         });
     }
-    match CATALOG.iter().find(|x| x.id == id)?.rarity.as_str() {
+    match catalog_item(id)?.rarity.as_str() {
         "Common" => Some(100),
         "Rare" => Some(150),
         "Epic" => Some(250),

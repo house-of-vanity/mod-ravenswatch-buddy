@@ -202,6 +202,7 @@ struct Event {
 
 #[derive(Default)]
 struct LiveProfile {
+    game_build: std::cell::OnceCell<Option<&'static str>>,
     player: heroes::Player,
     ranks: Option<inventory::Ranks>,
     checkpoint: std::cell::OnceCell<Option<inventory::Checkpoint>>,
@@ -243,6 +244,9 @@ impl LiveProfile {
 
     fn enrich(&mut self, mut snapshot: Snapshot, path: &std::path::Path) -> Snapshot {
         if let Snapshot::Fresh(row) = &mut snapshot {
+            if let Some(build) = self.game_build.get_or_init(|| telemetry::game_build(path)) {
+                row.insert("game_build".into(), (*build).into());
+            }
             heroes::annotate(row);
             heroes::attach_rank(
                 row,

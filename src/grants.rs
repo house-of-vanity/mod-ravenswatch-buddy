@@ -38,6 +38,10 @@ pub fn annotate(row: &mut Row) {
     }
     row.remove("active_items");
     row.remove("item_stacks");
+    if row.get("catalog_miss") == Some(&Value::Bool(true)) {
+        row.insert("inventory_status".into(), json!(UNKNOWN_CATALOG_ITEM));
+        return;
+    }
     row.insert("inventory_status".into(), json!("invalid"));
     let Some(raw) = row.get("grant_totals").and_then(Value::as_str) else {
         return;
@@ -137,6 +141,14 @@ mod tests {
         .unwrap()
         .clone()
     }
+    #[test]
+    fn filtered_unknown_grant_invalidates_partial_totals() {
+        let mut row=json!({"grant_totals":"Damage_Attack=1","catalog_miss":true,"item_stacks":{},"active_items":[]}).as_object().unwrap().clone();
+        annotate(&mut row);
+        assert!(catalog_warning(&row).is_some());
+        assert!(!row.contains_key("item_stacks") && !row.contains_key("active_items"));
+    }
+
     #[test]
     fn counts_copies_once_and_excludes_services() {
         let mut row = frame();

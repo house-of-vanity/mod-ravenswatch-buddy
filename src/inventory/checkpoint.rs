@@ -1,4 +1,4 @@
-use super::{Catalog, class_index, melodies, registered_items, saved_stacks, single_profile, word};
+use super::{CATALOG, class_index, melodies, registered_items, saved_stacks, single_profile, word};
 use crate::coach::Row;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -135,9 +135,8 @@ impl Checkpoint {
             return None;
         }
 
-        let catalog: Catalog = serde_json::from_str(include_str!("../../data/items.json")).ok()?;
-        let owned = saved_stacks(score, &catalog).ok()?;
-        registered_items(buf, &catalog, &owned)?;
+        let owned = saved_stacks(score, &CATALOG).ok()?;
+        registered_items(buf, &CATALOG, &owned)?;
         let items = owned
             .into_iter()
             .map(|s| (s.item.id.clone(), json!(s.quantity)))
