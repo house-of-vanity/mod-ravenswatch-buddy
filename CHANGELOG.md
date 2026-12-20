@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Desktop** — Run History keeps Events and Latest in the footer and removes the duplicate buttons above the timeline.
+
+### Fixed
+
+- **Desktop** — Switching to a controller or keyboard clears lingering mouse highlights and tooltips, including the Favorite hint.
+
 ## [0.2.0] - 2026-12-20
 
 Windows x64 support debuts in this release with an experimental installer and a portable desktop viewer. Run History can now follow a run across devices, and Buddy weighs your recent damage, modifiers and Dream Shards when recommending picks.
