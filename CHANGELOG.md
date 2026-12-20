@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Show when an unrecognized item prevents Buddy from verifying the inventory against its catalog.
 - **Desktop** — Bound SSH responses, per-refresh downloads, and the size of remote library and artwork caches.
 - **Desktop** — Use the Windows system OpenSSH client for remote libraries.
 - **Desktop** — Use Windows XInput for compatible controllers and load its DLL from the Windows system directory.

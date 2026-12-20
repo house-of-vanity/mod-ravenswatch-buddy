@@ -2,6 +2,13 @@ use crate::{coach::Row, items::catalog_item};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+const UNKNOWN_CATALOG_ITEM: &str = "unknown_catalog_item";
+
+pub fn catalog_warning(row: &Row) -> Option<&'static str> {
+    (row.get("inventory_status").and_then(Value::as_str) == Some(UNKNOWN_CATALOG_ITEM))
+        .then_some("Item catalog may be out of date")
+}
+
 // Only discount chapter reloads witnessed by the collector. Keep raw counters for audits.
 fn live_registrations(row: &Row, distinct: usize) -> Option<u64> {
     let calls = row
@@ -42,13 +49,16 @@ pub fn annotate(row: &mut Row) {
         let Some((id, count)) = pair.split_once('=') else {
             return;
         };
-        let Some(item) = catalog_item(id) else { return };
         let Ok(count) = count.parse::<u32>() else {
             return;
         };
-        if count == 0 || !seen.insert(id) {
+        if id.is_empty() || count == 0 || !seen.insert(id) {
             return;
         }
+        let Some(item) = catalog_item(id) else {
+            row.insert("inventory_status".into(), json!(UNKNOWN_CATALOG_ITEM));
+            return;
+        };
         total += u64::from(count);
         if count > 1 && matches!(item.rarity.as_str(), "Legendary" | "Cursed") {
             return;
@@ -68,8 +78,14 @@ pub fn annotate(row: &mut Row) {
             return;
         };
         for (id, value) in saved {
-            let Some(item) = catalog_item(id) else { return };
             let Some(count) = value.as_u64().and_then(|n| u32::try_from(n).ok()) else {
+                return;
+            };
+            if id.is_empty() || count == 0 {
+                return;
+            }
+            let Some(item) = catalog_item(id) else {
+                row.insert("inventory_status".into(), json!(UNKNOWN_CATALOG_ITEM));
                 return;
             };
             let current = stacks.entry(item.id.as_str()).or_default();
@@ -77,7 +93,6 @@ pub fn annotate(row: &mut Row) {
                 return;
             };
             if item.rarity == "Powerups"
-                || count == 0
                 || combined > 1 && matches!(item.rarity.as_str(), "Legendary" | "Cursed")
             {
                 return;
@@ -168,6 +183,26 @@ mod tests {
             assert_eq!(bad["inventory_status"], "registration_mismatch");
             assert!(!bad.contains_key("item_stacks"));
         }
+    }
+
+    #[test]
+    fn unknown_catalog_items_are_distinct_from_malformed_inventory_data() {
+        let mut row = frame();
+        row.insert(
+            "grant_totals".into(),
+            json!("Damage_Attack=2|UnlistedObject=1"),
+        );
+        annotate(&mut row);
+        assert_eq!(
+            catalog_warning(&row),
+            Some("Item catalog may be out of date")
+        );
+        assert!(!row.contains_key("item_stacks"));
+
+        row.insert("grant_totals".into(), json!("UnlistedObject=0"));
+        annotate(&mut row);
+        assert_eq!(catalog_warning(&row), None);
+        assert_eq!(row["inventory_status"], "invalid");
     }
 
     #[test]

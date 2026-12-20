@@ -55,6 +55,17 @@ pub fn classify(row: &Row) -> Screen {
             Screen::Blocked
         };
     }
+    if let Some(warning) = crate::grants::catalog_warning(row)
+        && (matches!(class, Some("SandmanMenu" | "MagicMirrorMenu"))
+            || flag("shop")
+            || (crate::item_coach::item_menu(row)
+                && text("stock_probe_status") != Some("awaiting_reroll")))
+    {
+        return hint(
+            warning,
+            "This inventory includes an item Buddy cannot identify.",
+        );
+    }
     let low = match (
         row.get("hp").and_then(Value::as_f64),
         row.get("max_hp").and_then(Value::as_f64),
@@ -297,6 +308,22 @@ pub fn classify(row: &Row) -> Screen {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unknown_catalog_item_warns_in_the_shop_and_respects_blocked_menus() {
+        let mut row = json!({"grant_totals":"UnlistedObject=1","selection_screen":"SandmanMenu"});
+        let row = row.as_object_mut().unwrap();
+        crate::grants::annotate(row);
+        assert!(
+            matches!(classify(row), Screen::Hint(advice) if advice.title == "Item catalog may be out of date")
+        );
+        row.insert("selection_blocked".into(), json!(true));
+        assert!(matches!(classify(row), Screen::Blocked));
+        row.remove("selection_blocked");
+        row.remove("selection_screen");
+        assert!(matches!(classify(row), Screen::Normal));
+    }
+
     #[test]
     fn run_rules_override_fountain_and_melody_hints() {
         let mut r = json!({"selection_screen":"SelectionMenu","selection_context":"healing_fountain",

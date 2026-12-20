@@ -159,6 +159,11 @@ impl App {
                         },
                         Some(entries.iter().map(|e| e.count as usize).sum()),
                     );
+                    if group == 1
+                        && let Some(warning) = crate::grants::catalog_warning(row)
+                    {
+                        ui.label(small(warning));
+                    }
                     if entries.is_empty() {
                         ui.label(small(if group == 1 {
                             if matches!(text(row, "inventory_status"), "reconciled" | "saved") {
