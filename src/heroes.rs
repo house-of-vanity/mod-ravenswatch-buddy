@@ -676,7 +676,7 @@ fn inventory_bonus(
     hero: &str,
     talent: &Talent,
     rules: crate::modifiers::Modifiers,
-) -> Option<(u64, &'static str)> {
+) -> Option<(u8, &'static str)> {
     let has = |id| coach::item(row, id);
     let tag = |name| talent.tags.iter().any(|t| t == name);
     Some(match (hero, talent.name.as_str()) {
@@ -758,7 +758,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
     let rules = modifiers::for_talents(row, hero);
     let score = |t: &Talent, tier: u64| {
         let mut points = tier * 7;
-        let mut reason = String::new();
+        let mut affinity = None;
         // Count each supporting talent once, giving the starting choice extra weight.
         for other in &held {
             let common = t
@@ -775,19 +775,37 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                     })
                 });
             if let Some(tag) = common {
-                points += if other.stage == 0 { 16 } else { 8 };
-                if reason.is_empty() || other.stage == 0 {
-                    reason = format!("{} · {} with {}", hero.name, tag, other.name);
+                let bonus = if other.stage == 0 { 16 } else { 8 };
+                points += bonus;
+                if affinity.as_ref().is_none_or(|(weight, _)| bonus > *weight) {
+                    affinity = Some((
+                        bonus,
+                        format!("{} · {} with {}", hero.name, tag, other.name),
+                    ));
                 }
             }
         }
+        // A shared ability tag often applies to several offers. Prefer a specific
+        // interaction when explaining the ranking.
+        let mut reason = String::new();
+        let mut strongest = 0;
+        let mut adjust = |delta: i64, description: String| {
+            let next = points.saturating_add_signed(delta);
+            let impact = points.abs_diff(next);
+            points = next;
+            if impact > strongest {
+                strongest = impact;
+                reason = description;
+            }
+        };
         if let Some((bonus, why)) = inventory_bonus(row, &hero.name, t, rules) {
-            points += bonus;
-            reason = why.into();
+            adjust(i64::from(bonus), why.into());
         }
         if pearl && let Some(status) = t.applies.iter().find(|s| !statuses.contains(s.as_str())) {
-            points += 10;
-            reason = format!("{status} can add 15% Power DMG via Flaming Pearl");
+            adjust(
+                10,
+                format!("{status} can add 15% Power DMG via Flaming Pearl"),
+            );
         }
         for (tag, id) in [
             ("Power", "Reduce_Primary_CD"),
@@ -801,10 +819,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                 t.uses(tag)
             };
             if helps && t.active_tag(rules, tag) && coach::item(row, id) {
-                points += 6;
-                if reason.is_empty() {
-                    reason = format!("{tag} with {}", crate::items::name(id));
-                }
+                adjust(6, format!("{tag} with {}", crate::items::name(id)));
             }
         }
         for (tag, stat) in [
@@ -817,26 +832,21 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                     .and_then(|v| v.as_f64())
                     .is_some_and(|m| m > 0. && m < 1.)
             {
-                points += 4;
-                if reason.is_empty() {
-                    reason = format!("Shorter {tag} cooldown");
-                }
+                adjust(4, format!("Shorter {tag} cooldown"));
             }
         }
         if let Some((bonus, why)) = comparison.bonus(
             &t.name,
             focus.filter(|f| t.stage == 1 && t.active_tag(rules, f.ability) && t.scales(f.ability)),
         ) {
-            points += u64::from(bonus);
-            reason = why;
+            adjust(i64::from(bonus), why);
         }
         let mut combos = held
             .iter()
             .filter_map(|other| pairs::find(&hero.name, &other.name, &t.name));
         if let Some(combo) = combos.next() {
             // A second interaction can break a tie, but is worth less than one rarity tier.
-            points += if combos.next().is_some() { 22 } else { 18 };
-            reason = combo.into();
+            adjust(if combos.next().is_some() { 22 } else { 18 }, combo.into());
         }
         // The extra attacks can delay the explosion when clearing early camps.
         if hero.name == "Melusine"
@@ -848,33 +858,43 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                 )
             })
         {
-            points = points.saturating_sub(6);
-            reason = "Automatic attacks can delay Final Burst".into();
+            adjust(-6, "Automatic attacks can delay Final Burst".into());
         }
         if lifesteal && grants_attack_speed(&t.name) && t.active_tag(rules, "Attack") {
-            points += 6;
-            reason = "Faster attacks can sustain lifesteal".into();
+            adjust(6, "Faster attacks can sustain lifesteal".into());
         }
-        if healing_burst && matches!(t.name.as_str(), "Defensive Reload" | "Large Chambers") {
-            points += 6;
-            reason = if t.name == "Defensive Reload" {
-                "Defense reloads your next lifesteal burst"
+        let burst_note =
+            if healing_burst && matches!(t.name.as_str(), "Defensive Reload" | "Large Chambers") {
+                let why = if t.name == "Defensive Reload" {
+                    "Defense reloads your next lifesteal burst"
+                } else {
+                    "More ammo for Volcanic Shots lifesteal"
+                };
+                adjust(6, why.into());
+                Some(why)
             } else {
-                "More ammo for Volcanic Shots lifesteal"
-            }
-            .into();
-        }
+                None
+            };
         if let Some((delta, why)) = t.modifier_fit(rules) {
-            points = points.saturating_add_signed(i64::from(delta));
-            if reason.is_empty()
-                || delta <= 0
-                || matches!(t.name.as_str(), "Adrenaline" | "Angel and Demon")
-            {
+            adjust(i64::from(delta), why.into());
+            if reason.is_empty() {
                 reason = why.into();
+            } else if reason != why
+                && (delta <= 0 || matches!(t.name.as_str(), "Adrenaline" | "Angel and Demon"))
+            {
+                reason.push_str(" · ");
+                reason.push_str(why);
             }
         }
         if reason.is_empty() {
-            reason = format!("{} · Higher rarity", hero.name);
+            reason =
+                affinity.map_or_else(|| format!("{} · Higher rarity", hero.name), |(_, why)| why);
+        }
+        if let Some(why) = burst_note
+            && reason != why
+        {
+            reason.push_str(" · ");
+            reason.push_str(why);
         }
         (points, reason)
     };
@@ -1236,6 +1256,20 @@ mod tests {
         assert!(text.contains("Wild Waltz") && text.contains("Poison Flask"));
         row["offer_2"] = json!("UltimatePower1");
         assert!(ultimate(row.as_object().unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_smaller_lifesteal_bonus_does_not_hide_the_stronger_talent_pair() {
+        let row = json!({
+            "hero_name":"Kintaro", "held_talents":"AttackQuestLightning",
+            "skill_menu":1, "offer_count":2, "offer_1":"AttackChainSpeed", "offer_tier_1":0,
+            "offer_2":"PassiveArmor", "offer_tier_2":0, "life_on_hit_basic":1.0,
+        });
+        let row = row.as_object().unwrap();
+        let ranking = ranked_offers(identify(row).unwrap(), row).unwrap();
+        let (points, talent, reason) = &ranking.cards[0];
+        assert_eq!((*points, talent.name.as_str()), (40, "Frenzy"));
+        assert_eq!(reason, "Faster attacks reach lightning finishers sooner");
     }
 
     #[test]
