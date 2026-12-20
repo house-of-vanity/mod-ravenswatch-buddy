@@ -122,16 +122,9 @@ impl App {
         let p = ui.painter();
         if let Some(name) = settings.difficulty {
             let at = pos2(center, rect.top() + if count == 0 { 38. } else { 22. });
-            if !self.challenge_icon(ui, name, at, 35. * scale) {
-                diamond(p, at, 16. * scale, BG, GOLD);
-                p.text(
-                    at,
-                    Align2::CENTER_CENTER,
-                    name.chars().next().unwrap(),
-                    face(16.),
-                    GOLD,
-                );
-            }
+            difficulty_badge(ui, name, at, 35. * scale, |ui, id, at, size| {
+                self.challenge_icon(ui, id, at, size)
+            });
         }
         let y = rect.top()
             + if settings.difficulty.is_some() {
@@ -142,21 +135,9 @@ impl App {
         let start = layout.first_modifier(count);
         for (i, m) in settings.modifiers.iter().take(2).enumerate() {
             let at = pos2(start + i as f32 * 28. * scale, y);
-            let fill = if m.helpful {
-                Color32::from_rgb(226, 195, 144)
-            } else {
-                Color32::from_rgb(180, 174, 201)
-            };
-            diamond(p, at, 13. * scale, fill, fill);
-            if !self.challenge_icon(ui, m.id, at, 17. * scale) {
-                p.text(
-                    at,
-                    Align2::CENTER_CENTER,
-                    m.name.chars().next().unwrap(),
-                    face(13. * scale),
-                    BG,
-                );
-            }
+            modifier_badge(ui, m, at, 13. * scale, |ui, id, at, size| {
+                self.challenge_icon(ui, id, at, size)
+            });
         }
         if count > 2 {
             p.text(
@@ -181,16 +162,137 @@ impl App {
                     .challenge_focus
                     .is_some_and(|until| Instant::now() < until))
         {
-            Tooltip::for_widget(response).width(260.).show(|ui| {
-                if let Some(difficulty) = settings.difficulty {
-                    ui.label(title(difficulty, 18.).color(GOLD));
-                }
-                for m in &settings.modifiers {
-                    ui.label(title(m.name, 16.).color(if m.helpful { GOLD } else { VIOLET }));
-                    ui.label(small(m.effect));
-                }
+            guide(response, settings, |ui, id, at, size| {
+                self.challenge_icon(ui, id, at, size)
             });
         }
+    }
+}
+
+fn guide(
+    row: &Response,
+    settings: &Challenges,
+    mut icon: impl FnMut(&Ui, &str, Pos2, f32) -> bool,
+) -> Option<Rect> {
+    let count = settings.modifiers.len();
+    let screen = row.ctx.content_rect();
+    let width = if count == 0 { 182_f32 } else { 322. }.min((screen.width() - 42.).max(1.));
+    let frame = Frame::popup(&row.ctx.style())
+        .fill(PANEL)
+        .stroke(Stroke::new(1_f32, EDGE))
+        .inner_margin(Margin::symmetric(16, 13))
+        .corner_radius(6);
+    let mut tip = Tooltip::for_widget(row).gap(10.).width(width);
+    tip.popup = tip
+        .popup
+        .frame(frame)
+        .align(RectAlign::RIGHT)
+        .align_alternatives(&[RectAlign::RIGHT_START, RectAlign::RIGHT_END]);
+    tip.show(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 0.;
+        let (header, _) = ui.allocate_exact_size(vec2(width, 40.), Sense::hover());
+        let p = ui.painter();
+        let mut title_at = header.left_center();
+        if let Some(name) = settings.difficulty {
+            let at = title_at + vec2(20., 0.);
+            difficulty_badge(ui, name, at, 40., &mut icon);
+            title_at.x += 50.;
+        }
+        p.text(
+            title_at,
+            Align2::LEFT_CENTER,
+            settings.difficulty.unwrap_or("Modifiers"),
+            face(24.),
+            GOLD,
+        );
+        if count == 0 {
+            return;
+        }
+        let label = if count == 1 {
+            "1 modifier".to_owned()
+        } else {
+            format!("{count} modifiers")
+        };
+        p.text(
+            header.right_center(),
+            Align2::RIGHT_CENTER,
+            label,
+            FontId::proportional(13.),
+            DUST,
+        );
+        let edge = header.right_bottom() + vec2(-4., 10.);
+        p.hline(header.left()..=edge.x, edge.y, Stroke::new(1_f32, EDGE));
+        diamond(p, edge, 4., PANEL, GOLD);
+        ui.add_space(19.);
+        for m in &settings.modifiers {
+            let effect = ui.painter().layout(
+                m.effect.into(),
+                FontId::proportional(14.),
+                PAPER,
+                (width - 51.).max(1.),
+            );
+            let (line, _) = ui.allocate_exact_size(
+                vec2(width, 53_f32.max(34. + effect.size().y)),
+                Sense::hover(),
+            );
+            let at = line.left_center() + vec2(19., 0.);
+            modifier_badge(ui, m, at, 19., &mut icon);
+            let name = line.left_top() + vec2(51., 5.);
+            ui.painter().text(
+                name,
+                Align2::LEFT_TOP,
+                m.name,
+                face(18.),
+                if m.helpful { GOLD } else { VIOLET },
+            );
+            ui.painter().galley(name + vec2(0., 23.), effect, PAPER);
+        }
+    })
+    .map(|shown| shown.response.rect)
+}
+
+fn difficulty_badge(
+    ui: &Ui,
+    name: &str,
+    at: Pos2,
+    size: f32,
+    mut icon: impl FnMut(&Ui, &str, Pos2, f32) -> bool,
+) {
+    if !icon(ui, name, at, size) {
+        let radius = size * 0.45;
+        diamond(ui.painter(), at, radius, BG, GOLD);
+        ui.painter().text(
+            at,
+            Align2::CENTER_CENTER,
+            name.chars().next().unwrap(),
+            face(radius),
+            GOLD,
+        );
+    }
+}
+
+fn modifier_badge(
+    ui: &Ui,
+    m: &crate::desktop::challenges::Modifier,
+    at: Pos2,
+    radius: f32,
+    mut icon: impl FnMut(&Ui, &str, Pos2, f32) -> bool,
+) {
+    let fill = if m.helpful {
+        Color32::from_rgb(226, 195, 144)
+    } else {
+        Color32::from_rgb(180, 174, 201)
+    };
+    diamond(ui.painter(), at, radius, fill, fill);
+    if !icon(ui, m.id, at, radius * 1.31) {
+        ui.painter().text(
+            at,
+            Align2::CENTER_CENTER,
+            m.name.chars().next().unwrap(),
+            face(radius),
+            BG,
+        );
     }
 }
 
