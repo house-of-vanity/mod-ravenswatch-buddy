@@ -142,6 +142,31 @@ impl Servers {
     }
 }
 
+#[derive(Debug, Default, PartialEq)]
+pub struct SyncReport {
+    pub updated: usize,
+    pub(super) oversized: usize,
+    pub(super) full: usize,
+    pub(super) deferred: usize,
+    pub(super) changed: usize,
+}
+
+impl SyncReport {
+    pub fn warning(&self) -> Option<String> {
+        let parts = [
+            (self.oversized, "over 512 MiB"),
+            (self.full, "blocked by the 8 GiB cache limit"),
+            (self.deferred, "deferred until the next refresh"),
+            (self.changed, "changed during transfer"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count != 0)
+        .map(|(count, why)| format!("{count} {why}"))
+        .collect::<Vec<_>>();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+}
+
 impl Source {
     pub fn can_restore(&self) -> bool {
         self.local && cfg!(target_os = "linux")
@@ -331,7 +356,7 @@ impl Source {
         library::atomic(&root.join("challenges-v1"), b"1")?;
         Ok(root)
     }
-    pub fn compact_cache(&self) -> Result<()> {
+    pub fn compact_cache(&self, verified: impl Fn(&Path) -> bool) -> Result<()> {
         if self.host.is_none() {
             return Ok(());
         }
@@ -356,15 +381,21 @@ impl Source {
                 continue;
             }
             let archive = path.with_extension("jsonl.zst");
-            if archive.is_file() && !archive.is_symlink() && archived_prefix(&path, &archive)? {
+            if archive.is_file()
+                && !archive.is_symlink()
+                && verified(&archive)
+                && archived_prefix(&path, &archive)?
+            {
                 fs::remove_file(path)?;
             }
         }
         Ok(())
     }
 
-    pub fn sync(&self) -> Result<usize> {
-        let Some(host) = &self.host else { return Ok(0) };
+    pub fn sync(&self) -> Result<SyncReport> {
+        let Some(host) = &self.host else {
+            return Ok(SyncReport::default());
+        };
         let fetch = |script: &str, limit: u64| {
             Self::ssh(
                 host,
@@ -378,14 +409,21 @@ impl Source {
             r#"for d in recordings checkpoints; do if test -d "$d"; then find "$d" -maxdepth 3 -type f -printf '%T@ %s %p\n'; fi; done"#,
             MAX_SSH_METADATA_BYTES,
         )?;
+        self.download(&list, fetch)
+    }
+
+    fn download(
+        &self,
+        list: &[u8],
+        fetch: impl Fn(&str, u64) -> Result<Vec<u8>>,
+    ) -> Result<SyncReport> {
         let _lock = lock_cache(&self.root)?;
-        let mut count = 0;
+        let mut report = SyncReport::default();
         let mut attempts = 0;
         let mut remaining = MAX_SYNC_BYTES;
         let mut cached = cached_bytes(&self.root.join("recordings"))?
             .saturating_add(cached_bytes(&self.root.join("checkpoints"))?);
-        let mut cache_full = false;
-        for line in std::str::from_utf8(&list)?.lines() {
+        for line in std::str::from_utf8(list)?.lines() {
             let mut fields = line.splitn(3, ' ');
             let (Some(t), Some(size), Some(rel)) = (fields.next(), fields.next(), fields.next())
             else {
@@ -395,9 +433,6 @@ impl Source {
                 continue;
             }
             let size = size.parse::<u64>()?;
-            if size > remaining {
-                continue;
-            }
             let modified = SystemTime::UNIX_EPOCH
                 .checked_add(Duration::try_from_secs_f64(t.parse()?)?)
                 .ok_or("Remote file modification time is out of range")?;
@@ -413,20 +448,26 @@ impl Source {
             }) {
                 continue;
             }
+            if size > MAX_SYNC_BYTES {
+                report.oversized += 1;
+                continue;
+            }
+            if attempts == MAX_SYNC_FILES || size > remaining {
+                report.deferred += 1;
+                continue;
+            }
             let projected = cached
                 .saturating_sub(existing.map_or(0, |m| m.len()))
                 .saturating_add(size);
             if projected > MAX_LIBRARY_CACHE_BYTES && projected > cached {
-                cache_full = true;
+                report.full += 1;
                 continue;
-            }
-            if attempts == MAX_SYNC_FILES {
-                break;
             }
             attempts += 1;
             remaining -= size;
             let data = fetch(&format!("head -c {size} -- '{rel}'"), size)?;
             if data.len() as u64 != size {
+                report.changed += 1;
                 continue;
             }
             fs::create_dir_all(path.parent().unwrap())?;
@@ -435,13 +476,10 @@ impl Source {
                 .write(true)
                 .open(&path)?
                 .set_modified(modified)?;
-            count += 1;
+            report.updated += 1;
             cached = projected;
         }
-        if cache_full && count == 0 {
-            return Err("The remote library cache has reached its 8 GiB limit".into());
-        }
-        Ok(count)
+        Ok(report)
     }
 }
 
@@ -521,7 +559,7 @@ pub fn collect(dir: &Path, depth: u8, files: &mut Vec<PathBuf>) -> Result<()> {
             collect(&e.path(), depth - 1, files)?;
         }
         if ty.is_file()
-            && ((name.ends_with(".jsonl") && !e.path().with_extension("jsonl.zst").is_file())
+            && (name.ends_with(".jsonl")
                 || name.ends_with(".jsonl.zst")
                 || (name.ends_with(".ob") && !name.ends_with("_Temp.ob")))
         {
@@ -584,7 +622,7 @@ mod tests {
         assert!(Source::new(Some(" ")).unwrap().local);
         let all = Source::new(Some(ALL_DEVICES)).unwrap();
         assert!(!all.local && all.all_devices && all.host.is_none() && !all.can_restore());
-        assert_eq!(all.sync().unwrap(), 0);
+        assert_eq!(all.sync().unwrap(), SyncReport::default());
         assert!(Source::new(Some(".")).unwrap().host.is_none());
         assert!(Source::new(Some("ssh://-V")).is_err());
     }
@@ -609,6 +647,40 @@ mod tests {
     }
 
     #[test]
+    fn transfer_limits_are_partial_syncs_even_when_no_files_fit() {
+        let tmp = library::tests::Temp::new();
+        let source = Source {
+            root: tmp.0.clone(),
+            host: Some("example".into()),
+            local: false,
+            all_devices: false,
+        };
+        let list = format!(
+            "1 {} recordings/large.jsonl\n1 1 recordings/ok.jsonl\n1 3 recordings/short.jsonl",
+            MAX_SYNC_BYTES + 1
+        );
+        let report = source
+            .download(list.as_bytes(), |_, size| {
+                assert!(size <= 3);
+                Ok(vec![42])
+            })
+            .unwrap();
+        assert_eq!(
+            (report.updated, report.oversized, report.changed),
+            (1, 1, 1)
+        );
+        assert!(report.warning().unwrap().contains("512 MiB"));
+        let report = source
+            .download(b"1 1 recordings/ok.jsonl", |_, _| panic!())
+            .unwrap();
+        assert_eq!(report.warning(), None);
+        let full = SyncReport {
+            full: 1,
+            ..Default::default()
+        };
+        assert!(full.warning().unwrap().contains("8 GiB"));
+    }
+    #[test]
     fn compact_only_verified_live_prefixes_in_remote_cache() {
         let tmp = library::tests::Temp::new();
         let dir = tmp.0.join("recordings");
@@ -624,18 +696,20 @@ mod tests {
         let data = zstd::encode_all(&b"first second"[..], 1).unwrap();
         fs::write(&raw, b"first").unwrap();
         fs::write(&archive, &data).unwrap();
-        source.compact_cache().unwrap();
+        source.compact_cache(|_| true).unwrap();
         assert!(raw.exists());
         source.host = Some("example".into());
         fs::write(&archive, &data[..data.len() - 1]).unwrap();
-        source.compact_cache().unwrap();
+        source.compact_cache(|_| true).unwrap();
         assert!(raw.exists());
         fs::write(&archive, &data).unwrap();
         fs::write(&raw, b"other").unwrap();
-        source.compact_cache().unwrap();
+        source.compact_cache(|_| true).unwrap();
         assert!(raw.exists());
         fs::write(&raw, b"first").unwrap();
-        source.compact_cache().unwrap();
+        source.compact_cache(|_| false).unwrap();
+        assert!(raw.exists());
+        source.compact_cache(|_| true).unwrap();
         assert!(!raw.exists());
         assert_eq!(fs::read(archive).unwrap(), data);
     }

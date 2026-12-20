@@ -477,7 +477,15 @@ fn read_recording_line(
     Ok(read != 0)
 }
 
+#[cfg(test)]
 fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
+    load_file(path, modified, &mut None)
+}
+fn load_file(
+    path: &Path,
+    modified: SystemTime,
+    warning: &mut Option<String>,
+) -> Result<Vec<Arc<Run>>> {
     let name = path.file_name().unwrap().to_string_lossy();
     let saved = name.ends_with(".ob");
     let id = if saved {
@@ -528,6 +536,8 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     let mut recovery = recovery::Build::default();
     let mut end = 0;
     let mut last_boss = None;
+    let mut number = 0;
+    let live = name.ends_with(".jsonl");
     let mut remaining = MAX_RECORDING_BYTES;
     let mut input = library::reader(path)?;
     let mut line = String::new();
@@ -537,13 +547,24 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         &mut remaining,
         MAX_RECORDING_LINE_BYTES,
     )? {
-        let line = line.trim_end_matches(['\r', '\n']);
-        let Ok(ev) = serde_json::from_str::<Event>(line) else {
-            continue;
+        number += 1;
+        let ev = match Event::parse(&line, end) {
+            Ok(ev) => ev,
+            // A live writer may still be appending the last line.
+            Err(err)
+                if live
+                    && !line.ends_with('\n')
+                    && err
+                        .downcast_ref::<serde_json::Error>()
+                        .is_some_and(|e| e.is_eof()) =>
+            {
+                break;
+            }
+            Err(e) => {
+                warning.get_or_insert_with(|| format!("line {number}: {e}"));
+                continue;
+            }
         };
-        if ev.version != 1 || ev.elapsed_ms < end {
-            continue;
-        }
         end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
             player.gap(&ev.snapshot);
@@ -659,6 +680,9 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
         }
         run.observe(snapshot(row, end - run.offset, &mut recovery));
     }
+    if !live && number == 0 {
+        *warning = Some("Empty recording".into());
+    }
     if let Some(mut run) = current {
         legacy.finish(&mut run);
         timer.finish(&mut run);
@@ -681,18 +705,20 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
 
 type FileStamp = (SystemTime, u64);
 type Loaded = std::result::Result<Vec<Arc<Run>>, String>;
-type Cached = (FileStamp, [Option<FileStamp>; 2], Loaded);
+type Cached = (FileStamp, [Option<FileStamp>; 2], Loaded, Option<String>);
 
 struct Pending {
     path: PathBuf,
     stamp: FileStamp,
     deps: [Option<FileStamp>; 2],
     records: Loaded,
+    warning: Option<String>,
 }
 
 fn read_changes(files: &mut [Pending]) {
     let read = |file: &mut Pending| {
-        file.records = load(&file.path, file.stamp.0).map_err(|error| error.to_string());
+        file.records = load_file(&file.path, file.stamp.0, &mut file.warning)
+            .map_err(|error| error.to_string());
     };
     if files.len() < 2 {
         files.iter_mut().for_each(read);
@@ -754,11 +780,23 @@ impl Index {
         }
     }
 
+    pub fn verified(&self, path: &Path) -> bool {
+        self.files
+            .get(path)
+            .is_some_and(|(stamp, _, data, warning)| {
+                warning.is_none()
+                    && data.as_ref().is_ok_and(|runs| !runs.is_empty())
+                    && path
+                        .metadata()
+                        .is_ok_and(|m| m.len() == stamp.1 && m.modified().ok() == Some(stamp.0))
+            })
+    }
+
     pub fn warning(&self) -> Option<String> {
         let failures = self
             .files
             .iter()
-            .filter_map(|(path, entry)| Some((path, entry.2.as_ref().err()?)));
+            .filter_map(|(path, entry)| Some((path, entry.2.as_ref().err().or(entry.3.as_ref())?)));
         let count = failures.clone().count();
         let (path, error) = failures.min_by_key(|(path, _)| *path)?;
         Some(format!(
@@ -800,6 +838,7 @@ impl Index {
                 stamp,
                 deps,
                 records: Ok(Vec::new()),
+                warning: None,
             });
         }
         read_changes(&mut pending);
@@ -808,6 +847,7 @@ impl Index {
             stamp,
             deps,
             mut records,
+            warning,
         } in pending
         {
             if self.all_devices
@@ -823,15 +863,29 @@ impl Index {
                     run.parts[0].clone_from(&run.id);
                 }
             }
-            self.files.insert(p, (stamp, deps, records));
+            self.files.insert(p, (stamp, deps, records, warning));
         }
         if let Some(list) = &self.grouped {
             return Ok(list.clone());
         }
         let list = self
             .files
-            .values()
-            .filter_map(|v| v.2.as_ref().ok())
+            .iter()
+            .filter_map(|(path, v)| {
+                let runs = v.2.as_ref().ok()?;
+                if path.extension().is_some_and(|s| s == "jsonl")
+                    && self.verified(&path.with_extension("jsonl.zst"))
+                {
+                    return None;
+                }
+                if path.extension().is_some_and(|s| s == "zst")
+                    && v.3.is_some()
+                    && self.verified(&path.with_extension(""))
+                {
+                    return None;
+                }
+                Some(runs)
+            })
             .flat_map(|runs| runs.iter().cloned())
             .collect::<Vec<_>>();
         let list = if self.all_devices {
@@ -1606,6 +1660,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unreadable_archive_never_hides_a_healthy_raw_recording() {
+        let tmp = library::tests::Temp::new();
+        let raw = tmp.0.join("game.jsonl");
+        let archive = raw.with_extension("jsonl.zst");
+        let frame =
+            br#"{"version":1,"elapsed_ms":1,"snapshot":{"status":"fresh","data":{"level":2}}}"#;
+        std::fs::write(&raw, frame).unwrap();
+        let mut index = Index::default();
+        for bad in [
+            vec![0, 1, 2],
+            zstd::encode_all(&b"bad json\n"[..], 1).unwrap(),
+            zstd::encode_all([frame.as_slice(), b"\n{}\n"].concat().as_slice(), 1).unwrap(),
+        ] {
+            std::fs::write(&archive, bad).unwrap();
+            let runs = index.scan(&tmp.0).unwrap();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].file, raw);
+            assert!(index.warning().is_some());
+            assert!(!index.verified(&archive));
+        }
+        std::fs::write(&archive, zstd::encode_all(frame.as_slice(), 1).unwrap()).unwrap();
+        let runs = index.scan(&tmp.0).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].file, archive);
+        assert!(index.warning().is_none());
+    }
     #[test]
     fn unreadable_recording_is_reported_and_retried_only_when_it_changes() {
         let temp = library::tests::Temp::new();
