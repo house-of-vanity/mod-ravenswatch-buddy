@@ -8,6 +8,7 @@ mod transfiguration;
 // Stages and unlocks checked against each hero's /Talents page on ravenswatch.wiki.gg.
 use crate::coach::{self, Advice, AdviceKind, Row};
 use serde::Deserialize;
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
     sync::LazyLock,
@@ -338,14 +339,31 @@ pub fn attach_rank(row: &mut Row, ranks: &crate::inventory::Ranks) {
     }
 }
 
+fn partner_present(row: &Row, name: &str) -> bool {
+    let Some(rows) = row.get("party_rows").and_then(Value::as_array) else {
+        return false;
+    };
+    (2..=4).contains(&rows.len())
+        && ["game_session_size", "hero_count"].iter().all(|k| {
+            row.get(*k)
+                .is_none_or(|v| v.as_u64() == Some(rows.len() as u64))
+        })
+        && rows.iter().skip(1).filter_map(Value::as_object).any(|p| {
+            !p.contains_key("transformed_hero")
+                && !p.contains_key("hero_binding_lost")
+                && identify(p).is_some_and(|h| h.name == name)
+        })
+}
+
 pub fn restriction(row: &Row, id: &str) -> Option<String> {
     let hero = identify(row)?;
     let talent = hero.lookup(id)?;
     if hero.rank(row).is_some_and(|rank| rank < talent.rank) {
         return Some(format!("unlocks at rank {}", talent.rank));
     }
-    // Current telemetry cannot confirm a partner's identity.
-    if let Some(partner) = &talent.partner {
+    if let Some(partner) = &talent.partner
+        && !partner_present(row, partner)
+    {
         return Some(format!("requires {partner} in co-op"));
     }
     None
@@ -474,6 +492,20 @@ fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
             "Eternal Sun · Boost Human Special at range",
         ),
         "Scarlet" => ("Devourer", "Finish enemies with Werewolf Power to gain DMG"),
+        "Juliet"
+            if !offered.contains("Volcanic Shots")
+                && rank >= 5
+                && offered.contains("Wedding Gifts")
+                && partner_present(row, "Romeo") =>
+        {
+            (
+                "Wedding Gifts",
+                "Chance to share magical objects with Romeo",
+            )
+        }
+        "Juliet" if !offered.contains("Volcanic Shots") => {
+            ("Kiss the Groom", "Use Special to build critical chance")
+        }
         "Juliet" => ("Volcanic Shots", "Attack right after Dash for a burst"),
         "Romeo" => (
             "Kiss the Bride",
@@ -494,10 +526,11 @@ fn starter(hero: &Hero, row: &Row) -> Option<Advice> {
         _ => return None,
     };
     if !offered.contains(pick)
-        || !hero
-            .talents
-            .iter()
-            .any(|t| t.name == pick && t.partner.is_none() && t.rank <= rank)
+        || !hero.talents.iter().any(|t| {
+            t.name == pick
+                && t.partner.as_ref().is_none_or(|p| partner_present(row, p))
+                && t.rank <= rank
+        })
     {
         return None;
     }
@@ -726,6 +759,35 @@ fn inventory_bonus(
     })
 }
 
+struct Score {
+    points: u64,
+    reason: String,
+    rarity: u64,
+    fit: u64,
+    strongest: u64,
+    link: String,
+}
+
+impl Score {
+    fn explain(&mut self, runner: &Self, hero: &str) {
+        let rarity = self.rarity.saturating_sub(runner.rarity);
+        let fit = self.fit.saturating_sub(runner.fit);
+        if self.points <= runner.points || rarity.max(fit) <= self.strongest {
+            return;
+        }
+        let why = if rarity > fit {
+            format!("{hero} · Higher rarity")
+        } else {
+            std::mem::take(&mut self.link)
+        };
+        if self.strongest > 0 && self.reason != why {
+            self.reason = format!("{why} · {}", self.reason);
+        } else {
+            self.reason = why;
+        }
+    }
+}
+
 struct Ranking<'a> {
     cards: Vec<(u64, &'a Talent, String)>,
     reroll: Option<Advice>,
@@ -759,6 +821,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
     let score = |t: &Talent, tier: u64| {
         let mut points = tier * 7;
         let mut affinity = None;
+        let mut matches = 0u32;
         // Count each supporting talent once, giving the starting choice extra weight.
         for other in &held {
             let common = t
@@ -776,7 +839,7 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                 });
             if let Some(tag) = common {
                 let bonus = if other.stage == 0 { 16 } else { 8 };
-                points += bonus;
+                matches += 1;
                 if affinity.as_ref().is_none_or(|(weight, _)| bonus > *weight) {
                     affinity = Some((
                         bonus,
@@ -785,8 +848,15 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                 }
             }
         }
-        // A shared ability tag often applies to several offers. Prefer a specific
-        // interaction when explaining the ranking.
+        // Count the strongest link in full, then +4/+2/+1. Repeated broad
+        // tags alone cannot outweigh a known pair plus a rarity step.
+        let fit = affinity.as_ref().map_or(0, |(first, _)| {
+            first
+                + (0..matches.saturating_sub(1).min(3))
+                    .map(|i| 4u64 >> i)
+                    .sum::<u64>()
+        });
+        points += fit;
         let mut reason = String::new();
         let mut strongest = 0;
         let mut adjust = |delta: i64, description: String| {
@@ -798,6 +868,32 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                 reason = description;
             }
         };
+        if coach::party(row) {
+            match t.name.as_str() {
+                "Healing Blades"
+                | "Angel and Demon"
+                | "Overflowing Passion"
+                | "Passion Dance"
+                | "Soothing Presence"
+                | "Spring Water"
+                | "Natural Harmony"
+                | "Healing Rose"
+                | "Divine Palm"
+                | "Leeching Charm"
+                | "Perfect Harmony"
+                    if rules.healing(&t.name) =>
+                {
+                    adjust(
+                        if rules.disease { 3 } else { 7 },
+                        "Heal nearby heroes in co-op".into(),
+                    )
+                }
+                "Comforting Presence" | "Ice Shield" | "Protective Crown" | "Battle Cry" => {
+                    adjust(6, "Shield nearby heroes in co-op".into())
+                }
+                _ => {}
+            }
+        }
         if let Some((bonus, why)) = inventory_bonus(row, &hero.name, t, rules) {
             adjust(i64::from(bonus), why.into());
         }
@@ -886,9 +982,13 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
                 reason.push_str(why);
             }
         }
+        let link = affinity.map(|(_, why)| why).unwrap_or_default();
         if reason.is_empty() {
-            reason =
-                affinity.map_or_else(|| format!("{} · Higher rarity", hero.name), |(_, why)| why);
+            reason = if link.is_empty() {
+                format!("{} · Higher rarity", hero.name)
+            } else {
+                link.clone()
+            };
         }
         if let Some(why) = burst_note
             && reason != why
@@ -896,7 +996,14 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
             reason.push_str(" · ");
             reason.push_str(why);
         }
-        (points, reason)
+        Score {
+            points,
+            reason,
+            fit,
+            strongest,
+            link,
+            rarity: tier * 7,
+        }
     };
     let mut seen = HashSet::new();
     let mut cards = Vec::new();
@@ -905,20 +1012,25 @@ fn ranked_offers<'a>(hero: &'a Hero, row: &Row) -> Option<Ranking<'a>> {
         let tier = row.get(&format!("offer_tier_{i}"))?.as_u64()?;
         if tier > 3
             || !matches!(t.stage, 1 | 3)
-            || t.partner.is_some()
+            || t.partner.as_ref().is_some_and(|p| !partner_present(row, p))
             || rank.is_some_and(|r| t.rank > r)
             || !seen.insert(&t.name)
             || held_names.contains(&t.name)
         {
             return None;
         }
-        let (points, reason) = score(t, tier);
-        cards.push((points, t, reason));
+        cards.push((score(t, tier), t));
     }
-    cards.sort_by_key(|c| std::cmp::Reverse(c.0));
+    cards.sort_by_key(|(s, _)| std::cmp::Reverse(s.points));
+    let (top, rest) = cards.split_first_mut()?;
+    top.0.explain(&rest.first()?.0, &hero.name);
+    let cards = cards
+        .into_iter()
+        .map(|(s, t)| (s.points, t, s.reason))
+        .collect::<Vec<_>>();
     let (points, best, _) = &cards[0];
     let reroll = if *points <= 24 {
-        reroll::late(hero, row, &best.name, *points, |t| Some(score(t, 0).0))
+        reroll::late(hero, row, &best.name, *points, |t| Some(score(t, 0).points))
     } else {
         None
     };
@@ -1054,6 +1166,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn shared_feathers_never_identify_a_partner() {
+        let mut row =
+            json!({"hero_name":"Juliet","hero_rank":6,"hero_count":2,"game_session_size":2});
+        let locked = |r: &serde_json::Value| {
+            restriction(r.as_object().unwrap(), "PassiveBonusObject").is_some()
+        };
+        assert!(locked(&row));
+        row["party_rows"] = json!([{},{"hero_name":"Romeo"}]);
+        assert!(!locked(&row));
+        row["party_rows"][1]["transformed_hero"] = json!("Romeo");
+        assert!(locked(&row));
+    }
+    #[test]
+    fn allied_healing_breaks_an_otherwise_equal_choice() {
+        let mut v = json!({"hero_name":"Juliet","hero_rank":9,"offer_count":2,"offer_1":"SpecialHeal","offer_tier_1":0,"offer_2":"PowerMoreRange","offer_tier_2":0});
+        let pick = |v: &serde_json::Value| {
+            let r = v.as_object().unwrap();
+            recommend(identify(r).unwrap(), r)
+        };
+        assert!(pick(&v).is_none());
+        v["game_session_size"] = json!(2);
+        assert!(pick(&v).unwrap().detail.contains("co-op"));
+        v["offer_tier_2"] = json!(3);
+        assert!(pick(&v).unwrap().detail.contains("Higher rarity"));
+    }
     #[test]
     fn juliet_rank_seven_unlocks_match_live_controllers() {
         let mut row = json!({"hero_name":"Juliet","hero_rank":6,"offer_count":2,

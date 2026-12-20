@@ -28,6 +28,7 @@ pub(super) fn late(
         || n("skill_menu") != Some(1)
         || n("item_menu") == Some(1)
         || n("shop") == Some(1)
+        || crate::coach::party(row)
         || ["game_session_size", "hero_count"]
             .iter()
             .any(|k| n(k).is_some_and(|v| v != 1))
@@ -70,13 +71,13 @@ pub(super) fn late(
     });
     let mut total = 0;
     let mut better = 0;
-    // Demand at least two rarity tiers of headroom, three on the last Star.
+    // A paid roll needs a tier plus a secondary match. Protect the last Star.
     let margin = if check_free {
         7
     } else if stars == 1 {
         21
     } else {
-        14
+        11
     };
     for talent in pool {
         total += 1;
