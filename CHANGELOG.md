@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **Desktop** — Bound SSH responses, per-refresh downloads, and the size of remote library and artwork caches.
 - **Desktop** — Use the Windows system OpenSSH client for remote libraries.
 - **Desktop** — Use Windows XInput for compatible controllers and load its DLL from the Windows system directory.
 - **Desktop + In-game** — Ignore a single unreadable telemetry sample so a partial state-file write does not create a gap in a recording.

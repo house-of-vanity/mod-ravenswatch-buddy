@@ -62,6 +62,7 @@ The viewer can open existing libraries without the game or mod. New runs record 
 - On Windows, the viewer supports Xbox and other XInput-compatible controllers.
 - To browse another device, select **Add server** and enter an SSH alias or `user@host` with working key authentication. Remote access is read-only. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer.
 - On Windows, **Add server** uses the Windows OpenSSH Client optional feature.
+- Each remote library refresh downloads up to 512 MiB of recording and checkpoint data from up to 128 new or changed files. Later refreshes continue the download. Each remote host has an 8 GiB library cache limit and a separate 128 MiB artwork cache limit.
 
 ## Save and restore
 
