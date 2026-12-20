@@ -58,7 +58,8 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
                 Err(e) => eprintln!("{e}"),
             }
         }
-        for r in Index::new(source.all_devices).scan(&source.root)? {
+        let mut index = Index::new(source.all_devices);
+        for r in index.scan(&source.root)? {
             println!(
                 "{} {} {} {} {} frames, {} items, {} talents, {} markers",
                 r.id,
@@ -70,6 +71,9 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
                 review::talents(r.last()).len(),
                 r.marks.len()
             );
+        }
+        if let Some(warning) = index.warning() {
+            eprintln!("{warning}");
         }
         return Ok(());
     }
@@ -119,7 +123,7 @@ enum Request {
     Restore(PathBuf, String),
 }
 enum Reply {
-    Library(Vec<Arc<Run>>, Favorites, bool),
+    Library(Vec<Arc<Run>>, Favorites, bool, Option<String>),
     Message(String),
     Synced(std::result::Result<usize, String>),
     Done,
@@ -237,7 +241,7 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                         .and_then(crate::inventory::single_profile)
                         .is_some()
                     && !vault::running(&src.root).unwrap_or(true);
-                let _ = reply.send(Reply::Library(records, settings, ready));
+                let _ = reply.send(Reply::Library(records, settings, ready, index.warning()));
                 if load_art
                     && let Ok(path) = src.art()
                     && let Ok(icons) = crate::hud::icons::Icons::load(&path)
@@ -318,6 +322,7 @@ struct App {
     send: mpsc::Sender<Request>,
     receive: mpsc::Receiver<Reply>,
     records: Vec<Arc<Run>>,
+    library_warning: Option<String>,
     settings: Favorites,
     ready: bool,
     tab: Tab,
@@ -370,6 +375,7 @@ impl App {
             send,
             receive,
             records: vec![],
+            library_warning: None,
             settings: Favorites::default(),
             ready: false,
             tab: Tab::Runs,
@@ -418,6 +424,7 @@ impl App {
         self.src = src;
         (self.send, self.receive) = worker(self.src.clone());
         self.records.clear();
+        self.library_warning = None;
         self.icons = Default::default();
         self.textures.clear();
         self.remember();
@@ -460,8 +467,9 @@ impl App {
     fn refresh(&mut self) {
         while let Ok(msg) = self.receive.try_recv() {
             match msg {
-                Reply::Library(records, settings, ready) => {
+                Reply::Library(records, settings, ready, warning) => {
                     self.records = records;
+                    self.library_warning = warning;
                     self.settings = settings;
                     self.ready = ready;
                     if !ready && self.confirm.take().is_some() {

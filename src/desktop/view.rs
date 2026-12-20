@@ -1231,6 +1231,10 @@ impl App {
                 if compact(ctx) {
                     ui.spacing_mut().item_spacing.y = 4.;
                 }
+                if let Some(warning) = &self.library_warning {
+                    ui.label(RichText::new("Some library files could not be read").color(GOLD))
+                        .on_hover_text(warning);
+                }
                 if self.tab == Tab::Options {
                     ScrollArea::vertical().show(ui, |ui| {
                         if input.scroll != 0. {
