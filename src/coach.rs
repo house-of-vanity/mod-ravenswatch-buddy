@@ -14,6 +14,18 @@ pub const TARGETS: [&str; 9] = [
 
 pub type Row = Map<String, Value>;
 
+// A party size can establish shared resources, never a particular teammate.
+pub(crate) fn party(row: &Row) -> bool {
+    ["game_session_size", "hero_count"].iter().any(|k| {
+        row.get(*k)
+            .and_then(Value::as_u64)
+            .is_some_and(|n| (2..=4).contains(&n))
+    }) || row
+        .get("party_rows")
+        .and_then(Value::as_array)
+        .is_some_and(|p| (2..=4).contains(&p.len()))
+}
+
 pub fn talent(id: &str) -> Option<&'static str> {
     let compact = id.trim().replace(' ', "");
     let key = compact.strip_prefix("SkillController").unwrap_or(&compact);
@@ -166,20 +178,36 @@ pub fn item(row: &Row, id: &str) -> bool {
         .is_some_and(|s| s.split('|').any(|i| i == id))
 }
 
-fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'static str)> {
+fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'static str, u16)> {
     let (base, mut reason) = priority(name, owned);
     if base == 0 || tier > 3 || owned.contains(&name) {
         return None;
     }
     let mut score = u16::from(base) + tier as u16 * 7;
+    let mut strongest = 0;
+    let mut adjust = |delta: i16, why: &'static str| {
+        score = score.saturating_add_signed(delta);
+        if delta.unsigned_abs() > strongest {
+            strongest = delta.unsigned_abs();
+            reason = why;
+        }
+    };
     match name {
         "Grand Finale" | "Chorus" | "Acoustic Pulses" if item(row, "Reduce_Secondary_CD") => {
-            score += 12;
-            reason = "Raven Beak lets you use Special more often";
+            adjust(12, "Raven Beak lets you use Special more often");
         }
         "Extra Measure" | "Quintuplets" if item(row, "Reduce_Primary_CD") => {
-            score += 9;
-            reason = "Raven Claw lets you use Power more often";
+            adjust(9, "Raven Claw lets you use Power more often");
+        }
+        "Perfect Harmony" | "Leeching Charm" if party(row) => {
+            adjust(
+                if crate::modifiers::Modifiers::read(row).disease {
+                    4
+                } else {
+                    9
+                },
+                "Restore health to nearby heroes",
+            );
         }
         "Perfect Harmony"
             if row
@@ -187,8 +215,7 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
                 .and_then(Value::as_u64)
                 .is_some_and(|n| n <= 1) =>
         {
-            score += 30;
-            reason = "Low on feathers. Heal with Defense";
+            adjust(30, "Low on feathers. Heal with Defense");
         }
         _ => (),
     }
@@ -197,24 +224,19 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
         "Extra Measure" | "Explosive Blast" | "Sforzando" | "Invasive Blast"
             if item(row, "Defense_To_Damage") =>
         {
-            score += 10;
-            reason = "Defense synergy with Moonstone";
+            adjust(10, "Defense synergy with Moonstone");
         }
         "Quintuplets" if owned.contains(&"Extra Measure") => {
-            score += 12;
-            reason = "More notes in each extra Power wave";
+            adjust(12, "More notes in each extra Power wave");
         }
         "Chorus" if item(row, "Damage_Attack") => {
-            score += 10;
-            reason = "Ace of Spades boosts Attack notes from Special";
+            adjust(10, "Ace of Spades boosts Attack notes from Special");
         }
         "Ghost Notes" if owned.contains(&"Quintuplets") => {
-            score += 8;
-            reason = "Five-note waves feed Ghost Notes";
+            adjust(8, "Five-note waves feed Ghost Notes");
         }
         "Low Notes" if owned.contains(&"Ghost Notes") => {
-            score = score.saturating_sub(10);
-            reason = "Area damage trades away note frequency";
+            adjust(-10, "Area damage trades away note frequency");
         }
         _ => (),
     }
@@ -227,20 +249,17 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
         .find_map(|other| crate::heroes::piper_combo(other, name))
         && !(name == "Sforzando" && owned.contains(&"Perfect Harmony"))
     {
-        score += 18;
-        reason = combo;
+        adjust(18, combo);
     }
     if matches!(name, "Grand Finale" | "Acoustic Pulses")
         && (item(row, "Damage_Special") || item(row, "Curse_Increase_Special_Damage_And_Cooldown"))
     {
-        score += 10;
-        reason = "Special damage boosts this zone hit";
+        adjust(10, "Special damage boosts this zone hit");
     }
     if let Some((delta, why)) = crate::heroes::piper_fit(row, name) {
-        score = score.saturating_add_signed(i16::from(delta));
-        reason = why;
+        adjust(i16::from(delta), why);
     }
-    Some((score, reason))
+    Some((score, reason, strongest))
 }
 
 // Evaluate only the currently open offer. Analytics arrive at confirmation.
@@ -282,12 +301,19 @@ pub fn recommend(row: &Row) -> Option<Advice> {
             return None;
         }
         let tier = row.get(&format!("offer_tier_{slot}"))?.as_u64()?;
-        let (points, reason) = score(row, &owned, name, tier)?;
+        let (points, reason, strongest) = score(row, &owned, name, tier)?;
         let scored = if let Some((bonus, why)) = comparison.bonus(
             name,
             focus.filter(|f| crate::heroes::piper_matches(name, f.ability)),
         ) {
-            (points + u16::from(bonus), why)
+            (
+                points + u16::from(bonus),
+                if strongest > u16::from(bonus) {
+                    reason.to_owned()
+                } else {
+                    why
+                },
+            )
         } else {
             (points, reason.to_owned())
         };
@@ -296,7 +322,7 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     cards.sort_by_key(|(_, (points, _))| std::cmp::Reverse(*points));
     let (best, (points, ref reason)) = cards[0];
     if let Some(advice) = crate::heroes::virtuoso_reroll(row, best, points, |name| {
-        let (base, _) = score(row, &owned, name, 0)?;
+        let (base, _, _) = score(row, &owned, name, 0)?;
         let bonus = focus
             .filter(|f| crate::heroes::piper_matches(name, f.ability))
             .map_or(0, |f| f.points());
@@ -311,6 +337,7 @@ pub fn recommend(row: &Row) -> Option<Advice> {
     });
     let can_roll = row.get("rerolls").and_then(Value::as_u64).unwrap_or(0) > 0;
     if better_target
+        && !party(row)
         && points < 50
         && can_roll
         && !row.contains_key("offer_source")
@@ -362,6 +389,13 @@ pub fn recommend(row: &Row) -> Option<Advice> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn piper_keeps_the_stronger_of_two_item_effects() {
+        let row = serde_json::json!({"active_items":"Reduce_Secondary_CD|Damage_Special"});
+        let (points, why, _) = score(row.as_object().unwrap(), &[], "Acoustic Pulses", 0).unwrap();
+        assert_eq!(points, 75);
+        assert!(why.contains("Raven Beak"));
+    }
     #[test]
     fn rank_is_independent_of_run_level() {
         let row = json!({"skill_menu":1,"level":9,"candidate_1":"Skill Controller Power Chilled",

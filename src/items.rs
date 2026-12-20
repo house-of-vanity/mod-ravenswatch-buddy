@@ -266,6 +266,7 @@ struct Build<'a> {
     special_damage: bool,
     statuses: HashSet<&'static str>,
     piper_field_only: bool,
+    risk: f64,
     fragile: bool,
     stars: Option<u64>,
     power_reduced: bool,
@@ -304,7 +305,26 @@ impl<'a> Build<'a> {
         let affinity = crate::heroes::affinities(row, hero);
         let rules = crate::modifiers::Modifiers::read(row);
         let n = |s: &str| row.get(s).and_then(|v| v.as_f64());
-        let low = matches!((n("hp"),n("max_hp")),(Some(h),Some(m)) if m>0. && h/m<0.4);
+        // Interpolate between healthy and emergency scores from 65% to 20% HP.
+        // Shared feathers can be replaced by teammate revivals.
+        let health = n("hp")
+            .zip(n("max_hp"))
+            .filter(|(h, m)| *h >= 0. && *m > 0.)
+            .map(|(h, m)| h / m);
+        let danger = health.map_or(0., |fraction| ((0.65 - fraction) / 0.45).clamp(0., 1.));
+        let reserve = if rules.no_feathers || n("revives") == Some(0.) {
+            if health.is_none() { 1. } else { 0.5 }
+        } else if n("revives") == Some(1.) {
+            0.25
+        } else {
+            0.
+        };
+        let reserve = if crate::coach::party(row) {
+            reserve * 0.35
+        } else {
+            reserve
+        };
+        let risk = danger + (1. - danger) * reserve;
         let talents = row
             .get("talent_count")
             .and_then(|v| v.as_u64())
@@ -409,7 +429,8 @@ impl<'a> Build<'a> {
             power_damage: affinity.damage.contains("Power"),
             special_damage: affinity.damage.contains("Special"),
             statuses: affinity.statuses,
-            fragile: rules.no_feathers || low || n("revives").is_some_and(|v| v <= 1.),
+            risk,
+            fragile: risk >= 0.8,
             power_reduced: n("power_cooldown_multiplier").is_some_and(|v| v > 0. && v < 1.),
             special_reduced: n("special_cooldown_multiplier").is_some_and(|v| v > 0. && v < 1.),
             defense: affinity.casts.contains("Defense"),
@@ -452,8 +473,11 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn score(&self, id: &'static str) -> Option<Pick> {
-        let (score, reason) = match id {
+    fn base_score(&self, id: &'static str) -> Option<(u8, &'static str)> {
+        let survival = |normal: u8, emergency: u8| {
+            (f64::from(normal) * (1. - self.risk) + f64::from(emergency) * self.risk).round() as u8
+        };
+        Some(match id {
             "Extra_MO_Choice" => (
                 if self.early || self.stars == Some(0) {
                     94
@@ -467,26 +491,23 @@ impl<'a> Build<'a> {
                 "Dash through enemies to apply Vulnerable",
             ),
             "Damage_Per_Cursed_Over_Legendary" => (
-                match self.balance {
-                    Some(n) if n < 0 || self.fragile => 19,
-                    Some(2..) => 95,
-                    Some(1) => 80,
-                    _ => 41,
-                },
+                survival(
+                    match self.balance {
+                        Some(n) if n < 0 => 19,
+                        Some(2..) => 95,
+                        Some(1) => 80,
+                        _ => 41,
+                    },
+                    19,
+                ),
                 "+15 DMG per Cursed, -10 armor per Legendary",
             ),
-            "Avoid_Death_Once_Per_Chapter" => (
-                if self.fragile { 99 } else { 81 },
-                "Prevent death once per chapter",
-            ),
+            "Avoid_Death_Once_Per_Chapter" => (survival(81, 99), "Prevent death once per chapter"),
             "Vitality_Per_Health_Globe" => (
                 if self.early { 84 } else { 53 },
                 "Healing Orbs build permanent Vitality",
             ),
-            "Clamp_High_Damage" => (
-                if self.fragile { 97 } else { 78 },
-                "Cap burst damage at half your max HP",
-            ),
+            "Clamp_High_Damage" => (survival(78, 97), "Cap burst damage at half your max HP"),
             "Reduce_All_Abilities_CD" => (
                 if self.power || self.special || self.defense {
                     93
@@ -495,12 +516,9 @@ impl<'a> Build<'a> {
                 },
                 "Cut Power, Special and Defense cooldowns",
             ),
-            "Temp_Dmg_Per_Health_Globe" => (
-                if self.fragile { 54 } else { 75 },
-                "Orbs add DMG until Death’s Door",
-            ),
+            "Temp_Dmg_Per_Health_Globe" => (survival(75, 54), "Orbs add DMG until Death’s Door"),
             "Dash_Heal_For_Damage_Taken" => (
-                if self.fragile || self.dash { 95 } else { 79 },
+                if self.dash { 95 } else { survival(79, 95) },
                 "Dash after hits to recover half the damage",
             ),
             "All_Abilities_Gain_Charge" => (
@@ -512,7 +530,8 @@ impl<'a> Build<'a> {
                 "Finish low-health enemies and elites",
             ),
             "Defense_Heal" => (
-                if self.defense || self.fragile { 88 } else { 65 },
+                survival(if self.defense { 88 } else { 65 }, 88)
+                    + if crate::coach::party(self.row) { 7 } else { 0 },
                 "Defense heals nearby heroes in combat",
             ),
             "Curse_Increase_Power_Damage_And_Cooldown" => (
@@ -531,10 +550,9 @@ impl<'a> Build<'a> {
                 if self.early { 66 } else { 22 },
                 "Divert 400 shards for +50% crit chance",
             ),
-            "Curse_Lose_Life_Gain_Damage" => (
-                if self.fragile { 5 } else { 38 },
-                "+70 DMG, lose half max HP each minute",
-            ),
+            "Curse_Lose_Life_Gain_Damage" => {
+                (survival(38, 5), "+70 DMG, lose half max HP each minute")
+            }
             "Curse_Life_On_Hit" => (
                 if self.attack { 80 } else { 20 },
                 "Attack lifesteal replaces orb healing",
@@ -548,27 +566,19 @@ impl<'a> Build<'a> {
                 },
                 "+10 DMG per Legendary talent",
             ),
-            "Increase_Vitality_Reduce_Crit_Chance" => (
-                if self.fragile { 73 } else { 57 },
-                "+60 Vitality, 25% less healing",
-            ),
-            "Convert_Vitality_Into_AP" => (
-                if self.fragile { 17 } else { 55 },
-                "Vitality adds DMG but grants half the HP",
-            ),
+            "Increase_Vitality_Reduce_Crit_Chance" => {
+                (survival(57, 73), "+60 Vitality, 25% less healing")
+            }
+            "Convert_Vitality_Into_AP" => {
+                (survival(55, 17), "Vitality adds DMG but grants half the HP")
+            }
             "Destroy_Legendary_To_Damage" => (15, "Sacrifice all current and future Legendaries"),
             "Double_Shard" => (
-                if self.fragile {
-                    16
-                } else if self.early {
-                    79
-                } else {
-                    45
-                },
+                survival(if self.early { 79 } else { 45 }, 16),
                 "+50% shards, lose all at Death’s Door",
             ),
             "Dash_Intangible" => (
-                if self.dash && !self.fragile { 76 } else { 31 },
+                if self.dash { survival(76, 31) } else { 31 },
                 "Intangible Dash, take 15% more damage",
             ),
             "Power_Up_Heal" | "Power_Up_Sandman_Minor_Heal" => {
@@ -587,10 +597,7 @@ impl<'a> Build<'a> {
                     (32, "Little health missing")
                 }
             }
-            "Power_Up_Sandman_Minor_Shield" => (
-                if self.fragile { 98 } else { 60 },
-                "Shield for 25% of max HP",
-            ),
+            "Power_Up_Sandman_Minor_Shield" => (survival(60, 98), "Shield for 25% of max HP"),
             "Power_Up_Sandman_Minor_Strength" => (79, "Strength for five minutes"),
             "Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary"
             | "Power_Up_Sandman_Medium_Upgrade_2_Talent" => {
@@ -615,10 +622,8 @@ impl<'a> Build<'a> {
                     (84, "Upgrade two random talents")
                 }
             }
-            _ if id.starts_with("Power_Up_Sandman_") && id.contains("Duplicate") => {
-                return self.shaping(id);
-            }
-            "Power_Up_Armor" => (if self.fragile { 95 } else { 61 }, "Increase armor"),
+
+            "Power_Up_Armor" => (survival(61, 95), "Increase armor"),
             "Ultimate_Gain_Charge" => (76, "Save an extra Ultimate charge"),
             "Clear_Dash_Cooldown_On_Defense" => (
                 if self.dash { 96 } else { 72 },
@@ -694,32 +699,14 @@ impl<'a> Build<'a> {
                 if self.dash { 74 } else { 48 },
                 "Deal damage while dashing through enemies",
             ),
-            "Defensive_Gain_Charge" => (
-                if self.fragile { 94 } else { 65 },
-                "Store an extra Defense charge",
-            ),
-            "Reduce_Defensive_CD" => (if self.fragile { 93 } else { 61 }, "Use Defense more often"),
-            "Increase_Shield" => (if self.fragile { 99 } else { 56 }, "Gain a shield when hit"),
-            "Gain_Passive_Heal" => (
-                if self.fragile { 98 } else { 58 },
-                "Recover health over time",
-            ),
-            "Gain_Armor_From_Talents_Rarity" => (
-                if self.fragile { 96 } else { 60 },
-                "Gain armor from your talents",
-            ),
-            "Gain_Shield_From_Orbs" => (
-                if self.fragile { 89 } else { 49 },
-                "Gain shields from healing orbs",
-            ),
-            "Healing_Effect" => (
-                if self.fragile { 88 } else { 52 },
-                "Improve healing received",
-            ),
-            "Gain_Regeneration_On_Low_Life" => (
-                if self.fragile { 87 } else { 47 },
-                "Regenerate at critical health",
-            ),
+            "Defensive_Gain_Charge" => (survival(65, 94), "Store an extra Defense charge"),
+            "Reduce_Defensive_CD" => (survival(61, 93), "Use Defense more often"),
+            "Increase_Shield" => (survival(56, 99), "Gain a shield when hit"),
+            "Gain_Passive_Heal" => (survival(58, 98), "Recover health over time"),
+            "Gain_Armor_From_Talents_Rarity" => (survival(60, 96), "Gain armor from your talents"),
+            "Gain_Shield_From_Orbs" => (survival(49, 89), "Gain shields from healing orbs"),
+            "Healing_Effect" => (survival(52, 88), "Improve healing received"),
+            "Gain_Regeneration_On_Low_Life" => (survival(47, 87), "Regenerate at critical health"),
             "Reroll_To_Dream_Shards" => (
                 match (self.late, self.stars) {
                     (_, None | Some(0)) => 35,
@@ -743,14 +730,8 @@ impl<'a> Build<'a> {
             "Spawn_Consumables" if self.upcoming_consumable && !self.fragile => {
                 (35, "Little Tailor gives a consumable next level")
             }
-            "Spawn_Consumables" => (
-                if self.fragile { 57 } else { 40 },
-                "Get consumables immediately",
-            ),
-            "Armor_Per_Object" => (
-                if self.fragile { 78 } else { 47 },
-                "Gain armor for Common items",
-            ),
+            "Spawn_Consumables" => (survival(40, 57), "Get consumables immediately"),
+            "Armor_Per_Object" => (survival(47, 78), "Gain armor for Common items"),
             "Damage_Per_Vitality" => (57, "Gain damage from Vitality"),
             "Reduce_CD_And_Buff_Ultimate" => (62, "Use Ultimate more often"),
             "Defense_To_Damage" => (
@@ -760,15 +741,12 @@ impl<'a> Build<'a> {
             "Move_Speed_Reduced_Armor" if self.fast && !self.fragile => {
                 (46, "Trade armor for speed on top of Tortoise’s +20%")
             }
-            "Move_Speed_Reduced_Armor" => (
-                if self.fragile { 18 } else { 54 },
-                "Trade armor for movement speed",
-            ),
+            "Move_Speed_Reduced_Armor" => (survival(54, 18), "Trade armor for movement speed"),
             "Power_Up_Critical_Chance" => (78, "Increase critical chance"),
             "Power_Up_Critical_Damage" => {
                 (if self.crit { 86 } else { 58 }, "Increase critical damage")
             }
-            "Power_Up_Vitality" => (if self.fragile { 98 } else { 60 }, "Increase Vitality"),
+            "Power_Up_Vitality" => (survival(60, 98), "Increase Vitality"),
 
             "Power_Up_Sandman_Minor_Reroll" => (
                 if self.stars.unwrap_or(0) > 0 { 62 } else { 92 },
@@ -812,10 +790,10 @@ impl<'a> Build<'a> {
                 (score, "Replenish rerolls")
             }
             _ if id.starts_with("Power_Up_Grimoire_Armor_") => {
-                (if self.fragile { 97 } else { 65 }, "Reduce incoming damage")
+                (survival(65, 97), "Reduce incoming damage")
             }
             _ if id.starts_with("Power_Up_Grimoire_Vitality_") => {
-                (if self.fragile { 96 } else { 63 }, "Increase Vitality")
+                (survival(63, 96), "Increase Vitality")
             }
             _ if id.starts_with("Power_Up_Grimoire_Crit_Chance_") => {
                 (78, "Increase critical chance")
@@ -834,7 +812,14 @@ impl<'a> Build<'a> {
                 (61, "Gain shards for purchases")
             }
             _ => return None,
-        };
+        })
+    }
+
+    fn score(&self, id: &'static str) -> Option<Pick> {
+        if id.starts_with("Power_Up_Sandman_") && id.contains("Duplicate") {
+            return self.shaping(id);
+        }
+        let (score, reason) = self.base_score(id)?;
         let mut points: u8 = score;
         let mut explanation = reason.to_owned();
         if id == "Curse_Life_On_Hit"
@@ -842,7 +827,7 @@ impl<'a> Build<'a> {
         {
             (points, explanation) = lotus;
         }
-        if let Some(focus) = self.focus.filter(|_| !self.fragile) {
+        if let Some(focus) = self.focus {
             let ability = match id {
                 "Damage_Attack" => "Attack",
                 "Damage_Power" | "Reduce_Primary_CD" | "Primary_Gain_Charge" => "Power",
@@ -854,13 +839,17 @@ impl<'a> Build<'a> {
             };
             if focus.ability == ability {
                 // A sustained majority can establish card affinity without a matching starter.
+                let base = points;
                 if focus.percent >= 55
                     && matches!(id, "Damage_Attack" | "Damage_Power" | "Damage_Special")
                 {
                     points = points.max(87);
                 }
-                points = (points + focus.points()).min(96);
-                explanation = focus.reason();
+                let boosted = (points + focus.points()).min(96).max(base);
+                points = base + (f64::from(boosted - base) * (1. - self.risk)).round() as u8;
+                if points > base {
+                    explanation = focus.reason();
+                }
             }
         }
         let mut contextual = false;
@@ -1286,6 +1275,21 @@ mod tests {
         assert_eq!(rank_ids(&r, shrine), shrine[0]);
     }
 
+    #[test]
+    fn survival_weight_is_continuous_and_shared_feathers_matter_less() {
+        let shield = |hp, revives, size| {
+            let row = json!({"hp":hp,"max_hp":100,"revives":revives,"game_session_size":size});
+            Build::from(row.as_object().unwrap())
+                .score("Increase_Shield")
+                .unwrap()
+                .score
+        };
+        assert!(shield(39, 2, 1).abs_diff(shield(40, 2, 1)) <= 2);
+        assert!(shield(100, 0, 1) > shield(100, 1, 1));
+        assert!(shield(100, 1, 1) > shield(100, 1, 2));
+        assert!(shield(100, 1, 1) < shield(35, 2, 1));
+        assert_eq!(shield(10, 3, 2), 99);
+    }
     #[test]
     fn priorities_and_validation() {
         let mut r = json!({"held_talents":"Skill Controller Attack Move Speed","rerolls":3});

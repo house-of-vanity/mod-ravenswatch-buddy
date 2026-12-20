@@ -8,6 +8,8 @@
 
 ### Changed
 
+- **Desktop + In-game** — Limit repeated talent matches, weigh rarity and specific interactions against competing offers, and account for nearby allies when ranking healing and shields.
+- **Desktop + In-game** — Scale defensive item scores with missing health and feather reserves while retaining damage evidence. Shared feathers carry less weight in co-op.
 - **Desktop** — Run History keeps Events and Latest in the footer and removes the duplicate buttons above the timeline.
 
 ### Fixed
