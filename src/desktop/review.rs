@@ -679,17 +679,20 @@ fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
 }
 
 type FileStamp = (SystemTime, u64);
-type Cached = (FileStamp, [Option<FileStamp>; 2], Vec<Arc<Run>>);
+type Loaded = std::result::Result<Vec<Arc<Run>>, String>;
+type Cached = (FileStamp, [Option<FileStamp>; 2], Loaded);
 
 struct Pending {
     path: PathBuf,
     stamp: FileStamp,
     deps: [Option<FileStamp>; 2],
-    records: Option<Vec<Arc<Run>>>,
+    records: Loaded,
 }
 
 fn read_changes(files: &mut [Pending]) {
-    let read = |file: &mut Pending| file.records = load(&file.path, file.stamp.0).ok();
+    let read = |file: &mut Pending| {
+        file.records = load(&file.path, file.stamp.0).map_err(|error| error.to_string());
+    };
     if files.len() < 2 {
         files.iter_mut().for_each(read);
         return;
@@ -750,6 +753,19 @@ impl Index {
         }
     }
 
+    pub fn warning(&self) -> Option<String> {
+        let failures = self
+            .files
+            .iter()
+            .filter_map(|(path, entry)| Some((path, entry.2.as_ref().err()?)));
+        let count = failures.clone().count();
+        let (path, error) = failures.min_by_key(|(path, _)| *path)?;
+        Some(format!(
+            "Unreadable library files: {count}. {}: {error}",
+            path.display()
+        ))
+    }
+
     pub fn scan(&mut self, root: &Path) -> Result<Vec<Arc<Run>>> {
         let mut paths = Vec::new();
         if self.all_devices {
@@ -767,7 +783,7 @@ impl Index {
         let mut pending = Vec::new();
         for p in paths {
             let Ok(m) = p.metadata() else { continue };
-            let time = m.modified()?;
+            let Ok(time) = m.modified() else { continue };
             let stamp = (time, m.len());
             let deps = dependencies(&p);
             if self
@@ -782,7 +798,7 @@ impl Index {
                 path: p,
                 stamp,
                 deps,
-                records: None,
+                records: Ok(Vec::new()),
             });
         }
         read_changes(&mut pending);
@@ -790,28 +806,23 @@ impl Index {
             path: p,
             stamp,
             deps,
-            records,
+            mut records,
         } in pending
         {
-            match records {
-                Some(mut records) => {
-                    if self.all_devices {
-                        // Hosts can use the same filename for unrelated sessions.
-                        let folder = p.strip_prefix(root)?.parent().unwrap().display();
-                        #[cfg(windows)]
-                        let folder = folder.to_string().replace('\\', "/");
-                        for run in &mut records {
-                            let run = Arc::make_mut(run);
-                            run.id = format!("{folder}/{}", run.id);
-                            run.parts[0].clone_from(&run.id);
-                        }
-                    }
-                    self.files.insert(p, (stamp, deps, records));
-                }
-                None => {
-                    self.files.remove(&p);
+            if self.all_devices
+                && let Ok(records) = &mut records
+            {
+                // Hosts can use the same filename for unrelated sessions.
+                let folder = p.strip_prefix(root)?.parent().unwrap().display();
+                #[cfg(windows)]
+                let folder = folder.to_string().replace('\\', "/");
+                for run in records {
+                    let run = Arc::make_mut(run);
+                    run.id = format!("{folder}/{}", run.id);
+                    run.parts[0].clone_from(&run.id);
                 }
             }
+            self.files.insert(p, (stamp, deps, records));
         }
         if let Some(list) = &self.grouped {
             return Ok(list.clone());
@@ -819,7 +830,8 @@ impl Index {
         let list = self
             .files
             .values()
-            .flat_map(|v| v.2.iter().cloned())
+            .filter_map(|v| v.2.as_ref().ok())
+            .flat_map(|runs| runs.iter().cloned())
             .collect::<Vec<_>>();
         let list = if self.all_devices {
             chapters::devices::group(list)
@@ -1591,6 +1603,25 @@ mod tests {
                 .iter()
                 .any(|r| r.id == "next" && r.last()["level"] == 10)
         );
+    }
+
+    #[test]
+    fn unreadable_recording_is_reported_and_retried_only_when_it_changes() {
+        let temp = library::tests::Temp::new();
+        let path = temp.0.join("broken.jsonl.zst");
+        std::fs::write(&path, "incomplete").unwrap();
+        let mut index = Index::default();
+        assert!(index.scan(&temp.0).unwrap().is_empty());
+        assert!(index.warning().unwrap().contains("broken.jsonl.zst"));
+        index.files.get_mut(&path).unwrap().2 = Err("cached error".into());
+        assert!(index.scan(&temp.0).unwrap().is_empty());
+        assert!(index.warning().unwrap().ends_with("cached error"));
+
+        let frame =
+            br#"{"version":1,"elapsed_ms":0,"snapshot":{"status":"fresh","data":{"level":1}}}"#;
+        std::fs::write(&path, zstd::encode_all(frame.as_slice(), 1).unwrap()).unwrap();
+        assert_eq!(index.scan(&temp.0).unwrap().len(), 1);
+        assert!(index.warning().is_none());
     }
 
     #[test]
