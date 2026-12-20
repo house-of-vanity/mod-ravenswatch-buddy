@@ -1511,6 +1511,52 @@ mod tests {
     }
 
     #[test]
+    fn duo_preserves_local_totals_across_chapters_and_final_hits() {
+        for (host, me, ally, status, result) in [
+            (1, "Merlin", "Scarlet", "victory", "Victory"),
+            (0, "Scarlet", "Merlin", "defeat", "Defeat"),
+        ] {
+            let frame = |chapter, damage, other| {
+                json!({
+                    "combat_run":3, "chapter":chapter, "hero_count":2, "game_session_size":2,
+                    "is_session_host":host, "hero_name":me, "lobby_self":me, "lobby_allies":ally,
+                    "local_confirmed":true, "roster_status":"matched", "party_1_pick":ally,
+                    "party_1_label":"Ally 1", "party_1_slot":2, "party_1_epoch":chapter,
+                    "party_1_dealt_attack":other, "party_1_enemy_damage_attack":other,
+                    "dealt_attack":damage, "enemy_damage_attack":damage
+                })
+            };
+            let end = json!({"buddy_status":status,"final_run":3,
+                "final_dealt_attack":220,"final_damage_attack":220,
+                "final_party_1_slot":2,"final_party_1_epoch":2,
+                "final_party_1_dealt_attack":26,"final_party_1_enemy_damage_attack":26});
+            let run = timed(&[
+                (0, frame(0, 100, 90)),
+                (1000, frame(1, 150, 50)),
+                (2000, frame(2, 200, 20)),
+                (2500, end.clone()),
+                (3000, end),
+            ]);
+            assert_eq!(run.result, result);
+            assert_eq!(
+                run.marks.iter().filter(|m| m.kind == Kind::Result).count(),
+                1
+            );
+            assert_eq!(
+                run.marks.iter().filter(|m| m.kind == Kind::Chapter).count(),
+                3
+            );
+            assert_eq!(run.frames.len(), 3);
+            for (f, (own, peer)) in run.frames.iter().zip([(100, 90), (150, 50), (220, 26)]) {
+                assert_eq!(hero(&f.party[0]), me);
+                assert_eq!(hero(&f.party[1]), ally);
+                assert_eq!(f.party[0]["enemy_damage_attack"], own);
+                assert_eq!(f.party[1]["enemy_damage_attack"], peer);
+            }
+        }
+    }
+
+    #[test]
     fn recorded_names_are_not_party_labels_or_review_fields() {
         let data = json!({"hero_name":"Merlin","hero_count":2,"local_confirmed":true,
             "recorder_name":"Álex","lobby_ally_1_name":"Other","party_1_label":"Ally 1"});
