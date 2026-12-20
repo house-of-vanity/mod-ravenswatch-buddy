@@ -63,28 +63,37 @@ fn save(root: &Path, source: &Path, data: &[u8], summary: &Row, prefix: &str) ->
     Ok(parent.join(id).join(name))
 }
 
-pub fn managed(dir: &Path) -> bool {
-    let Ok(data) = fs::read(dir.join("summary.json")) else {
-        return false;
-    };
-    let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&data) else {
-        return false;
-    };
-    let Some(name) = meta["profile"].as_str() else {
-        return false;
-    };
-    if meta["version"] != 1 || !name.starts_with("Profile_") || name.contains('/') {
-        return false;
+fn profile_filename(name: &str) -> bool {
+    name.strip_prefix("Profile_")
+        .and_then(|id| id.strip_suffix(".ob"))
+        .is_some_and(|id| id.parse::<u32>().is_ok())
+}
+
+fn verified_checkpoint(dir: &Path) -> Result<PathBuf> {
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err("Expected a checkpoint directory".into());
     }
-    pair(&dir.join(name)).is_ok_and(|bytes| meta["hash"] == blake3::hash(&bytes).to_hex().as_str())
+    let meta: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("summary.json"))?)?;
+    let name = meta["profile"]
+        .as_str()
+        .filter(|name| profile_filename(name))
+        .ok_or("Invalid checkpoint profile name")?;
+    if meta["version"] != 1 {
+        return Err("Unrecognized checkpoint version".into());
+    }
+    let profile = dir.join(name);
+    if meta["hash"] != blake3::hash(&pair(&profile)?).to_hex().as_str() {
+        return Err("Checkpoint integrity check failed".into());
+    }
+    Ok(profile)
+}
+
+pub fn managed(dir: &Path) -> bool {
+    verified_checkpoint(dir).is_ok()
 }
 
 pub fn remove(dir: &Path) -> Result<()> {
-    if !managed(dir) {
-        return Err("Unrecognized checkpoint".into());
-    }
-    let meta: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("summary.json"))?)?;
-    let p = dir.join(meta["profile"].as_str().ok_or("Missing profile")?);
+    let p = verified_checkpoint(dir)?;
     fs::remove_file(companion(&p)?)?;
     fs::remove_file(p)?;
     fs::remove_file(dir.join("summary.json"))?;
@@ -519,6 +528,23 @@ fn restore_closed(
 mod tests {
     use super::*;
     use crate::{inventory::test_profile, library::tests::Temp};
+
+    #[test]
+    fn checkpoint_metadata_requires_a_single_numbered_profile_filename() {
+        assert!(profile_filename("Profile_1.ob"));
+        assert!(profile_filename("Profile_0002.ob"));
+        for name in [
+            "Profile_.ob",
+            "Profile_1_Temp.ob",
+            "Profile_1.json",
+            "Profile_1.ob/extra",
+            r"Profile_1.ob\extra",
+            "Profile_1..ob",
+            "Profile_4294967296.ob",
+        ] {
+            assert!(!profile_filename(name), "{name}");
+        }
+    }
 
     fn fixture(root: &Path) -> (PathBuf, PathBuf) {
         let state = root.join("game/mods/Buddy/.rsmm_state");
