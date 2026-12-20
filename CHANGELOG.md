@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Lead ranked talent suggestions with the strongest specific interaction and keep item conflicts visible when completing a set.
 - **Desktop + In-game** — Validate checkpoint profile filenames before verification or retention cleanup.
 - **Desktop** — Run History reports unreadable library files and retries them after they change, while keeping readable runs available.
 - **Desktop** — Limit decompressed recording size and individual line length while reading Run History files.

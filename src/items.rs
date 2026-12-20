@@ -885,7 +885,8 @@ impl<'a> Build<'a> {
             explanation = why.into();
             contextual = true;
         }
-        if let Some((limit, why)) = self.conflict(id) {
+        let conflict = self.conflict(id);
+        if let Some((limit, why)) = conflict {
             points = points.min(limit);
             explanation = why.into();
         }
@@ -915,6 +916,12 @@ impl<'a> Build<'a> {
                 points += 5;
                 explanation = format!("{} Eggs · DMG from past spending", count + copies);
             }
+        }
+        if let Some((_, why)) = conflict
+            && explanation != why
+        {
+            explanation.push_str(" · ");
+            explanation.push_str(why);
         }
         if doubled {
             explanation = format!("Likely ×2 · {explanation}");
@@ -1037,6 +1044,20 @@ mod tests {
         for item in objects {
             assert!(build.score(&item.id).is_some(), "{}", item.id);
         }
+    }
+
+    #[test]
+    fn a_completed_set_keeps_the_build_conflict_visible() {
+        let row = json!({"item_stacks":{"Damage_Special":3}});
+        let mut build = Build::from(row.as_object().unwrap());
+        build.piper_field_only = true;
+        let pick = build.score("Damage_Special").unwrap();
+        assert_eq!(pick.score, 42);
+        assert!(pick.reason.starts_with("Set 4/4"));
+        assert!(
+            pick.reason
+                .contains("No direct Special damage in this build")
+        );
     }
 
     #[test]
