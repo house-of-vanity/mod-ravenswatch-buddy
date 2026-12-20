@@ -28,6 +28,10 @@ assert(owner.matches(7) and not owner.matches(42))
 local row = read()
 assert(row.roster_status=="matched" and row.lobby_self=="Juliet"
     and row.lobby_allies=="Romeo" and row.party_1_pick=="Romeo")
+party.include_recorder(row)
+assert(row.recorder_name == me)
+for k, v in pairs(row) do assert(v ~= friend and (v ~= me or k == "recorder_name")) end
+assert(not read().recorder_name)
 board[1], board[2] = board[2], board[1]
 assert(read().party_1_pick=="Romeo")
 board[2].label_guess = true
@@ -41,7 +45,10 @@ scene.is_connected_to_session = 1
 scene.current_chapter = 1
 assert(not read(false).lobby_allies)
 members[1].name = me
-assert(read().roster_status=="ambiguous")
+row = read()
+assert(row.roster_status=="ambiguous")
+party.include_recorder(row)
+assert(not row.recorder_name)
 members[1].name = friend
 members[3] = {name="Another", hero_id=0}
 members[4] = {name="Last", hero_id=3}
@@ -59,7 +66,9 @@ assert(read().roster_status=="lobby")
 R.lobby = nil
 assert(read().roster_status=="unavailable")
 scene.hero_count, scene.game_session_size = 1, 1
-assert(not read().roster_status)
+row = read()
+party.include_recorder(row)
+assert(not row.roster_status and not row.recorder_name)
 party.report(2)
 assert(read().roster_status=="uncertain")
 party.reset()

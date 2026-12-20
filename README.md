@@ -54,6 +54,7 @@ RSMM can disable public matchmaking while gameplay mods are active. See the [Win
 Start a private lobby. Each player who wants suggestions or a recording runs Buddy on their own machine. No connection between Buddy apps is required.
 
 - Open the map to see ally damage from enemy hits observed on this device during the current chapter. Death’s Door alerts also appear during combat.
+- To label your own hero in Run History, enable **Include my Steam display name in co-op recordings** under **Mods → Ravenswatch Buddy**. It is off by default. When identified, your name is saved in local telemetry and recordings, including any copies you sync. Turning it off affects future samples only. Buddy does not exchange names or settings with other players.
 - In Run History, select an observed ally or press **P** (controller **View**, **Share** or **−**). The Chronicle and recommendations belong to the recording player. A lobby pick alone cannot identify a damage slot.
 - To compare clients, run `ravenswatch-buddy party <recording>` on each machine. The summary omits player names and account IDs. Keep raw recordings and saves private.
 

@@ -1,4 +1,4 @@
--- Only public SDK calls. Names are transient join keys, never recording fields.
+-- Other players’ names are only transient join keys.
 local R = require "rsmm"
 local M = {}
 local local_only = {local_only=true}
@@ -57,6 +57,7 @@ local function roster(s)
         if m.name ~= me then picks[#picks + 1] = pick end
     end
     if not by_name[me] then return "incomplete" end
+    s.recorder = me
     table.sort(picks)
     s.mine, s.picks = by_name[me], table.concat(picks, "|")
     if not (R.damage and R.damage.board) then return "lobby" end
@@ -93,6 +94,16 @@ function M.refresh()
     if not consistent(n) then s.status = "uncertain"; return end
     local ok, status = pcall(roster, s)
     s.status = ok and status or "unavailable"
+end
+
+-- Called only for explicit local opt-in. Never use a board or remote name.
+function M.include_recorder(row)
+    if not snapshot or row.local_confirmed ~= true or not row.lobby_self
+        or (row.roster_status ~= "lobby" and row.roster_status ~= "matched") then return end
+    local name = snapshot.recorder
+    if not name or #name > 128 or name:find("%c") or not name:find("%S") then return end
+    if utf8 and utf8.len and not utf8.len(name) then return end
+    row.recorder_name = name
 end
 
 function M.attach(row)

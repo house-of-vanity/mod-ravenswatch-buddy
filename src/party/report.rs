@@ -106,7 +106,7 @@ mod tests {
         let mut log = String::new();
         for (ms, down) in [(0, 0), (500, 0), (1000, 1)] {
             let data = json!({"is_session_host":0,"hero_count":2,"chapter":0,"party_1_label":"sensitive",
-                "roster_status":"sensitive","lobby_allies":"sensitive","deathdoor_hero_count":down});
+                "recorder_name":"sensitive","roster_status":"sensitive","lobby_allies":"sensitive","deathdoor_hero_count":down});
             let event =
                 json!({"version":1,"elapsed_ms":ms,"snapshot":{"status":"fresh","data":data}});
             log.push_str(&format!("{event}\n"));

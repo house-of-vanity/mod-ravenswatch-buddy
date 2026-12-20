@@ -395,6 +395,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "is_session_host"
                 | "is_connected_to_session"
                 | "roster_status"
+                | "recorder_name"
                 | "lobby_self"
                 | "lobby_allies"
                 | "game_difficulty"
@@ -1508,6 +1509,18 @@ mod tests {
         assert_eq!(run.at(200).party[1]["enemy_damage_power"], 9);
         assert_eq!(last.party[0]["enemy_damage_power"], 500);
         assert!(stacks(&last.party[1]).is_empty());
+    }
+
+    #[test]
+    fn recorder_name_is_local_and_never_carried_after_opt_out() {
+        let mut data = json!({"hero_name":"Merlin","hero_count":2,"local_confirmed":true,
+            "recorder_name":"Álex","party_1_label":"Unverified","party_1_recorder_name":"Other"});
+        let first = data.clone();
+        data.as_object_mut().unwrap().remove("recorder_name");
+        let run = timed(&[(0, first), (500, data)]);
+        assert_eq!(run.at(0).recorder(), Some("Álex"));
+        assert_eq!(hero(&run.at(0).party[1]), "Ally 1");
+        assert_eq!(run.at(500).recorder(), None);
     }
 
     #[test]

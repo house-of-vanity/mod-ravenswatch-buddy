@@ -10,6 +10,17 @@ pub(crate) struct Member {
 }
 
 impl Frame {
+    pub(crate) fn recorder(&self) -> Option<&str> {
+        let local = self.party.first()?;
+        if local.get("local_confirmed")?.as_bool()? && crate::party::size(local).is_some() {
+            let name = text(local, "recorder_name").trim();
+            if !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control) {
+                return Some(name);
+            }
+        }
+        None
+    }
+
     pub(crate) fn member(&self, index: usize) -> Option<Member> {
         if index == 0 {
             return None;
