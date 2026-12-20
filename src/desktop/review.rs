@@ -395,7 +395,6 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "is_session_host"
                 | "is_connected_to_session"
                 | "roster_status"
-                | "recorder_name"
                 | "lobby_self"
                 | "lobby_allies"
                 | "game_difficulty"
@@ -1512,15 +1511,15 @@ mod tests {
     }
 
     #[test]
-    fn recorder_name_is_local_and_never_carried_after_opt_out() {
-        let mut data = json!({"hero_name":"Merlin","hero_count":2,"local_confirmed":true,
-            "recorder_name":"Álex","party_1_label":"Unverified","party_1_recorder_name":"Other"});
-        let first = data.clone();
-        data.as_object_mut().unwrap().remove("recorder_name");
-        let run = timed(&[(0, first), (500, data)]);
-        assert_eq!(run.at(0).recorder(), Some("Álex"));
-        assert_eq!(hero(&run.at(0).party[1]), "Ally 1");
-        assert_eq!(run.at(500).recorder(), None);
+    fn recorded_names_are_not_party_labels_or_review_fields() {
+        let data = json!({"hero_name":"Merlin","hero_count":2,"local_confirmed":true,
+            "recorder_name":"Álex","lobby_ally_1_name":"Other","party_1_label":"Ally 1"});
+        let run = timed(&[(0, data)]);
+        let frame = run.at(0);
+        assert_eq!(hero(&frame.party[0]), "Merlin");
+        assert_eq!(hero(&frame.party[1]), "Ally 1");
+        assert!(!frame.party[0].contains_key("recorder_name"));
+        assert!(!frame.party[0].contains_key("lobby_ally_1_name"));
     }
 
     #[test]

@@ -1,4 +1,3 @@
--- Other players’ names are only transient join keys.
 local R = require "rsmm"
 local M = {}
 local local_only = {local_only=true}
@@ -39,27 +38,35 @@ function M.hero()
     return R.entity.hero(local_only)
 end
 
+local function display_name(value)
+    if type(value) ~= "string" or #value > 128 or value:find("%c") or not value:find("%S") then return end
+    if utf8 and utf8.len and not utf8.len(value) then return end
+    return value
+end
+
 local function roster(s)
-    if not (R.player and R.player.name and R.lobby and R.lobby.members and R.lobby.hero_name) then
-        return "unavailable"
-    end
-    local me, members = R.player.name(), R.lobby.members()
-    if type(me) ~= "string" or me == "" or type(members) ~= "table" or #members ~= s.count then
-        return "incomplete"
-    end
-    local by_name, picks = {}, {}
+    if not (R.player and R.player.name and R.lobby and R.lobby.members) then return "unavailable" end
+    local me, members = display_name(R.player.name()), R.lobby.members()
+    if not me or type(members) ~= "table" or #members ~= s.count then return "incomplete" end
+    local by_name, allies, picks = {}, {}, {}
     for _, m in ipairs(members) do
-        local pick = names[R.lobby.hero_name(m.hero_id)]
-        if not pick or type(m.name) ~= "string" or m.name == "" or by_name[m.name] then
-            return "ambiguous"
+        local name = display_name(m.name)
+        if not name or by_name[name] then return "ambiguous" end
+        local pick = R.lobby.hero_name and names[R.lobby.hero_name(m.hero_id)] or nil
+        local member = {name=name, pick=pick}
+        by_name[name] = member
+        if name ~= me then
+            allies[#allies + 1] = member
+            if pick then picks[#picks + 1] = pick end
         end
-        by_name[m.name] = pick
-        if m.name ~= me then picks[#picks + 1] = pick end
     end
     if not by_name[me] then return "incomplete" end
-    s.recorder = me
+    -- Stable across lobby reordering. These indices are independent of damage slots.
+    table.sort(allies, function(a, b) return a.name < b.name end)
+    s.recorder, s.allies = me, allies
+    if not by_name[me].pick or #picks ~= #allies then return "incomplete" end
     table.sort(picks)
-    s.mine, s.picks = by_name[me], table.concat(picks, "|")
+    s.mine, s.picks = by_name[me].pick, table.concat(picks, "|")
     if not (R.damage and R.damage.board) then return "lobby" end
     -- Rank and label are unstable. Only join an explicitly identified player.
     local matched, used, slots = {}, {}, {}
@@ -70,11 +77,11 @@ local function roster(s)
             slots[slot] = true
             if player and not entry.label_guess then
                 if player == me or used[player] or not by_name[player] then return "ambiguous" end
-                used[player], matched[slot] = true, by_name[player]
+                used[player], matched[slot] = slot, by_name[player].pick
             end
         end
     end
-    s.matched = matched
+    s.matched, s.slots = matched, used
     return next(matched) and "matched" or "lobby"
 end
 
@@ -96,16 +103,6 @@ function M.refresh()
     s.status = ok and status or "unavailable"
 end
 
--- Called only for explicit local opt-in. Never use a board or remote name.
-function M.include_recorder(row)
-    if not snapshot or row.local_confirmed ~= true or not row.lobby_self
-        or (row.roster_status ~= "lobby" and row.roster_status ~= "matched") then return end
-    local name = snapshot.recorder
-    if not name or #name > 128 or name:find("%c") or not name:find("%S") then return end
-    if utf8 and utf8.len and not utf8.len(name) then return end
-    row.recorder_name = name
-end
-
 function M.attach(row)
     local n, s = M.size(), snapshot
     if not n then return end
@@ -119,6 +116,14 @@ function M.attach(row)
         return
     end
     row.roster_status = s.status
+    if s.allies then
+        row.recorder_name = s.recorder
+        for i, member in ipairs(s.allies) do
+            local prefix = "lobby_ally_" .. i .. "_"
+            row[prefix .. "name"], row[prefix .. "pick"] = member.name, member.pick
+            if s.slots then row[prefix .. "slot"] = s.slots[member.name] end
+        end
+    end
     if s.status ~= "matched" and s.status ~= "lobby" then return end
     row.lobby_self, row.lobby_allies = s.mine, s.picks
     for i = 1, n - 1 do

@@ -25,13 +25,11 @@ if R.config and R.config.get then
         end
     end
     watch("backup_saves")
-    watch("record_my_name")
     watch("keep_runs")
     watch("keep_saves")
 end
 
 local function attach_config(row)
-    if config.record_my_name == true then party.include_recorder(row) end
     row.backup_enabled = config.backup_saves == true
     row.keep_runs = tonumber(config.keep_runs) or 0
     row.keep_saves = tonumber(config.keep_saves) or 0

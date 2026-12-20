@@ -758,17 +758,10 @@ impl App {
             }
             ui.horizontal_wrapped(|ui| {
                 ui.label(title(format!("Party of {size}"), 16.).color(GOLD));
-                let recorder = frame.recorder().map(|name| {
-                    let mut short: String = name.chars().take(16).collect();
-                    if short.len() < name.len() {
-                        short.push('…');
-                    }
-                    short
-                });
                 if frame.party.len() > 1 {
                     for (i, p) in frame.party.iter().enumerate() {
                         let label = if i == 0 {
-                            format!("{} · {}", recorder.as_deref().unwrap_or("You"), hero(p))
+                            format!("You · {}", hero(p))
                         } else {
                             hero(p).to_owned()
                         };
@@ -782,8 +775,6 @@ impl App {
                         super::input::Device::Xbox => "View · switch",
                         _ => "P · switch",
                     }));
-                } else if let Some(name) = recorder {
-                    ui.label(small(name));
                 }
                 if let Some(picks) = crate::party::picks(local)
                     && (1..size).any(|i| crate::party::matched_pick(local, i).is_none())

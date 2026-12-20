@@ -4,11 +4,10 @@
 
 ### Added
 
-- **Desktop + In-game** — Optionally label your own hero with your Steam display name in co-op recordings. This is off by default and independent of other players’ settings.
 - **CLI** — Compare host and guest telemetry with `party <recording>`. The report shows observed co-op signals without player names, account IDs or file paths.
 - **Desktop** — Switch between your hero and observed allies in Run History. Review each ally’s damage at the selected moment and distinguish shared feather use from a revival.
 - **In-game** — Show observed ally damage for the current chapter only while the map is open. Keep party-wide Death’s Door alerts visible during combat.
-- **In-game** — Track observed teammate hits and enemy damage by chapter. Keep lobby picks separate from combat slots unless RSMM identifies their owner. Buddy omits teammates’ names and account IDs from these observations.
+- **In-game** — Track observed teammate hits and enemy damage by chapter. Record co-op display names and lobby picks locally without account IDs. Only link them to combat slots when RSMM identifies their owner.
 - **In-game** — Record map reveals and interactions separately from choice events. On supported builds, advanced telemetry also samples marker activity for the full map and minimap. These readings stay off the overlay.
 
 ### Changed

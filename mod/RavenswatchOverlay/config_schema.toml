@@ -3,11 +3,6 @@ type = "bool"
 label = "Back up saves on Save & Quit"
 default = false
 
-[fields.record_my_name]
-type = "bool"
-label = "Include my Steam display name in co-op recordings"
-default = false
-
 [fields.keep_runs]
 type = "enum"
 label = "Run recordings to keep"

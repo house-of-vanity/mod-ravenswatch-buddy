@@ -380,19 +380,6 @@ grant(nil, 2, 555, 1, 0)
 timers.publish()
 assert(row.grant_history == "partial" and not row.resume_level)
 
-local party = require "party"
-local original = party.include_recorder
-party.include_recorder = function(r) r.recorder_name = "Self" end
-timers.publish()
-assert(not row.recorder_name)
-config_changed.record_my_name(true)
-timers.publish()
-assert(row.recorder_name == "Self")
-config_changed.record_my_name(false)
-timers.publish()
-assert(not row.recorder_name)
-party.include_recorder = original
-
 assert(row.backup_enabled == false)
 assert(row.keep_runs == 0 and row.keep_saves == 50)
 config_changed.backup_saves(true)
