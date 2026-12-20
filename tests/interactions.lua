@@ -77,3 +77,38 @@ assert(not direct({phase="success",entity=0x2000,interactor=0x2000}))
 assert(not direct({phase="success",dispatcher=0x2000}))
 players = 2
 assert(not direct(ev))
+
+-- Two players can interact at once. A target alone does not identify the actor.
+local ctrl = 700
+sdk.entity = {hero=function(opts)
+    assert(opts and opts.local_only)
+    return ctrl
+end}
+sdk.interact.name = function(p)
+    local resource = p == 0x2000 and "LocalChest" or "OtherChest"
+    return resource
+end
+local function teammate()
+    i.observe{phase="validate", dispatcher=0x3100, interactor=0x3000}
+    i.observe{phase="request", dispatcher=0x4100, entity=0x4000, interactor=0x3000}
+end
+ask(0x1000)
+teammate()
+i.observe{phase="local_success", dispatcher=0x4100, entity=0x4000, interactor=0x3000}
+i.observe{phase="success", dispatcher=0x4100, entity=0x4000, interactor=0x3000}
+assert(open(player).interaction_source == "LocalChest")
+ask(0x1000)
+teammate()
+i.observe{phase="canceled",dispatcher=0x4100,interactor=0x3000}
+assert(open(player).interaction_source == "LocalChest")
+ask(0x3000)
+assert(not open(0x2100).interaction_source)
+ask(0x1000)
+ctrl = 800
+assert(not open(player).interaction_source)
+ask(0x1000)
+i.observe{phase="local_success", dispatcher=0x2100, entity=0x2000, interactor=0x1000}
+s.event("ui:open", {class="SelectionMenu"}, 3)
+local local_menu = {}
+s.attach(local_menu)
+assert(local_menu.interaction_source=="LocalChest" and local_menu.interaction_match=="target")

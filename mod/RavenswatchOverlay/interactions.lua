@@ -1,5 +1,6 @@
 local R = require "rsmm"
 local screens = require "screens"
+local party = require "party"
 local M = {}
 local pending, validation
 
@@ -14,12 +15,15 @@ local function recent(sample, now)
     return sample and now >= sample.time and now - sample.time <= 2
 end
 
-local function request(ev, now)
+local function request(ev, now, controller)
     local validated = validation
-    M.reset()
+    if not controller then M.reset() end
     local target, actor, dispatcher = ev.entity, ev.interactor, ev.dispatcher
     if not target or target == 0 or target == actor then return end
-    if not dispatcher then return resource(target) end
+    if not dispatcher then
+        if not controller then return resource(target), true end
+        return
+    end
     local player = R.give and R.give.hero and R.give.hero()
     local offset = dispatcher - target
     -- A local outcome can be dispatched on the hero rather than the target.
@@ -27,9 +31,14 @@ local function request(ev, now)
     local local_actor = player and actor and player - actor == offset
         and offset > 0 and offset <= 0x4000 and offset % 8 == 0
         and recent(validated, now) and validated.dispatcher == player
-    pending = {time=now, target=target, dispatcher=dispatcher, actor=actor,
+    if controller then
+        if not local_actor or controller ~= validated.controller
+            or (validated.actor and validated.actor ~= actor) then return end
+        M.reset()
+    end
+    pending = {time=now, target=target, dispatcher=dispatcher, actor=actor, controller=controller,
         player=local_actor and player or nil, name=resource(target), position=ev.pos ~= nil}
-    return pending.name
+    return pending.name, true
 end
 
 local function outcome(ev, now)
@@ -48,8 +57,28 @@ end
 
 function M.observe(ev)
     local phase, now = ev.phase, os.time()
+    local controller
+    if party.size() then
+        controller = R.entity and R.entity.hero and party.hero()
+        local player = R.give and R.give.hero and R.give.hero()
+        if not controller or not player or player == 0 then M.reset(); return end
+        -- Ignore unrelated phases before they can replace or cancel our request.
+        if phase == "validate" then
+            if ev.dispatcher ~= player then return end
+            M.reset()
+        elseif phase ~= "request" then
+            local p = pending
+            if not p then return end
+            if not recent(p, now) or controller ~= p.controller or player ~= p.player then
+                M.reset()
+                return
+            end
+            if (ev.interactor and ev.interactor ~= p.actor) or (ev.entity and ev.entity ~= p.target)
+                or (ev.dispatcher ~= p.dispatcher and ev.dispatcher ~= player) then return end
+        end
+    end
     if phase == "validate" then
-        validation = {dispatcher=ev.dispatcher, time=now}
+        validation = {dispatcher=ev.dispatcher, time=now, controller=controller, actor=ev.interactor}
         return
     end
     if phase == "failed" or phase == "canceled" or phase == "reject" then
@@ -58,7 +87,9 @@ function M.observe(ev)
     end
     local source, match
     if phase == "request" then
-        source = request(ev, now)
+        local accepted
+        source, accepted = request(ev, now, controller)
+        if controller and not accepted then return end
     elseif phase == "local_success" or phase == "success" then
         local requested = pending ~= nil
         source, match = outcome(ev, now)
@@ -79,7 +110,7 @@ function M.observe(ev)
     else return end
     R.log("[buddy] interaction", phase, ev.seq or 0, source or "unresolved", match or "-")
     screens.trace_interaction(phase, source, match, pending)
-    if phase == "success" then pending = nil end
+    if phase == "success" or (controller and phase == "local_success") then pending = nil end
 end
 
 if R.interact and R.interact.on and R.interact.name then R.interact.on("*", M.observe) end
