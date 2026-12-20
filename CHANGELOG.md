@@ -12,6 +12,7 @@
 
 ### Changed
 
+- **In-game** — Label the overlay breakdown “Damage” throughout a run, including after a checkpoint.
 - **Desktop** — Run History shows the difficulty and all recorded modifiers in one tooltip with game icons and full descriptions. Hover over the badges or select a run with the D-pad.
 - **Desktop + In-game** — Read the same choice events during live play and replay. Flag incomplete event windows in new recordings while retaining support for older logs.
 - **Desktop** — Resume parsing growing recordings after checking the previous bytes. Keep long solo timelines in compressed blocks and reduce idle redraws when no controller is connected.
@@ -21,6 +22,9 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Recognize saved chapters above level 10 for automatic backups, restoration and inventory tracking after a resume.
+- **In-game** — Keep the confirmed Light Feet bonus visible when a temporary Wukong form reports default cooldowns.
+- **In-game** — Keep Sun Wukong’s solo talents and item grants with their owner when RSMM keeps reporting a temporary hero after Transfiguration. Use local combat and talent selections to detect his return.
 - **Desktop + In-game** — Ignore unattributed Sandman spending when scoring Golden Egg in co-op, even when only one hero has spawned.
 - **In-game** — Keep overlapping co-op interactions separate so another player’s request or cancellation cannot replace your pending reward context.
 - **Desktop + In-game** — Keep solo checkpoints, restore markers, pickup recovery and reroll assumptions out of co-op. Party menus no longer pause the estimated clock when the game clock is missing.
