@@ -71,10 +71,7 @@ pub fn classify(row: &Row) -> Screen {
             || (crate::item_coach::item_menu(row)
                 && text("stock_probe_status") != Some("awaiting_reroll")))
     {
-        return hint(
-            warning,
-            "This inventory includes an item Buddy cannot identify.",
-        );
+        return hint(warning, "Buddy could not identify an item");
     }
     let low = match (
         row.get("hp").and_then(Value::as_f64),
@@ -95,11 +92,11 @@ pub fn classify(row: &Row) -> Screen {
         return hint(
             "Magic Mirror · Duplicate",
             if risky {
-                "Favor defensive copies if offered"
+                "Prioritize defensive copies"
             } else if Melody::LuckyHans.completed(row) {
                 "Lucky Hans · Sets need 4 Common, 3 Rare or 2 Epic copies"
             } else {
-                "Compare the next set bonus with the shard cost"
+                "Check the set bonus before spending shards"
             },
         );
     }
@@ -157,7 +154,7 @@ pub fn classify(row: &Row) -> Screen {
     let source = context(row).unwrap_or_default();
     let context = source.to_ascii_lowercase();
     let trade = if risky {
-        "Avoid health costs. Protect your core talents"
+        "Avoid health costs and protect your core talents"
     } else {
         "Weigh the reward against lost items or abilities"
     };
@@ -174,11 +171,11 @@ pub fn classify(row: &Row) -> Screen {
             Some("Wayland" | "Wandering Crone" | "Johann") => {
                 "Check the curse duration before giving up an ability"
             }
-            Some("Victor") => "Higher Crit Chance costs Vitality",
+            Some("Victor") => "More crit chance costs more Vitality",
             Some("Elaine") => "Both options cost a quarter of your maximum health",
-            Some("Shoe Lady") => "Choose between Shards and a Star of Fate",
-            Some("Matchstick") => "Taking Shards costs Armor. A hug grants Vitality",
-            Some("King’s Man") => "Both choices grant Shards. Compare Damage and Armor costs",
+            Some("Shoe Lady") => "Choose Dream Shards or a Star of Fate",
+            Some("Matchstick") => "Trade Armor for shards or hug for Vitality",
+            Some("King’s Man") => "Trade DMG or Armor for Dream Shards",
             _ => trade,
         };
         return hint("Refugees’ Camp", cost);
@@ -190,9 +187,9 @@ pub fn classify(row: &Row) -> Screen {
         return hint(
             "Grimoire · Reward",
             if risky {
-                "Favor armor or vitality if offered"
+                "Prioritize Armor or Vitality"
             } else {
-                "Look for damage or critical chance"
+                "Prioritize DMG or crit chance"
             },
         );
     }
@@ -200,7 +197,7 @@ pub fn classify(row: &Row) -> Screen {
         return hint(
             "Astral Shrine",
             if no_rolls {
-                "Look for rerolls"
+                "Prioritize Stars of Fate"
             } else {
                 "Favor an upgrade if your build is working"
             },
@@ -248,7 +245,7 @@ pub fn classify(row: &Row) -> Screen {
             } else if Melody::Hansel.completed(row) {
                 "Awakening grants +8 DMG every 20s but costs rewards"
             } else {
-                "Check the rewards saved from the previous chapter"
+                "Collect your rewards near Sandman"
             },
         );
     }
@@ -297,9 +294,9 @@ pub fn classify(row: &Row) -> Screen {
         return hint(
             "Quest reward",
             if risky {
-                "Prioritize survival if offered"
+                "Prioritize survival"
             } else {
-                "Look for a bonus that fits your main ability"
+                "Favor your most-used ability"
             },
         );
     }

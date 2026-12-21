@@ -154,6 +154,7 @@ pub fn reward_pick(row: &Row) -> Option<Advice> {
             kind: match action {
                 "Take" => AdviceKind::Suggested,
                 "" => AdviceKind::Available,
+                "Consider a reroll" => AdviceKind::Reroll,
                 _ => AdviceKind::Action,
             },
             pair: None,
@@ -298,7 +299,7 @@ mod tests {
         let read = |r: &Value| recommend(r.as_object().unwrap()).unwrap().title;
         assert_eq!(read(&r), "Skip · Mad Hat");
         r["rerolls"] = json!(1);
-        assert_eq!(read(&r), "Consider reroll · Mad Hat");
+        assert_eq!(read(&r), "Consider a reroll · Mad Hat");
     }
 
     #[test]

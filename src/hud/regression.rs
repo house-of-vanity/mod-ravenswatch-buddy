@@ -94,7 +94,7 @@ fn suggestions(panel: &Panel, offered: &[String]) -> Vec<String> {
             vec![name.into()]
         }
         AdviceKind::Suggested => vec![name.into()],
-        AdviceKind::Action => vec![name.trim_start_matches("Or keep ").into()],
+        AdviceKind::Action | AdviceKind::Reroll => vec![name.trim_start_matches("Or keep ").into()],
         AdviceKind::Equal => {
             if let Some(pair) = &panel.pair {
                 return pair.iter().map(|card| card.name.clone()).collect();
@@ -115,6 +115,7 @@ fn suggestions(panel: &Panel, offered: &[String]) -> Vec<String> {
             panel.detail.split("  /  ").map(str::to_owned).collect()
         }
         AdviceKind::Info
+        | AdviceKind::Reminder
         | AdviceKind::Unlocked
         | AdviceKind::OfferedTalent
         | AdviceKind::Available

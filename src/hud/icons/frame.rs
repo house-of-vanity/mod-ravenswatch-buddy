@@ -31,7 +31,7 @@ const IVORY: Color = [232, 219, 171];
 fn palette(rarity: Option<&str>) -> (Color, Option<&str>) {
     match rarity {
         Some("Common") => (IVORY, Some("COMMON")),
-        Some("Rare") => ([114, 204, 248], Some("RARE")),
+        Some("Rare") => (crate::hud::RARE, Some("RARE")),
         Some("Epic") => ([212, 158, 255], Some("EPIC")),
         Some("Legendary") => ([255, 193, 85], Some("LEGENDARY")),
         Some("Cursed") => ([255, 123, 128], Some("CURSED")),

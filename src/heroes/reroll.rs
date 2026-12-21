@@ -90,18 +90,18 @@ pub(super) fn late(
     }
     if check_free {
         return Some(Advice {
-            kind: AdviceKind::Action,
+            kind: AdviceKind::Reroll,
             pair: None,
-            title: format!("Reroll if free  ·  Or keep {best}"),
-            detail: format!("Rain of Stars · {better} stronger fits unlocked"),
+            title: format!("Reroll if free · Or keep {best}"),
+            detail: format!("Rain of Stars · {better} stronger talents unlocked"),
         });
     }
     Some(Advice {
-        kind: AdviceKind::Action,
+        kind: AdviceKind::Reroll,
         pair: None,
-        title: format!("Reroll  ·  Or keep {best}"),
+        title: format!("Reroll · Or keep {best}"),
         detail: format!(
-            "{better} stronger fits unlocked · {stars} {} left",
+            "{better} stronger talents unlocked · {stars} {} left",
             if stars == 1 { "Star" } else { "Stars" }
         ),
     })
@@ -120,7 +120,7 @@ mod tests {
     }
 
     fn action(v: &Value) -> Option<Advice> {
-        coach::recommend(v.as_object()?).filter(|a| a.kind == AdviceKind::Action)
+        coach::recommend(v.as_object()?).filter(|a| a.kind == AdviceKind::Reroll)
     }
 
     #[test]
@@ -133,7 +133,7 @@ mod tests {
         row["roll_index"] = json!(1);
         assert_eq!(
             action(&row).unwrap().title,
-            "Reroll if free  ·  Or keep Longshot"
+            "Reroll if free · Or keep Longshot"
         );
         row["candidates_cached"] = json!(true);
         assert!(action(&row).is_none());
@@ -148,7 +148,7 @@ mod tests {
     fn keeps_an_offered_fallback_and_rechecks_after_reroll() {
         let mut row = juliet();
         let advice = action(&row).unwrap();
-        assert_eq!(advice.title, "Reroll  ·  Or keep Longshot");
+        assert_eq!(advice.title, "Reroll · Or keep Longshot");
         assert!(advice.detail.starts_with("2 stronger"));
         row["offer_1"] = json!("PassiveMoreAmmo");
         assert!(action(&row).is_none());

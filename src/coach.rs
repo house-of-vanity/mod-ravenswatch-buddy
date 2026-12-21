@@ -140,6 +140,8 @@ pub enum AdviceKind {
     OfferedTalent,
     Unlocked,
     Action,
+    Reroll,
+    Reminder,
     Preview,
 }
 
@@ -341,11 +343,11 @@ pub fn recommend(row: &Row) -> Option<Advice> {
             .is_none_or(|n| n < 6)
     {
         return Some(Advice {
-            kind: AdviceKind::Action,
+            kind: AdviceKind::Reroll,
             pair: None,
-            title: format!("Reroll  ·  Or keep {best}"),
+            title: format!("Reroll · Or keep {best}"),
             detail: if item(row, "Reroll_To_Dream_Shards") {
-                "Weak synergy. Leprechaun Coin returns shards"
+                "Leprechaun Coin grants shards when you spend a Star"
             } else {
                 "These picks add little to your Power combo"
             }

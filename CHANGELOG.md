@@ -13,6 +13,7 @@
 
 ### Changed
 
+- **In-game** — Highlight Hourglass of Dreams reminders and reroll advice in Rare blue. Show the game’s hourglass illustration when available and keep the action visible without artwork. Shorten room hints and show a single unlocked ultimate by name.
 - **In-game** — Label the overlay breakdown “Damage” throughout a run, including after a checkpoint.
 - **Desktop** — Run History shows the difficulty and all recorded modifiers in one tooltip with game icons and full descriptions. Hover over the badges or select a run with the D-pad.
 - **Desktop + In-game** — Read the same choice events during live play and replay. Flag incomplete event windows in new recordings while retaining support for older logs.

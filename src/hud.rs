@@ -120,6 +120,7 @@ fn rarities(row: &Row) -> Vec<(&'static str, &'static str)> {
 
 struct Wording<'a> {
     heading: String,
+    accent: Color,
     name: &'a str,
     reason: &'a str,
 }
@@ -179,14 +180,25 @@ impl Panel {
                 "Available".into()
             }
             AdviceKind::Unlocked => {
-                name = "Ultimates";
+                if reason.contains(" / ") {
+                    name = "Ultimates";
+                } else {
+                    name = reason;
+                    reason = "";
+                }
                 "Unlocked".into()
             }
             AdviceKind::Preview => "Preview".into(),
-            AdviceKind::Action | AdviceKind::Info => tag.into(),
+            AdviceKind::Reminder => "Collect rewards".into(),
+            AdviceKind::Reroll | AdviceKind::Action | AdviceKind::Info => tag.into(),
         };
         Wording {
             heading: heading.to_uppercase(),
+            accent: match self.kind {
+                AdviceKind::Reminder | AdviceKind::Reroll => RARE,
+                AdviceKind::Info if !self.highlight => MINT,
+                _ => GOLD,
+            },
             name,
             reason,
         }
@@ -213,8 +225,9 @@ impl Panel {
         }
         let mut panel = Self::content(snapshot)?;
         if panel.title.is_empty() && hourglass_ready(row) {
+            panel.kind = AdviceKind::Reminder;
             panel.title = "Hourglass of Dreams".into();
-            panel.detail = "Claim rewards near Sandman".into();
+            panel.detail = "Use it near Sandman".into();
             panel.highlight = true;
         }
         panel.damage = damage::Breakdown::read(row);
@@ -380,6 +393,7 @@ pub struct Renderer {
 type Color = [u8; 3];
 const WHITE: Color = [255, 244, 217];
 const MUTED: Color = [232, 217, 188];
+const RARE: Color = [114, 204, 248];
 const GOLD: Color = [255, 222, 159];
 const MINT: Color = [116, 230, 193];
 const BACKGROUND_ALPHA: u8 = 204; // 80% opacity.
@@ -479,8 +493,8 @@ impl Renderer {
         if panel.title.is_empty() {
             return self.frame(panel, self.info_width(panel), 0);
         }
-        let accent = if panel.highlight { GOLD } else { MINT };
         let Wording {
+            accent,
             heading: caption,
             name: title,
             reason,
@@ -525,7 +539,11 @@ impl Renderer {
             (x, baseline),
             width,
             18.,
-            if panel.highlight { GOLD } else { WHITE },
+            if panel.highlight && !show_tag {
+                accent
+            } else {
+                WHITE
+            },
             title,
         );
         if let Some((first, second)) = wrap {
@@ -604,6 +622,13 @@ mod tests {
         assert!(!reminder(&snapshot(json!({}))));
         let resumed = snapshot(json!({"last_map_hourglass_time_ratio":0.12}));
         assert!(reminder(&resumed));
+        let panel = Panel::from(&resumed).unwrap();
+        assert_eq!(panel.wording().accent, RARE);
+        assert_eq!(panel.wording().heading, "COLLECT REWARDS");
+        assert_eq!(
+            icons::catalog()["Hourglass of Dreams"],
+            "BookMenu/Tuto/UI_TutoPic_Hourglass_01"
+        );
         assert!(advice(&resumed).is_none());
         for chapter in 1..=3 {
             assert!(reminder(&snapshot(
@@ -627,6 +652,27 @@ mod tests {
         ] {
             extra["previous_hourglass_time"] = json!(135);
             assert!(!reminder(&snapshot(extra.clone())), "{extra}");
+        }
+    }
+
+    #[test]
+    fn rerolls_keep_their_action_color_and_fallback_card_without_art() {
+        let font =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("data/germania-one/GermaniaOne-Regular.ttf");
+        for (tag, expected) in [("Reroll", "REROLL"), ("Reroll if free", "REROLL IF FREE")] {
+            let panel = Panel {
+                kind: AdviceKind::Reroll,
+                title: format!("{tag} · Or keep Stick Twirl"),
+                highlight: true,
+                ..Panel::default()
+            };
+            let wording = panel.wording();
+            assert_eq!(wording.heading, expected);
+            assert_eq!(wording.accent, RARE);
+            assert_eq!(icons::icon_name(wording.name), "Stick Twirl");
+            let mut r = Renderer::new(1920, Some(&font)).unwrap();
+            let img = r.draw(&panel);
+            assert!(img.pixels().any(|pixel| pixel.0[..3] == RARE));
         }
     }
 
@@ -783,7 +829,7 @@ mod tests {
             (
                 "Curse_Lose_Life_Gain_Damage",
                 1,
-                "CONSIDER REROLL",
+                "CONSIDER A REROLL",
                 "Mad Hat",
             ),
         ] {
@@ -794,6 +840,14 @@ mod tests {
             let panel = Panel::from(&Snapshot::Fresh(row.as_object().unwrap().clone())).unwrap();
             let text = panel.wording();
             assert_eq!(text.heading, heading, "{ids}");
+            assert_eq!(
+                text.accent,
+                if heading.contains("REROLL") {
+                    RARE
+                } else {
+                    GOLD
+                }
+            );
             assert_eq!(text.name, name);
             let font = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("data/germania-one/GermaniaOne-Regular.ttf");
@@ -950,7 +1004,8 @@ mod tests {
         let rank_only = read(&serde_json::json!({"hero_name":"Juliet","hero_rank":5,
             "level":5,"talent_count":4,"skill_menu":1}));
         assert_eq!(rank_only.wording().heading, "UNLOCKED");
-        assert_eq!(rank_only.wording().reason, "Wild Waltz");
+        assert_eq!(rank_only.wording().name, "Wild Waltz");
+        assert!(rank_only.wording().reason.is_empty());
     }
 
     #[test]
