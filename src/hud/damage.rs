@@ -112,6 +112,7 @@ impl Breakdown {
 #[derive(Default)]
 pub(super) struct EndScreen {
     last: Option<Row>,
+    menu_since: Option<std::time::Instant>,
     light_feet: Option<(u64, u64)>,
 }
 
@@ -149,11 +150,20 @@ impl EndScreen {
             return None;
         };
         if !panel.banner {
+            if self.menu_since.take().is_some() {
+                self.last = None;
+            }
             self.keep_light_feet(&row, &mut panel);
             if row.contains_key("combat_run") {
                 self.last = Some(row);
             }
         } else if let Some(run) = row.get("final_run") {
+            if self.menu_since.take().is_some_and(|at| {
+                at.elapsed() >= combat::RESULT_GRACE
+                    || self.last.as_ref().and_then(|r| r.get("combat_run")) != Some(run)
+            }) {
+                self.last = None;
+            }
             let mut last = self
                 .last
                 .as_ref()
@@ -177,6 +187,13 @@ impl EndScreen {
                 }
             }
             panel.damage = Breakdown::build(&last, true, verified);
+        } else if self
+            .last
+            .as_ref()
+            .is_some_and(|last| combat::provisional_menu(last, &row))
+        {
+            // Render the menu normally. Only a matching late result can reuse the hero.
+            self.menu_since.get_or_insert_with(std::time::Instant::now);
         } else {
             *self = Self::default();
         }
@@ -383,6 +400,40 @@ mod tests {
             ),
             "Plague of Rats"
         );
+    }
+
+    #[test]
+    fn epilogue_menu_before_scores_keeps_hero_and_verified_damage() {
+        let fresh = |v: serde_json::Value| Snapshot::Fresh(v.as_object().unwrap().clone());
+        let mut hud = EndScreen::default();
+        hud.panel(fresh(
+            json!({"combat_run":3,"chapter":3,"hero_name":"The Snow Queen",
+            "held_talents":"Skill Controller Ultimate Power 2","grant_history":"resumed",
+            "checkpoint_damage":{"total":485725.125,"power":485725.125},
+            "enemy_damage_attack":164924.0,"damage":1226758542}),
+        ));
+        assert!(
+            hud.panel(fresh(json!({"buddy_status":"ready"})))
+                .unwrap()
+                .damage
+                .is_none()
+        );
+        let p = hud
+            .panel(fresh(json!({"buddy_status":"victory","final_run":3,
+            "final_damage_attack":164924.0})))
+            .unwrap();
+        assert_eq!(p.hero, "The Snow Queen");
+        let d = p.damage.unwrap();
+        assert_eq!(d.total, 650648);
+        assert_eq!(d.sources.len(), 8);
+        assert!(d.sources.iter().all(|s| !s.icon.is_empty()));
+        hud.panel(fresh(json!({"buddy_status":"ready"})));
+        let other = hud
+            .panel(fresh(json!({"buddy_status":"victory","final_run":4,
+            "final_damage_attack":20})))
+            .unwrap();
+        assert!(other.hero.is_empty());
+        assert_eq!(other.damage.unwrap().total, 20);
     }
 
     #[test]

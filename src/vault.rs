@@ -182,7 +182,7 @@ impl Watcher {
     pub fn waiting(&self, id: &str) -> bool {
         self.pending.as_ref().is_some_and(|(row, _)| {
             row.get("recording_id").and_then(|v| v.as_str()) == Some(id)
-                && matches!(row.get("chapter").and_then(|v| v.as_u64()), Some(0 | 1))
+                && matches!(row.get("chapter").and_then(|v| v.as_u64()), Some(0..=2))
         }) && self.saved(id).is_none()
     }
 
@@ -779,14 +779,21 @@ mod tests {
 
     #[test]
     fn continuation_is_single_use_and_independent_of_backups() {
-        for (backup, changed) in [(false, false), (true, false), (true, true)] {
+        for (chapter, backup, changed) in [
+            (1, false, false),
+            (1, true, false),
+            (1, true, true),
+            (3, false, false),
+            (3, true, false),
+            (3, true, true),
+        ] {
             let tmp = Temp::new();
             let root = &tmp.0;
             let (state, path) = fixture(root);
             let mut watcher = Watcher::new(&state);
-            let bytes = test_profile();
+            let bytes = crate::inventory::chapter_profile(166., chapter, 12);
             let mut row = Checkpoint::parse(&bytes).unwrap().summary();
-            row.insert("chapter".into(), 0.into());
+            row.insert("chapter".into(), (chapter - 1).into());
             row.insert("backup_enabled".into(), backup.into());
             assert_eq!(watcher.begin(root, "chapter1", &mut row).unwrap(), "");
             watcher.observe(&row);

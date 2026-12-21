@@ -25,6 +25,14 @@ const RED: Color32 = Color32::from_rgb(239, 131, 109);
 const ICE: Color32 = Color32::from_rgb(126, 199, 232);
 const VIOLET: Color32 = Color32::from_rgb(200, 158, 228);
 
+fn chapter_label(chapter: u64) -> String {
+    if chapter == 3 {
+        "Epilogue".into()
+    } else {
+        format!("Chapter {}", chapter.saturating_add(1))
+    }
+}
+
 fn face(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("Chronicle".into()))
 }
@@ -518,11 +526,15 @@ impl App {
                             } else if r.result == "Recovery"
                                 && let Some(ch) = num(r.last(), "chapter")
                             {
-                                format!("Previous profile · Ch. {}", ch + 1)
+                                if ch == 3 {
+                                    "Previous profile · Epilogue".into()
+                                } else {
+                                    format!("Previous profile · Ch. {}", ch.saturating_add(1))
+                                }
                             } else if let Some(ch) = num(r.last(), "chapter") {
                                 format!(
-                                    "Chapter {}   ·   Level {}",
-                                    ch + 1,
+                                    "{}   ·   Level {}",
+                                    chapter_label(ch),
                                     num(r.last(), "level").unwrap_or(1)
                                 )
                             } else {
@@ -1210,7 +1222,7 @@ impl App {
             ui.set_width(430.);
             ui.spacing_mut().item_spacing.y=10.;
             ui.label(title("Restore this profile?", 26.));
-            let chapter=num(r.last(),"chapter").map(|n|format!("   ·   Chapter {}",n+1)).unwrap_or_default();
+            let chapter=num(r.last(),"chapter").map(|n|format!("   ·   {}",chapter_label(n))).unwrap_or_default();
             ui.label(format!("{}{chapter}   ·   {}", outcome(r), r.when.format("%d %b %Y  %H:%M")));
             ui.label(title("Your current profile will be backed up",19.).color(GOLD));
             ui.label("Buddy verifies a recovery copy before switching profiles. If the backup fails, nothing changes.");

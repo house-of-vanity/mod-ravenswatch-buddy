@@ -1,5 +1,5 @@
 pub(crate) mod continuity;
-use crate::{Event, LiveProfile, Result, Snapshot, coach::Row, vault};
+use crate::{Event, LiveProfile, Result, Snapshot, coach::Row, combat, vault};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -210,6 +210,29 @@ impl Session {
             last: Row::new(),
         })
     }
+
+    fn awaiting_result(&self, event: &Event) -> bool {
+        matches!(&event.snapshot, Snapshot::Fresh(row) if combat::provisional_menu(&self.last, row))
+            && self
+                .start
+                .elapsed()
+                .saturating_sub(Duration::from_millis(event.elapsed_ms))
+                < combat::RESULT_GRACE
+    }
+
+    fn late_result(&self, event: &mut Event, row: &Row) {
+        if self.awaiting_result(event)
+            && matches!(
+                row.get("buddy_status").and_then(|v| v.as_str()),
+                Some("victory" | "defeat")
+            )
+            && row.get("final_run") == self.last.get("combat_run")
+        {
+            event.snapshot = Snapshot::Fresh(row.clone());
+            event.elapsed_ms = self.start.elapsed().as_millis() as u64;
+        }
+    }
+
     fn close(&mut self, mut event: Event, watcher: &vault::Watcher) -> Result<()> {
         if let Snapshot::Fresh(row) = &mut event.snapshot
             && let Some(hash) = watcher.saved(continuity::id(&self.path).unwrap())
@@ -229,15 +252,25 @@ impl Session {
 }
 
 pub(crate) fn restarted(old: &Row, row: &Row) -> bool {
-    let decreased = ["chapter", "level"].iter().any(|key| {
-        let before = old.get(*key).and_then(|v| v.as_u64());
-        let after = row.get(*key).and_then(|v| v.as_u64());
-        matches!((before, after), (Some(a), Some(b)) if a > b)
-    });
-    decreased
-        || ["hero_name", "combat_run"]
-            .iter()
-            .any(|key| matches!((old.get(*key),row.get(*key)),(Some(a),Some(b)) if a!=b))
+    let number = |r: &Row, key: &str| r.get(key).and_then(|v| v.as_u64());
+    if ["hero_name", "combat_run"]
+        .iter()
+        .any(|key| matches!((old.get(*key), row.get(*key)), (Some(a), Some(b)) if a != b))
+        || matches!((number(old, "chapter"), number(row, "chapter")), (Some(a), Some(b)) if a > b)
+    {
+        return true;
+    }
+    if !matches!((number(old, "level"), number(row, "level")), (Some(a), Some(b)) if a > b) {
+        return false;
+    }
+    // The epilogue may correct level 32 mid-fight even without a local checkpoint.
+    let corrected = number(old, "chapter") == Some(3)
+        && number(row, "chapter") == Some(3)
+        && number(old, "level") == Some(32)
+        && number(old, "combat_run")
+            .is_some_and(|id| id > 0 && Some(id) == number(row, "combat_run"))
+        && matches!((number(old, "play_ms"), number(row, "play_ms")), (Some(a), Some(b)) if b >= a);
+    !corrected
 }
 
 pub fn capture(state: &Path) -> Result<()> {
@@ -307,6 +340,12 @@ pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
         }
         if let Some(row) = fresh {
             if status
+                && active.is_none()
+                && let Some((session, event)) = &mut closing
+            {
+                session.late_result(event, row);
+            }
+            if status
                 && let Some(session) = &mut active
                 && let Some(limit) = row.get("keep_runs")
             {
@@ -334,17 +373,25 @@ pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
         if let Err(e) = watcher.poll(&root, done) {
             eprintln!("Checkpoint: {e}");
         }
-        if let Some((session, _)) = &closing
-            && (done || !watcher.waiting(continuity::id(&session.path).unwrap()))
+        if let Some((session, event)) = &closing
+            && (done
+                || (!watcher.waiting(continuity::id(&session.path).unwrap())
+                    && (active.is_some() || !session.awaiting_result(event))))
         {
             let (mut session, event) = closing.take().unwrap();
             session.close(event, &watcher)?;
             tx.send(session)?;
         }
-        if (done || status || last_seen.is_some_and(|t| t.elapsed() > Duration::from_secs(90)))
-            && let Some(a) = active.take()
+        // The epilogue cutscene can outlast the normal inactivity timeout.
+        if let Some(session) = &active
+            && (done
+                || status
+                || last_seen.is_some_and(|t| {
+                    let epilogue = session.last.get("chapter").and_then(|v| v.as_u64()) == Some(3);
+                    t.elapsed() > Duration::from_secs(if epilogue { 300 } else { 90 })
+                }))
         {
-            tx.send(a)?;
+            tx.send(active.take().unwrap())?;
         }
         if done {
             break;
@@ -377,6 +424,66 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+
+    #[test]
+    fn epilogue_level_correction_requires_continuous_combat() {
+        use serde_json::json;
+        let old =
+            json!({"chapter":3,"combat_run":3,"play_ms":14200,"level":32,"hero_name":"Merlin"});
+        let mut next = old.clone();
+        next["level"] = json!(12);
+        next["play_ms"] = json!(14700);
+        let split = |a: &serde_json::Value, b: &serde_json::Value| {
+            restarted(a.as_object().unwrap(), b.as_object().unwrap())
+        };
+        assert!(!split(&old, &next));
+        for (key, value) in [
+            ("chapter", json!(0)),
+            ("combat_run", json!(4)),
+            ("hero_name", json!("Juliet")),
+            ("play_ms", json!(0)),
+            ("combat_run", json!(null)),
+        ] {
+            let mut other = next.clone();
+            other[key] = value;
+            assert!(split(&old, &other));
+        }
+        let mut regular = old;
+        regular["level"] = json!(13);
+        assert!(split(&regular, &next));
+    }
+
+    #[test]
+    fn provisional_epilogue_menu_accepts_one_matching_result_before_timeout() {
+        use serde_json::json;
+        let tmp = Temp::new();
+        fs::create_dir(tmp.0.join("recordings")).unwrap();
+        let mut session = Session::new(&tmp.0).unwrap();
+        session.last = json!({"combat_run":3,"chapter":3})
+            .as_object()
+            .unwrap()
+            .clone();
+        let menu = || Event {
+            version: 1,
+            elapsed_ms: 0,
+            snapshot: Snapshot::Fresh(json!({"buddy_status":"ready"}).as_object().unwrap().clone()),
+        };
+        let mut event = menu();
+        let win = json!({"buddy_status":"victory","final_run":3});
+        let other = json!({"buddy_status":"defeat","final_run":4});
+        session.late_result(&mut event, other.as_object().unwrap());
+        assert!(session.awaiting_result(&event));
+        session.late_result(&mut event, win.as_object().unwrap());
+        assert!(!session.awaiting_result(&event));
+        assert_eq!(
+            event.snapshot,
+            Snapshot::Fresh(win.as_object().unwrap().clone())
+        );
+        session.start -= combat::RESULT_GRACE;
+        let mut expired = menu();
+        session.late_result(&mut expired, win.as_object().unwrap());
+        assert_eq!(expired.snapshot, menu().snapshot);
     }
 
     #[test]

@@ -412,6 +412,19 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
     Ok(())
 }
 
+// MainMenu can briefly appear behind the epilogue's score book.
+pub(crate) const RESULT_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
+
+pub(crate) fn provisional_menu(last: &Row, marker: &Row) -> bool {
+    last.get("chapter").and_then(|v| v.as_u64()) == Some(3)
+        && last
+            .get("combat_run")
+            .and_then(|v| v.as_u64())
+            .is_some_and(|id| id > 0)
+        && marker.get("buddy_status").and_then(|v| v.as_str()) == Some("ready")
+        && !marker.contains_key("run_outcome")
+}
+
 // End markers are cumulative. Older markers lack the matching dealt totals,
 // so leave their last complete gameplay sample intact.
 pub(crate) fn apply_final(last: &mut Row, marker: &Row) {

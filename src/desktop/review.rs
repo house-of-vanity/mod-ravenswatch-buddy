@@ -705,6 +705,7 @@ impl Progress {
                 }
                 let chapter = num(run.last(), "chapter");
                 run.result = match status {
+                    "ready" if row.contains_key("recording_save") => "Recorded",
                     "ready" if text(&row, "run_outcome") == "defeat" => "Defeat",
                     "ready" if text(&row, "run_outcome") == "finished" => "Finished",
                     "ready"
