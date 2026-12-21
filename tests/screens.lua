@@ -208,6 +208,20 @@ for _, sampled in ipairs({true, false}) do
     assert(not row({skill_menu=1, talent_count=1, rerolls=5}).offer_1)
 end
 
+-- Only a successful solo Hua trade explains this spend.
+for _, status in ipairs({"success", "failed"}) do
+    pending_level()
+    fire("gameplay:GAIN_REROLL")
+    for _ = 1, 3 do fire("gameplay:CROWS_MAP_REVEAL") end
+    fire("event_end", nil, {type="refugee", event_name="Refugee_Scenario_Old_Woman_4", status=status})
+    fire("ui:close", "SelectionMenu")
+    row({talent_count=1, rerolls=1})
+    fire("ui:open", "SelectionMenu")
+    local cards = row({skill_menu=1, talent_count=1, rerolls=1})
+    assert((cards.offer_1 == "First") == (status == "success"))
+    assert(not row({skill_menu=1, talent_count=1, rerolls=0}).offer_1)
+end
+
 -- A grant cannot explain a decrease or a second unrelated change.
 pending_level()
 fire("gameplay:GAIN_REROLL")

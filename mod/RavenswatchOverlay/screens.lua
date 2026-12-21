@@ -75,6 +75,9 @@ function M.event(event, ev, serial)
         M.reset()
     elseif event == "gameplay:GAIN_REROLL" and saved then
         saved.gained_stars = true
+        if current then current.star_reveals = 0 end
+    elseif event == "gameplay:CROWS_MAP_REVEAL" and current and current.star_reveals then
+        current.star_reveals = current.star_reveals + 1
     elseif event == "skill_selected" and multiplayer and current and current.class == "SelectionMenu" then
         -- A teammate can pick while our verified cards are still on screen.
         -- Never reuse that hand on another menu without a new observation.
@@ -118,6 +121,12 @@ function M.event(event, ev, serial)
         if current then
             if ev.type == "refugee" or ev.type == "melody" then
                 current.context = ev.event_name
+                -- Hua spends one Star, then reveals three points before success.
+                if saved and saved.gained_stars and event == "event_end" and ev.type == "refugee"
+                    and ev.event_name == "Refugee_Scenario_Old_Woman_4" and ev.status == "success"
+                    and current.star_reveals == 3 then
+                    saved.hua_spend = true
+                end
             end
         elseif (ev.type ~= "refugee" or event == "event_start") and ev.status ~= "failed" then
             pending = {name = ev.event_name, time = now}
@@ -173,7 +182,10 @@ function M.attach(row)
     -- A Star reward may close its menu before the next sample.
     if saved and saved.gained_stars and row.rerolls then
         local change = row.rerolls - saved.rolls
-        if change > 0 then saved.rolls = row.rerolls end
+        if change > 0 or (change == -1 and saved.hua_spend and not multiplayer) then
+            saved.rolls = row.rerolls
+        end
+        saved.hua_spend = nil
         if change ~= 0 or row.skill_menu == 1 then saved.gained_stars = nil end
     end
     local s = M.current()
