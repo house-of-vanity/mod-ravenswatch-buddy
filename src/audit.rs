@@ -11,6 +11,49 @@ struct Menu {
     gap: bool,
 }
 
+// Price context is valid only for the next tier in the same event batch.
+// Never reuse the previous stock probe to validate another purchase.
+struct Upgrade<'a> {
+    serial: u64,
+    screen: u64,
+    id: &'a str,
+    next: &'static str,
+}
+
+impl<'a> Upgrade<'a> {
+    fn after(
+        choice: &crate::telemetry::Choice<'a>,
+        prices: &Row,
+        row: &Row,
+        estimate: u16,
+    ) -> Option<Self> {
+        let id = choice.fields.text("article_name")?;
+        let screen = choice.fields.number("screen_serial")?;
+        if !id.starts_with("SkillController")
+            || choice.fields.number("article_price")? != u64::from(estimate)
+            || row.get("selection_serial")?.as_u64()? != screen
+            || row.get("shop")?.as_u64()? != 1
+            || row.get("selection_blocked").is_some_and(|s| s == true)
+            || items::global_price_factor(prices)? != items::global_price_factor(row)?
+            || prices.get("reduce_sandman_dream_shard_prices")?
+                != row.get("reduce_sandman_dream_shard_prices")?
+        {
+            return None;
+        }
+        let next = match choice.fields.text("article_rarity")? {
+            "Rare" => "Epic",
+            "Epic" => "Legendary",
+            _ => return None,
+        };
+        Some(Self {
+            serial: choice.serial,
+            screen,
+            id,
+            next,
+        })
+    }
+}
+
 impl Menu {
     fn status(&self) -> &'static str {
         if self.gap {
@@ -71,14 +114,17 @@ impl Menu {
         }
     }
 
-    fn purchase(
+    fn purchase<'a>(
         &mut self,
         out: &mut impl Write,
         row: &Row,
-        id: &str,
-        quality: Option<&str>,
-        paid: Option<u64>,
+        choice: &crate::telemetry::Choice<'a>,
+        chain: &mut Option<Upgrade<'a>>,
     ) -> Result<()> {
+        let id = choice.fields.text("article_name").unwrap_or("?");
+        let quality = choice.fields.text("article_rarity");
+        let paid = choice.fields.number("article_price");
+        let screen = choice.fields.number("screen_serial");
         let talent = id.starts_with("SkillController");
         let label = crate::heroes::display(row, id).unwrap_or_else(|| items::name(id));
         write!(out, "#{:<5} Shop  {label}", self.serial)?;
@@ -92,16 +138,23 @@ impl Menu {
         if let Some(price) = paid {
             write!(out, "  paid {price}")?;
         }
+        let prior = chain.take().filter(|last| {
+            last.serial.checked_add(1) == Some(choice.serial)
+                && Some(last.screen) == screen
+                && last.id == id
+                && Some(last.next) == quality
+        });
+        let prices = self
+            .before
+            .as_ref()
+            .or(prior.map(|_| row))
+            .filter(|_| !self.gap);
         if let Some(base) = items::purchase_base(id, quality) {
             write!(out, "  base {base}")?;
-            match self
-                .before
-                .as_ref()
-                .filter(|_| !self.gap)
-                .and_then(|row| items::estimated_price(row, base))
-            {
-                Some(estimate) => {
+            match prices.and_then(|r| Some((r, items::estimated_price(r, base)?))) {
+                Some((prices, estimate)) => {
                     write!(out, "  estimated {estimate}")?;
+                    *chain = Upgrade::after(choice, prices, row, estimate);
                     if let Some(actual) = paid {
                         let outcome = if actual == u64::from(estimate) {
                             "match"
@@ -117,7 +170,6 @@ impl Menu {
             write!(out, "  [unknown base price]")?;
         }
         writeln!(out)?;
-        // Purchases can change both prices and stock before the next sample.
         self.before = None;
         Ok(())
     }
@@ -171,6 +223,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             last = 0;
             menu = None
         }
+        let mut chain = None;
         for choice in crate::telemetry::choices(&row) {
             let serial = choice.serial;
             let text = |key| choice.fields.text(key);
@@ -217,13 +270,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                     .push(text("object_name").unwrap_or("?").to_owned()),
                 "object_selected" if !m.shop => m.pick = text("object_name").map(str::to_owned),
                 "sandman_buy" if m.shop => {
-                    m.purchase(
-                        &mut out,
-                        &row,
-                        text("article_name").unwrap_or("?"),
-                        text("article_rarity"),
-                        choice.fields.number("article_price"),
-                    )?;
+                    m.purchase(&mut out, &row, &choice, &mut chain)?;
                 }
                 "ui:close"
                     if class
@@ -376,4 +423,51 @@ fn purchase_audit_never_uses_changed_or_stale_prices() {
     assert!(lines[0].contains("estimated 100  [price match]"));
     assert!(lines[1].contains("Quintuplets  [upgrade to Rare]  paid 63  base 70  [no estimate]"));
     assert!(lines[2].contains("estimated 45  [price mismatch]"));
+}
+
+#[test]
+fn rapid_upgrades_need_consecutive_tiers_and_unchanged_prices() {
+    use serde_json::json;
+    let snapshot = |data: serde_json::Value| json!({"version":1,"elapsed_ms":1,"snapshot":{"status":"fresh","data":data}});
+    let open = snapshot(json!({
+        "choice_1_event":"ui:open","choice_1_class":"SandmanMenu","choice_1_serial":1,
+        "selection_serial":1,"shop":1,"stock_probe":"Damage_Attack",
+        "reduce_all_dream_shard_prices":0.9,"reduce_sandman_dream_shard_prices":1,
+        "dream_shard_costs_modifier":1
+    }));
+    let purchases = json!({
+        "selection_serial":1,"shop":1,
+        "reduce_all_dream_shard_prices":0.9,"reduce_sandman_dream_shard_prices":1,
+        "dream_shard_costs_modifier":1,
+        "choice_1_event":"sandman_buy","choice_1_serial":2,"choice_1_screen_serial":1,
+        "choice_1_article_name":"SkillControllerPrimaryWideSpread","choice_1_article_rarity":"Epic","choice_1_article_price":108,
+        "choice_2_event":"sandman_buy","choice_2_serial":3,"choice_2_screen_serial":1,
+        "choice_2_article_name":"SkillControllerPrimaryWideSpread","choice_2_article_rarity":"Legendary","choice_2_article_price":144
+    });
+    let audit = |data| {
+        let mut out = vec![];
+        run(format!("{open}\n{}", snapshot(data)).as_bytes(), &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    assert!(audit(purchases.clone()).contains("paid 144  base 160  estimated 144  [price match]"));
+    for (key, value) in [
+        (
+            "choice_2_article_name",
+            json!("SkillControllerBasicBigShots"),
+        ),
+        ("choice_2_article_rarity", json!("Epic")),
+        ("choice_2_serial", json!(4)),
+        ("choice_1_article_price", json!(120)),
+        ("choice_1_screen_serial", json!(null)),
+        ("reduce_sandman_dream_shard_prices", json!(0.9)),
+        ("reduce_all_dream_shard_prices", json!(1.0)),
+    ] {
+        let mut changed = purchases.clone();
+        changed[key] = value;
+        assert!(audit(changed).ends_with("[no estimate]\n"), "{key}");
+    }
+    let mut item = purchases;
+    item["choice_2_article_name"] = "Damage_Attack".into();
+    let result = audit(item);
+    assert!(result.contains("[no earlier snapshot]") && result.ends_with("[no estimate]\n"));
 }

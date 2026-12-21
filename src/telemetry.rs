@@ -1,7 +1,5 @@
 mod protocol;
-#[cfg(feature = "desktop")]
-pub use protocol::Choice;
-pub use protocol::{choices, slots, supported};
+pub use protocol::{Choice, choices, slots, supported};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{fs, io, path::Path};
