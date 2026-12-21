@@ -400,6 +400,11 @@ impl Replay {
                 .inventory_frames
                 .entry(status.to_owned())
                 .or_default() += 1;
+            if status == "owner_unavailable" {
+                report
+                    .warnings
+                    .insert("Inventory counters unavailable during Transfiguration".into());
+            }
             if matches!(status, "invalid" | "registration_mismatch") {
                 let context = if status == "registration_mismatch"
                     && heroes::identify(row).and_then(|hero| hero.held_ultimate(row))

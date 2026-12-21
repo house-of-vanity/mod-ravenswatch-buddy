@@ -55,3 +55,17 @@ inventory.confirm(owner,true)
 scene.current_chapter=2
 hero=200002
 assert(inventory.current(hero)==hero and inventory.form(owner)==nil)
+
+-- Missing evidence cannot transfer ownership or override a known negative.
+hero=owner
+inventory.confirm(owner,true)
+inventory.confirm(owner,false)
+inventory.confirm(owner,nil)
+hero=200003
+assert(inventory.current(hero)==hero and not inventory.matches(owner))
+hero=owner
+inventory.confirm(owner,true)
+hero=200004
+inventory.confirm(hero,nil)
+hero=200005
+assert(inventory.current(hero)==hero and not inventory.matches(200004))
