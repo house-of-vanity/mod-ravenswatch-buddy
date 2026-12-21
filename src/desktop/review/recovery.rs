@@ -7,7 +7,8 @@ pub(super) struct Build {
     known: Row,
     serial: u64,
     pickups: pickups::Pickups,
-    newest: Vec<String>,
+    order: Vec<String>,
+    stale_form: Option<(u64, u64, String)>,
 }
 
 impl Build {
@@ -20,7 +21,23 @@ impl Build {
             *self = Self::default();
             return;
         }
-        let lost = row.get("hero_binding_lost") == Some(&Value::Bool(true));
+        let returned = self.returned(row);
+        if returned {
+            row.remove("transformed_hero");
+            // Older collectors copied the unchanged owner roster onto the
+            // spent actor. Only later selections and upgrades are evidence.
+            for key in [
+                "held_talents",
+                "talent_tiers",
+                "hp",
+                "max_hp",
+                "rerolls",
+                "shards",
+            ] {
+                row.remove(key);
+            }
+        }
+        let lost = returned || row.get("hero_binding_lost") == Some(&Value::Bool(true));
         // A chapter can start several samples before its first controller scan.
         let opening = !row.contains_key("hero_name")
             && num(row, "combat_run")
@@ -34,10 +51,20 @@ impl Build {
                 }
             }
         } else if !lost {
-            self.known.clear();
-            if !row.contains_key("hero_name") || !row.contains_key("hp") {
+            if !row.contains_key("hero_name") {
                 return;
             }
+            if !row.contains_key("hp") {
+                // A missing health mirror does not change established slot order.
+                if hero(&self.known) == hero(row)
+                    && num(row, "combat_run")
+                        .is_some_and(|id| Some(id) == num(&self.known, "combat_run"))
+                {
+                    self.sort(row);
+                }
+                return;
+            }
+            self.known.clear();
             for key in [
                 "chapter",
                 "combat_run",
@@ -66,9 +93,9 @@ impl Build {
                 "skill_selected" => {
                     let id = field("skill_name");
                     if let Some(name) = heroes::display(row, id)
-                        && !self.newest.iter().any(|n| n == name)
+                        && !self.order.iter().any(|n| n == name)
                     {
-                        self.newest.insert(0, name.to_owned());
+                        self.order.push(name.to_owned());
                     }
                     if lost {
                         let rarity = if event.fields.number("skill_tier") == Some(2) {
@@ -96,7 +123,7 @@ impl Build {
                     )
                 }
                 "gameplay:RESET_SKILLS" => {
-                    self.newest.clear();
+                    self.order.truncate(1);
                     if lost {
                         self.known.remove("held_talents");
                         self.known.remove("talent_tiers");
@@ -122,20 +149,56 @@ impl Build {
         }
         self.pickups.update(row);
         // Scans are alphabetized. Preserve the order of an unknown opening
-        // group and prepend newly seen talents when no selection was recorded.
+        // group and append newly seen talents when no selection was recorded.
         let mut added = Vec::new();
         for (name, _) in talents(row) {
-            if !self.newest.contains(&name) {
+            if !self.order.contains(&name) {
                 added.push(name);
             }
         }
-        self.newest.splice(0..0, added);
+        self.order.extend(added);
+        self.sort(row);
+    }
+
+    fn sort(&self, row: &mut Row) {
         reorder(row, |name| {
-            self.newest
+            self.order
                 .iter()
                 .position(|n| n == name)
                 .unwrap_or(usize::MAX)
         });
+    }
+
+    fn returned(&mut self, row: &Row) -> bool {
+        let previous = self.stale_form.take();
+        if hero(row) != "Sun Wukong"
+            || row.contains_key("wukong_form")
+            || row.contains_key("item_registrations")
+            || !row.contains_key("transformed_hero")
+            || hero(&self.known) != hero(row)
+        {
+            return false;
+        }
+        let (Some(run), Some(ch)) = (num(row, "combat_run"), num(row, "chapter")) else {
+            return false;
+        };
+        if run == 0
+            || num(&self.known, "combat_run") != Some(run)
+            || num(&self.known, "chapter") != Some(ch)
+        {
+            return false;
+        }
+        let form = text(row, "transformed_hero");
+        if previous
+            .is_some_and(|(id, chapter, name)| (id, chapter, name.as_str()) == (run, ch, form))
+            || crate::telemetry::choices(row).any(|event| {
+                event.serial > self.serial && event.event == "gameplay:UPDATE_OBJECT_UI"
+            })
+        {
+            self.stale_form = Some((run, ch, form.to_owned()));
+            return true;
+        }
+        false
     }
 
     fn talent(&mut self, row: &Row, id: &str, rarity: &str, selected: bool) {
@@ -187,7 +250,7 @@ pub(super) fn resume_order(row: &mut Row, prior: &[(String, String)]) {
         prior
             .iter()
             .position(|(n, _)| n == name)
-            .map_or(0, |i| i + 1)
+            .unwrap_or(usize::MAX)
     });
 }
 

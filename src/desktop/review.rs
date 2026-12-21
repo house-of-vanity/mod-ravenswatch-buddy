@@ -328,10 +328,11 @@ impl Run {
             let restored = r.contains_key("transformed_hero")
                 && text(r, "inventory_status") == "reconciled"
                 && text(prev, "inventory_status") == "registration_mismatch";
-            if r.get("grant_totals") != prev.get("grant_totals")
-                || (!restored
-                    && (r.get("item_stacks") != prev.get("item_stacks")
-                        || r.get("review_stacks") != prev.get("review_stacks")))
+            if !r.contains_key("review_reload")
+                && (r.get("grant_totals") != prev.get("grant_totals")
+                    || (!restored
+                        && (r.get("item_stacks") != prev.get("item_stacks")
+                            || r.get("review_stacks") != prev.get("review_stacks"))))
             {
                 let before = stacks(prev);
                 // The checkpoint may arrive after the first frame of a linked
@@ -459,6 +460,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "held_talents"
                 | "item_stacks"
                 | "review_stacks"
+                | "review_reload"
                 | "review_trades"
                 | "review_includes_save"
                 | "game_build"
@@ -1229,6 +1231,42 @@ mod tests {
     }
 
     #[test]
+    fn opening_inventory_bridges_missed_grants_without_creating_pickups() {
+        let opening = json!({"hero_name":"Sun Wukong","hero_count":1,"game_session_size":1,"hp":70,"level":9,
+            "game_build":"verified","combat_run":2,"chapter":2,"resume_chapter":1,"play_ms":0,
+            "grant_history":"resumed","grant_observer":true,"grant_unresolved":0,"grant_calls":1,
+            "grant_totals":"Damage_Attack=1","item_registrations":6,"item_registrations_flagged":6,
+            "item_registrations_unknown":0,"inventory_probe_status":"pending"});
+        let mut sampled = opening.clone();
+        sampled["inventory_probe_status"] = json!("sampled");
+        sampled["inventory_probe"] = json!("Damage_Attack=3|Damage_Power=2");
+        let mut pickup = sampled.clone();
+        pickup["play_ms"] = json!(1000);
+        pickup["choice_1_event"] = json!("object_selected");
+        pickup["choice_1_serial"] = json!(12);
+        pickup["choice_1_object_name"] = json!("Damage_Attack");
+        let run = timed(&[(0, opening.clone()), (500, sampled.clone()), (1500, pickup)]);
+        assert_eq!(stacks(run.last())["Damage_Attack"], 4);
+        assert_eq!(stacks(run.last())["Damage_Power"], 2);
+        assert!(!run.last().contains_key("item_stacks"));
+        assert_eq!(run.marks.iter().filter(|m| m.kind == Kind::Item).count(), 1);
+        for (k, v) in [
+            ("inventory_probe", json!("Damage_Attack=1|Damage_Power=3")),
+            ("inventory_probe", json!("Damage_Special=2|Damage_Power=3")),
+            ("inventory_probe", json!("Damage_Attack=?|Damage_Power=3")),
+            ("item_registrations_unknown", json!(1)),
+            ("play_ms", json!(500)),
+            ("hero_count", json!(2)),
+            ("game_session_size", json!(2)),
+        ] {
+            let mut bad = sampled.clone();
+            bad[k] = v;
+            let run = timed(&[(0, opening.clone()), (500, bad)]);
+            assert!(!stacks(run.last()).contains_key("Damage_Power"), "{k}");
+        }
+    }
+
+    #[test]
     fn lost_solo_binding_retains_verified_build_and_counts_each_confirmation_once() {
         let good = json!({"hero_name":"Pied Piper","hero_count":1,"game_session_size":1,
             "combat_run":1,"hp":70,"level":7,"held_talents":"Skill Controller Attack Move Speed",
@@ -1247,7 +1285,7 @@ mod tests {
         assert!(
             !row.contains_key("rerolls") && !row.contains_key("shards") && !row.contains_key("hp")
         );
-        assert_eq!(talents(row)[0], ("Low Notes".into(), "Rare".into()));
+        assert_eq!(talents(row)[1], ("Low Notes".into(), "Rare".into()));
         assert_eq!(stacks(row)["Damage_Attack"], 3);
         assert_eq!(stacks(row)["Damage_Power"], 1);
         assert_eq!(stacks(&run.frames[0].party[0])["Damage_Attack"], 2);
@@ -1361,6 +1399,36 @@ mod tests {
     }
 
     #[test]
+    fn old_form_refresh_stops_repeating_the_stale_roster() {
+        let good = json!({"hero_count":1,"game_session_size":1,"hero_name":"Sun Wukong","hp":90,"combat_run":2,
+            "held_talents":"Skill Controller Ultimate Power 2","talent_tiers":"Skill Controller Ultimate Power 2=4",
+            "transformed_hero":"Kintaro","wukong_form":true});
+        let mut stale = good.clone();
+        stale.as_object_mut().unwrap().remove("wukong_form");
+        stale["choice_1_event"] = json!("gameplay:UPDATE_OBJECT_UI");
+        stale["choice_1_serial"] = json!(381);
+        let mut picked = stale.clone();
+        picked["choice_2_event"] = json!("skill_selected");
+        picked["choice_2_serial"] = json!(390);
+        picked["choice_2_skill_name"] = json!("SkillControllerDashSprint");
+        picked["choice_2_skill_rarity"] = json!("Common");
+        let run = timed(&[
+            (0, good),
+            (100, stale),
+            (200, picked.clone()),
+            (300, picked),
+        ]);
+        assert!(!run.last().contains_key("transformed_hero"));
+        assert_eq!(
+            talents(run.last()),
+            [
+                ("Transfiguration".into(), "Ultimate".into()),
+                ("Sprint".into(), "Common".into())
+            ]
+        );
+    }
+
+    #[test]
     fn talent_picks_keep_controller_aliases_in_slot_order_across_upgrades() {
         let owner = json!({"hero_count":1,"game_session_size":1,"hero_name":"Pied Piper","hp":70,"combat_run":3,
             "held_talents":"Skill Controller Attack Move Speed | Skill Controller Basic Big Shots",
@@ -1377,15 +1445,17 @@ mod tests {
         let scan = json!({"hero_count":1,"game_session_size":1,"hero_name":"Pied Piper","hp":70,"combat_run":3,
             "held_talents":"Skill Controller Attack Move Speed | Skill Controller Basic Big Shots | Skill Controller Ultimate 1 Dash | Skill Controller Ultimate Power 1",
             "talent_tiers":"Skill Controller Attack Move Speed=0 | Skill Controller Basic Big Shots=2 | Skill Controller Ultimate 1 Dash=0 | Skill Controller Ultimate Power 1=4"});
-        let run = timed(&[(0, owner), (100, lost), (200, scan)]);
+        let mut end = scan.clone();
+        end.as_object_mut().unwrap().remove("hp");
+        let run = timed(&[(0, owner), (100, lost), (200, scan), (300, end)]);
         assert_eq!(talents(&run.frames[1].party[0]), talents(run.last()));
         assert_eq!(
             talents(run.last()),
             [
-                ("Jig".into(), "Common".into()),
-                ("Unchained Melody".into(), "Ultimate".into()),
+                ("Virtuoso".into(), "Common".into()),
                 ("Low Notes".into(), "Epic".into()),
-                ("Virtuoso".into(), "Common".into())
+                ("Unchained Melody".into(), "Ultimate".into()),
+                ("Jig".into(), "Common".into())
             ]
         );
         let changes: Vec<_> = run
