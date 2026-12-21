@@ -76,6 +76,8 @@ fn shard_reward(id: &str, reward: &Value) -> Option<u64> {
 pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut seen = HashSet::new();
     let mut feathers = None;
+    let mut stars = None;
+    let mut melody_start = None;
     let mut previous_menu = None;
     let mut mirror_before = None;
     let mut generation = None;
@@ -86,6 +88,8 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         let event = event?;
         let Snapshot::Fresh(row) = event.snapshot else {
             feathers = None;
+            stars = None;
+            melody_start = None;
             previous_menu = None;
             mirror_before = None;
             last_vitals = None;
@@ -102,6 +106,8 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         let new_map = current.is_some() && current != generation;
         if new_map {
             reveal_total = 0;
+            stars = None;
+            melody_start = None;
             generation = current;
         }
         if let Some(id) = current
@@ -114,6 +120,12 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             }
             writeln!(out)?;
         }
+        let previous_stars = stars;
+        stars = row
+            .get("rerolls")
+            .and_then(Value::as_u64)
+            .filter(|_| !multiplayer);
+        let mut reported_stars = false;
         let mut reveals = 0_u64;
         let mut dispatchers = HashSet::new();
         let mut labelled = 0;
@@ -192,6 +204,34 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             let id = string(key).unwrap_or("Unknown");
             if !seen.insert((serial, choice.time, kind.to_owned(), id.to_owned())) {
                 continue;
+            }
+            if kind == "gameplay:GAIN_REROLL" {
+                // RSMM sends this on spends too. Report the net change once per sample.
+                if !reported_stars {
+                    match previous_stars.zip(stars) {
+                        Some((a, b)) if a != b => {
+                            writeln!(out, "{stamp}  Stars of Fate  {a} → {b}")?
+                        }
+                        _ => writeln!(out, "{stamp}  Stars of Fate updated")?,
+                    }
+                    reported_stars = true;
+                }
+                continue;
+            }
+            if string("type") == Some("melody") && matches!(kind, "event_start" | "event_end") {
+                // The same start can bracket an ACTIVITY_START signal.
+                let start = choice
+                    .time
+                    .filter(|_| kind == "event_start" && !multiplayer && id != "Unknown");
+                if let Some(time) = start
+                    && let Some((last, at, name)) = &melody_start
+                    && *at == time
+                    && name == id
+                    && matches!(serial.checked_sub(*last), Some(1 | 2))
+                {
+                    continue;
+                }
+                melody_start = start.map(|time| (serial, time, id.to_owned()));
             }
             if kind == "gameplay:CROWS_MAP_REVEAL" {
                 if current.is_some()
@@ -570,4 +610,21 @@ fn melody_effect_is_logged_once_and_only_on_success() {
         text.contains("Merry Men (5 notes)")
             && text.contains("150 shards  [Merry_Men_Melody]  (success)")
     );
+}
+
+#[test]
+fn star_spend_and_repeated_melody_start_use_observed_evidence() {
+    let before = serde_json::json!({"version":1,"elapsed_ms":0,"snapshot":{"status":"fresh","data":{"rerolls":5}}});
+    let after = serde_json::json!({"version":1,"elapsed_ms":200,"snapshot":{"status":"fresh","data":{
+        "rerolls":4, "choice_1_event":"gameplay:GAIN_REROLL","choice_1_serial":1,
+        "choice_2_event":"event_start","choice_2_serial":2,"choice_2_time":5,"choice_2_type":"melody","choice_2_event_name":"The_Tailor_Melody",
+        "choice_3_event":"event_start","choice_3_serial":4,"choice_3_time":5,"choice_3_type":"melody","choice_3_event_name":"The_Tailor_Melody",
+        "choice_4_event":"event_end","choice_4_serial":5,"choice_4_time":5,"choice_4_type":"melody","choice_4_event_name":"The_Tailor_Melody",
+        "choice_5_event":"event_start","choice_5_serial":6,"choice_5_time":5,"choice_5_type":"melody","choice_5_event_name":"The_Tailor_Melody"
+    }}});
+    let mut out = vec![];
+    run(format!("{before}\n{after}\n{after}\n").as_bytes(), &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("Stars of Fate  5 → 4").count(), 1);
+    assert_eq!(text.matches("Melody started").count(), 2);
 }
