@@ -115,6 +115,31 @@ impl Transfiguration {
     // A replacement actor's counter cannot tell us how many copies were granted.
     pub fn reconcile(&mut self, row: &mut Row) {
         crate::grants::annotate(row);
+        // Old collectors can lose the owner entirely after a swap. Absent
+        // counters cannot verify either an empty bag or a saved checkpoint.
+        if self.owner.is_some()
+            && row.contains_key("transformed_hero")
+            && !row.contains_key("wukong_form")
+            && !crate::coach::party(row)
+            && row.contains_key("grant_totals")
+            && matches!(
+                row.get("inventory_status").and_then(Value::as_str),
+                Some("registration_mismatch" | "reconciled")
+            )
+            && [
+                "item_registrations",
+                "item_registrations_flagged",
+                "item_registrations_unknown",
+            ]
+            .iter()
+            .all(|key| !row.contains_key(*key))
+        {
+            self.inventory = None;
+            row.remove("active_items");
+            row.remove("item_stacks");
+            row.insert("inventory_status".into(), "owner_unavailable".into());
+            return;
+        }
         let number = |key| row.get(key).and_then(Value::as_u64);
         let calls = number("item_registrations").unwrap_or_default();
         if self.owner.is_none()
@@ -279,6 +304,37 @@ mod tests {
         form["hero_template"] = "Hero_Merlin_Default".into();
         form["hero_name"] = "Juliet".into();
         assert_eq!(sample(&mut tracker, form, 3)["transformed_hero"], "Juliet");
+    }
+
+    #[test]
+    fn lost_form_counters_are_neither_zero_nor_a_verified_checkpoint() {
+        let mut tracker = Transfiguration::default();
+        sample(&mut tracker, wukong(), 6);
+        for grants in ["", "Damage_Attack=1"] {
+            let mut lost = wukong();
+            lost["grant_history"] = "resumed".into();
+            lost["grant_totals"] = grants.into();
+            lost["checkpoint_items"] = json!({"Damage_Attack":2});
+            lost["hero_name"] = "Kintaro".into();
+            let row = lost.as_object_mut().unwrap();
+            row.remove("item_registrations_unknown");
+            tracker.observe(row);
+            tracker.reconcile(row);
+            assert_eq!(row["inventory_status"], "owner_unavailable");
+            assert!(!row.contains_key("active_items") && !row.contains_key("item_stacks"));
+        }
+        let mut confirmed = wukong();
+        confirmed["grant_totals"] = "".into();
+        confirmed["wukong_form"] = true.into();
+        confirmed["hero_template"] = "Hero_Kintaro_Default_LowRes".into();
+        let row = confirmed.as_object_mut().unwrap();
+        row.remove("item_registrations_unknown");
+        tracker.observe(row);
+        tracker.reconcile(row);
+        assert_eq!(row["inventory_status"], "reconciled");
+        let returned = sample(&mut tracker, wukong(), 6);
+        assert_eq!(returned["inventory_status"], "reconciled");
+        assert_eq!(returned["item_stacks"]["Damage_Attack"], 3);
     }
 
     #[test]

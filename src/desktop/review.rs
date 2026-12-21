@@ -766,7 +766,11 @@ impl Progress {
                 && row.get("chapter") == row.get("resume_chapter"))
         {
             // Validate future carry-over independently of recorded stacks.
-            self.player.reconcile(&mut row.clone());
+            let mut checked = row.clone();
+            self.player.reconcile(&mut checked);
+            if text(&checked, "inventory_status") == "owner_unavailable" {
+                row = checked;
+            }
         }
         run.observe(snapshot(row, self.end - run.offset, &mut self.recovery));
     }
@@ -1963,6 +1967,24 @@ mod tests {
             super::load(&p, p.metadata().unwrap().modified().unwrap()).unwrap()[0].end(),
             30001
         );
+    }
+
+    #[test]
+    fn lost_transfiguration_counters_do_not_erase_a_later_pick() {
+        let owner = json!({"chapter":1,"combat_run":1,"hero_name":"Sun Wukong",
+            "hp":100,"hero_count":1,"game_session_size":1,"level":6,
+            "held_talents":"Skill Controller Ultimate Power 2","grant_observer":true,
+            "grant_history":"resumed","grant_totals":"","checkpoint_items":{"Damage_Attack":2},
+            "inventory_status":"reconciled","item_stacks":{"Damage_Attack":2}});
+        let mut stale = owner.clone();
+        stale["transformed_hero"] = "Kintaro".into();
+        stale["choice_1_event"] = "object_selected".into();
+        stale["choice_1_serial"] = 7.into();
+        stale["choice_1_object_name"] = "Damage_Power".into();
+        let run = timed(&[(0, owner), (500, stale.clone()), (1000, stale)]);
+        assert_eq!(stacks(run.last())["Damage_Attack"], 2);
+        assert_eq!(stacks(run.last())["Damage_Power"], 1);
+        assert!(!run.last().contains_key("item_stacks"));
     }
 
     #[test]
