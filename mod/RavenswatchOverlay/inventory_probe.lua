@@ -1,5 +1,6 @@
 -- Read-only e04d inventory evidence. Never populate active_items or item_stacks here.
 local R = require "rsmm"
+local party = require "party"
 local guard = require "probe_guard"
 local M = {}
 local previous, owner, chapter, sampled_at, status
@@ -60,7 +61,7 @@ local function sample(resource)
     local cached = R.game.cached
     if not R.run.playing() or cached("is_in_loading_screen") ~= 0
         or cached("is_in_main_menu") ~= 0 then return nil, "inactive" end
-    if cached("hero_count") ~= 1 or cached("game_session_size") ~= 1 then return nil, "session" end
+    if party.size() or cached("hero_count") ~= 1 or cached("game_session_size") ~= 1 then return nil, "session" end
     local ch = cached("current_chapter")
     local hero = R.entity.hero(local_only)
     if not ch or not typed(hero, "oCDtEntityCpntHeroController") then return nil, "owner" end
@@ -100,7 +101,7 @@ function M.attach(row)
         local age = os.time() - sampled_at
         local ok, current = pcall(R.entity.hero, local_only)
         if age < 0 or age > 1 or not ok or current ~= owner or chapter ~= row.chapter
-            or row.hero_count ~= 1 or row.game_session_size ~= 1 then
+            or row.party_run or row.hero_count ~= 1 or row.game_session_size ~= 1 then
             M.clear()
             status = "changed"
         end

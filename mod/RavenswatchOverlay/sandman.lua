@@ -112,7 +112,7 @@ function M.attach(row)
     end
     local ok, slots, status, matches = pcall(probe)
     if not ok then slots, status = nil, "unreadable" end
-    local current = table.concat({row.selection_serial, row.chapter or "-", row.shop_purchases or 0}, "/")
+    local current = table.concat({row.selection_serial, row.chapter or "-", row.shop_revision or row.shop_purchases or 0}, "/")
     if slots and (slots ~= pending or generation ~= current) then
         row.shop_slots_status = "pending"
     else

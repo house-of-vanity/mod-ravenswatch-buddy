@@ -248,3 +248,15 @@ unlock_chest()
 os.time = function() return start + 35 end
 assert(not chest_menu().keyed_chest_inferred)
 os.time = clock
+
+-- A simultaneous room event or key spend cannot identify the local reward.
+s.reset()
+fire("key_used")
+fire("gameplay:GAIN_INGREDIENT")
+fire("gameplay:LOCAL_INTERACTION_SUCCESS")
+s.interaction("LocalChest")
+fire("ui:open","SelectionMenu",{flow="chest"})
+fire("event_start",nil,{type="refugee",event_name="Unrelated"})
+local shared = row({party_run=true,item_menu=1,hero_count=1})
+assert(shared.interaction_source=="LocalChest" and not shared.selection_context)
+assert(not shared.keyed_chest_inferred)

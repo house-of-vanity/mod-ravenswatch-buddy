@@ -18,6 +18,16 @@ fn hint(title: &str, detail: &str) -> Screen {
     })
 }
 
+pub(crate) fn context(row: &Row) -> Option<&str> {
+    // Room events may belong to a different player. Use the confirmed local interaction.
+    if !crate::coach::party(row)
+        && let Some(s) = row.get("selection_context").and_then(Value::as_str)
+    {
+        return Some(s);
+    }
+    row.get("interaction_source").and_then(Value::as_str)
+}
+
 // Older collectors also retain UI transitions in a rolling event buffer.
 pub fn classify(row: &Row) -> Screen {
     let text = |k: &str| row.get(k).and_then(Value::as_str);
@@ -144,9 +154,7 @@ pub fn classify(row: &Row) -> Screen {
     if text("stock_probe_status") == Some("awaiting_reroll") {
         return Screen::Blocked;
     }
-    let source = text("selection_context")
-        .or_else(|| text("interaction_source"))
-        .unwrap_or_default();
+    let source = context(row).unwrap_or_default();
     let context = source.to_ascii_lowercase();
     let trade = if risky {
         "Avoid health costs. Protect your core talents"

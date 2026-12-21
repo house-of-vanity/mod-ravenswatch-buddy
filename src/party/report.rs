@@ -13,7 +13,11 @@ fn role(row: &Row) -> &'static str {
 }
 
 pub(crate) fn status(row: &Row) -> Option<String> {
-    let count = size(row)?;
+    let count = match size(row) {
+        Some(n) => format!("{n} players"),
+        None if crate::coach::party(row) => "party size unknown".into(),
+        None => return None,
+    };
     let meter = match row.get("ally_meter").and_then(Value::as_bool) {
         Some(true) => "armed",
         Some(false) => "limited",
@@ -35,7 +39,7 @@ pub(crate) fn status(row: &Row) -> Option<String> {
         .unwrap_or("unknown");
     let allies = picks(row).map_or(String::new(), |v| format!(" ({})", v.join(", ")));
     Some(format!(
-        "{} · {count} players · roster {roster}{allies} · ally meter {meter} · {observed} observed, {matched} matched",
+        "{} · {count} · roster {roster}{allies} · ally meter {meter} · {observed} observed, {matched} matched",
         role(row)
     ))
 }

@@ -353,6 +353,7 @@ fn partner_present(row: &Row, name: &str) -> bool {
             !p.contains_key("peer_partial")
                 && !p.contains_key("transformed_hero")
                 && !p.contains_key("hero_binding_lost")
+                && !p.contains_key("hero_unresolved")
                 && identify(p).is_some_and(|h| h.name == name)
         })
 }
@@ -385,12 +386,14 @@ pub fn display(row: &Row, id: &str) -> Option<&'static str> {
 // in the live sampler, Run History and offline reports.
 #[derive(Default)]
 pub(crate) struct Player {
+    party_run: Option<u64>,
     forms: transfiguration::Transfiguration,
     solo: solo::Solo,
 }
 
 impl Player {
     pub fn observe(&mut self, row: &mut Row) {
+        crate::party::track_run(&mut self.party_run, row);
         if row.contains_key("hero_controllers") {
             annotate(row);
         }
@@ -1180,6 +1183,27 @@ mod tests {
         assert!(!locked(&row));
         row["party_rows"][1]["transformed_hero"] = json!("Romeo");
         assert!(locked(&row));
+    }
+    #[test]
+    fn co_op_evidence_survives_gaps_only_within_the_same_combat_run() {
+        let mut player = Player::default();
+        let mut read = |mut r: Value| {
+            let row = r.as_object_mut().unwrap();
+            player.observe(row);
+            crate::coach::party(row)
+        };
+        assert!(read(json!({"combat_run":1,"game_session_size":2})));
+        assert!(read(
+            json!({"combat_run":1,"hero_count":1,"game_session_size":1})
+        ));
+        assert!(!read(
+            json!({"combat_run":2,"hero_count":1,"game_session_size":1})
+        ));
+        assert!(read(json!({"combat_run":2,"reported_players":3})));
+        assert!(!read(json!({"buddy_status":"ready"})));
+        assert!(!read(
+            json!({"combat_run":2,"hero_count":1,"game_session_size":1})
+        ));
     }
     #[test]
     fn live_partner_requires_corroboration_and_the_right_local_hero() {

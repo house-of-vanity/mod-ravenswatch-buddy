@@ -91,6 +91,9 @@ function M.observe(ev)
         source, accepted = request(ev, now, controller)
         if controller and not accepted then return end
     elseif phase == "local_success" or phase == "success" then
+        -- In co-op the generic bus event can precede LOCAL_INTERACTION_SUCCESS.
+        -- It never proves who opened the menu, even on the same target.
+        if controller and phase == "success" then return end
         local requested = pending ~= nil
         source, match = outcome(ev, now)
         -- Some selection menus have only a success phase. Use a typed

@@ -107,6 +107,7 @@ pub struct Watcher {
     seen: Option<SystemTime>,
     pending: Option<(Row, Instant)>,
     last: Option<Row>,
+    multiplayer: bool,
     recording: Option<String>,
     outgoing: Option<(String, String)>,
 }
@@ -123,6 +124,7 @@ impl Watcher {
             seen,
             pending: None,
             last: None,
+            multiplayer: false,
             recording: None,
             outgoing: None,
         }
@@ -130,7 +132,8 @@ impl Watcher {
     pub fn begin(&mut self, root: &Path, id: &str, row: &mut Row) -> Result<String> {
         // The on-disk checkpoint represents a single hero. A co-op run must
         // neither consume a pending solo restore nor become its continuation.
-        if crate::coach::party(row) {
+        self.multiplayer = crate::coach::party(row);
+        if self.multiplayer {
             self.recording = None;
             self.last = None;
             return Ok(String::new());
@@ -201,7 +204,8 @@ impl Watcher {
             } else {
                 self.last = None;
             }
-        } else if crate::coach::party(row) {
+        } else if self.multiplayer || crate::coach::party(row) {
+            self.multiplayer = true;
             self.last = None;
         } else if row.contains_key("level") {
             self.last = (self.recording.is_some()
@@ -585,7 +589,15 @@ mod tests {
             .clone();
         assert_eq!(w.begin(&tmp.0, "party", &mut row).unwrap(), "");
         w.observe(&row);
+        row.insert("hero_count".into(), 1.into());
+        w.observe(&row);
         assert!(w.last.is_none());
+        w.observe(
+            serde_json::json!({"buddy_status":"ready"})
+                .as_object()
+                .unwrap(),
+        );
+        assert!(w.pending.is_none());
         for key in ["continuation", "restored-save"] {
             assert_eq!(std::fs::read_to_string(tmp.0.join(key)).unwrap(), "keep");
         }

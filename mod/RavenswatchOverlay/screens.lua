@@ -3,7 +3,7 @@ local M = {}
 local stack, pending, interaction = {}, nil, nil
 local saved, trace, unlock
 local purchases = {}
-local shop_spent = 0
+local shop_spent, multiplayer = 0, false
 local choices = { SelectionMenu = true, SandmanMenu = true, MagicMirrorMenu = true }
 local blockers = { InventoryMenu = true, EscapeGameMenu = true, SocialOptionsMenu = true }
 local hints = {
@@ -14,7 +14,7 @@ local hints = {
 
 function M.reset()
     saved, trace, purchases, unlock = nil, nil, {}, nil
-    shop_spent = 0
+    shop_spent, multiplayer = 0, false
     stack, pending, interaction = {}, nil, nil
 end
 
@@ -75,6 +75,10 @@ function M.event(event, ev, serial)
         M.reset()
     elseif event == "gameplay:GAIN_REROLL" and saved then
         saved.gained_stars = true
+    elseif event == "skill_selected" and multiplayer and current and current.class == "SelectionMenu" then
+        -- A teammate can pick while our verified cards are still on screen.
+        -- Never reuse that hand on another menu without a new observation.
+        if saved then saved.bound = current.serial end
     elseif event == "skill_selected" or event == "gameplay:RESET_SKILLS"
         or event == "gameplay:ADD_RANDOM_ULTI_SKILL" then
         saved = nil
@@ -155,8 +159,8 @@ end
 
 function M.attach(row)
     -- Purchase events have no buyer ID. Do not recover a mixed total after a disconnect.
-    if (row.hero_count or 0) > 1 or (row.game_session_size or 0) > 1 or (row.reported_players or 0) > 1 then
-        shop_spent = nil
+    if row.party_run or (row.hero_count or 0) > 1 or (row.game_session_size or 0) > 1 or (row.reported_players or 0) > 1 then
+        shop_spent, multiplayer = nil, true
     elseif row.hero_count == 1 and shop_spent and shop_spent > 0 then
         row.observed_shop_spent = shop_spent
     end
@@ -195,15 +199,18 @@ function M.attach(row)
     row.stock_probe_error = s.probe_error
     row.stock_probe_status = s.probe_status or "not_sampled"
     row.selection_screen, row.selection_serial = s.class, s.serial
-    row.selection_context, row.selection_flow = s.context, s.flow
+    row.selection_flow = s.flow
+    if not multiplayer then row.selection_context = s.context end
     row.selection_kind = s.class == "MagicMirrorMenu" and "mirror"
         or s.class == "SandmanMenu" and "shop"
         or (s.flow == "talent" or row.skill_menu == 1) and "talent"
         or (s.flow == "chest" or row.item_menu == 1) and "item_or_reward" or "other"
-    if s.keyed and row.selection_kind == "item_or_reward" and row.item_menu == 1 then
+    if not multiplayer and s.keyed and row.selection_kind == "item_or_reward" and row.item_menu == 1 then
         row.keyed_chest_inferred = true
     end
-    if s.class == "SandmanMenu" then
+    if s.class == "SandmanMenu" and multiplayer then
+        row.shop_revision = s.purchases or 0
+    elseif s.class == "SandmanMenu" then
         local bought = {}
         for id in pairs(purchases) do bought[#bought+1] = id end
         table.sort(bought)
@@ -230,7 +237,7 @@ function M.attach(row)
         end
     elseif row.selection_kind == "talent" and saved then
         -- Reopening the same unspent level does not assign tiers again.
-        if saved.rolls ~= row.rerolls then
+        if saved.rolls ~= row.rerolls or (saved.bound and saved.bound ~= s.serial) then
             saved = nil
         elseif row.skill_menu == 1 and row.item_menu ~= 1 and row.talent_count == saved.count
             and row.held_talents == saved.held and row.hero_name == saved.hero then
