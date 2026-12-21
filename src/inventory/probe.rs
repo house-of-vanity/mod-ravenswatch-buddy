@@ -54,6 +54,12 @@ pub(crate) fn read(row: &Row) -> Option<Probe> {
 }
 
 impl Probe {
+    pub(crate) fn agrees(&self, stacks: &BTreeMap<&str, u32>) -> bool {
+        matches!(self, Self::Sample(values) if !values.is_empty()
+            && values.len() == stacks.len()
+            && values.iter().all(|(id, v)| v.is_some() && stacks.get(id).copied() == v.map(u32::from)))
+    }
+
     pub(crate) fn describe(&self) -> String {
         match self {
             Self::State(status) => format!("Inventory probe    {status}"),
@@ -96,11 +102,7 @@ impl Probe {
             && !values.is_empty()
             && values.values().all(Option::is_some)
         {
-            return if values.len() == grants.stacks.len()
-                && values
-                    .iter()
-                    .all(|(id, v)| grants.stacks.get(id).copied() == v.map(u32::from))
-            {
+            return if self.agrees(&grants.stacks) {
                 "matches_resumed_grants"
             } else {
                 "differs_from_resumed_grants"
