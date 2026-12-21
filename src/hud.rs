@@ -124,6 +124,37 @@ struct Wording<'a> {
     reason: &'a str,
 }
 
+// Opening reminders are HUD-only. They never enter pick or purchase history.
+fn hourglass_ready(row: &Row) -> bool {
+    let n = |k: &str| row.get(k).and_then(|v| v.as_u64());
+    if !matches!(n("chapter"), Some(1..=3))
+        || row.get("hourglass_used").and_then(|v| v.as_bool()) != Some(false)
+        || n("is_in_safe_zone") != Some(1)
+        || n("is_in_boss_fighting") == Some(1)
+        || row.contains_key("selection_screen")
+        || row.contains_key("selection_kind")
+        || ["skill_menu", "item_menu", "shop"]
+            .iter()
+            .any(|k| n(k) == Some(1))
+        || crate::modifiers::Modifiers::read(row).explorer
+        || !matches!(
+            crate::screens::classify(row),
+            crate::screens::Screen::Normal
+        )
+    {
+        return false;
+    }
+    match row.get("last_map_hourglass_time_ratio") {
+        Some(value) => value
+            .as_f64()
+            .is_some_and(|ratio| ratio > 0. && ratio <= 1.),
+        None => row
+            .get("previous_hourglass_time")
+            .and_then(|v| v.as_f64())
+            .is_some_and(|t| t > 0.),
+    }
+}
+
 impl Panel {
     // Keep diagnostic titles in recordings. Both HUD layouts use the same wording.
     fn wording(&self) -> Wording<'_> {
@@ -181,6 +212,11 @@ impl Panel {
             });
         }
         let mut panel = Self::content(snapshot)?;
+        if panel.title.is_empty() && hourglass_ready(row) {
+            panel.title = "Hourglass of Dreams".into();
+            panel.detail = "Claim rewards near Sandman".into();
+            panel.highlight = true;
+        }
         panel.damage = damage::Breakdown::read(row);
         if let Some(line) = crate::party::line(row) {
             panel.bonuses.insert(0, line);
@@ -553,6 +589,47 @@ fn surface_pixels(image: &RgbaImage, transparent: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hourglass_reminder_is_only_for_an_unclaimed_timed_start() {
+        use serde_json::json;
+        let base = json!({"chapter":1, "is_in_safe_zone":1, "hourglass_used":false,
+            "current_hourglass_time":1080});
+        let snapshot = |extra: serde_json::Value| {
+            let mut row = base.as_object().unwrap().clone();
+            row.extend(extra.as_object().unwrap().clone());
+            Snapshot::Fresh(row)
+        };
+        let reminder = |s: &Snapshot| Panel::from(s).unwrap().title == "Hourglass of Dreams";
+        assert!(!reminder(&snapshot(json!({}))));
+        let resumed = snapshot(json!({"last_map_hourglass_time_ratio":0.12}));
+        assert!(reminder(&resumed));
+        assert!(advice(&resumed).is_none());
+        for chapter in 1..=3 {
+            assert!(reminder(&snapshot(
+                json!({"chapter":chapter, "previous_hourglass_time":89.4})
+            )));
+        }
+        for mut extra in [
+            json!({"chapter":0}),
+            json!({"is_in_safe_zone":0}),
+            json!({"is_in_boss_fighting":1}),
+            json!({"hourglass_used":true}),
+            json!({"run_modifiers":"NoBossTimer"}),
+            json!({"selection_blocked":true}),
+            json!({"selection_screen":"InventoryMenu"}),
+            json!({"skill_menu":1}),
+            json!({"shop":1}),
+            json!({"item_menu":1}),
+            json!({"buddy_status":"victory"}),
+            json!({"last_map_hourglass_time_ratio":0}),
+            json!({"last_map_hourglass_time_ratio":1.1}),
+        ] {
+            extra["previous_hourglass_time"] = json!(135);
+            assert!(!reminder(&snapshot(extra.clone())), "{extra}");
+        }
+    }
+
     #[test]
     fn equal_picks_fit_content_and_share_divider_margins() {
         let row = serde_json::json!({"hero_name":"Sun Wukong","hero_rank":4,"chapter":0,"dealt_power":1176});

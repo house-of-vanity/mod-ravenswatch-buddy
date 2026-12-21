@@ -1,7 +1,8 @@
 package.path = "mod/RavenswatchOverlay/?.lua;" .. package.path
 local function zero() return 0 end
 local scene = {hero_count = 1, deathdoor_hero_count = 0, perma_death_hero_count = 0,
-    current_map_id = 12, random_seed = -44, dream_shard_costs_modifier = 0.9}
+    current_map_id = 12, random_seed = -44, dream_shard_costs_modifier = 0.9,
+    last_map_hourglass_time_ratio = 0.25}
 local resolved = {}
 local stats = { status_shield = 1, extra_mo_choice = 1, extra_skill_choice = -1, free_reroll = 0,
     reduce_all_dream_shard_prices = 0.1, reduce_sandman_dream_shard_prices = 0.2,
