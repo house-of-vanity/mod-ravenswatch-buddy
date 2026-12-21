@@ -4,6 +4,7 @@
 
 ### Added
 
+- **In-game** — Remind players to use the Hourglass of Dreams near Sandman after an early boss victory. The reminder clears on activation or when leaving the starting area.
 - **CLI** — Compare host and guest telemetry with `party <recording>`. The report shows observed co-op signals without player names, account IDs or file paths.
 - **Desktop** — Switch between your hero and observed allies in Run History. Review each ally’s damage at the selected moment and distinguish shared feather use from a revival.
 - **In-game** — Show observed ally damage for the current chapter only while the map is open. Keep party-wide Death’s Door alerts visible during combat.
