@@ -334,9 +334,22 @@ impl Run {
                         || r.get("review_stacks") != prev.get("review_stacks")))
             {
                 let before = stacks(prev);
+                // The checkpoint may arrive after the first frame of a linked
+                // chapter. Only copies beyond its baseline are new pickups.
+                let saved = r
+                    .get("checkpoint_items")
+                    .and_then(Value::as_object)
+                    .filter(|_| {
+                        !multiplayer
+                            && text(r, "grant_history") == "resumed"
+                            && num(r, "chapter") == num(r, "resume_chapter")
+                            && (num(prev, "chapter") != num(r, "chapter")
+                                || !prev.contains_key("checkpoint_items"))
+                    });
                 for (id, n) in stacks(r) {
                     let was = before.get(&id).copied().unwrap_or_default();
-                    if n > was {
+                    let carried = saved.and_then(|items| num(items, &id)).unwrap_or_default();
+                    if n > was.max(carried) {
                         changes.push((Kind::Item, format!("{} ×{n}", items::name(&id))));
                     }
                 }
@@ -1967,6 +1980,26 @@ mod tests {
             super::load(&p, p.metadata().unwrap().modified().unwrap()).unwrap()[0].end(),
             30001
         );
+    }
+
+    #[test]
+    fn delayed_checkpoint_only_marks_gains_above_the_saved_stacks() {
+        let start =
+            json!({"chapter":1,"grant_history":"resumed","resume_chapter":1,"grant_totals":""});
+        let mut saved = start.clone();
+        saved["checkpoint_items"] = json!({"Damage_Attack":2,"Damage_Power":1});
+        saved["item_stacks"] = json!({"Damage_Attack":2,"Damage_Power":2});
+        let mut later = saved.clone();
+        later["item_stacks"]["Damage_Attack"] = 3.into();
+        let run = timed(&[(0, start), (500, saved), (1200, later)]);
+        let items: Vec<_> = run
+            .marks
+            .iter()
+            .filter(|m| m.kind == Kind::Item)
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(items, ["King of Clubs Card ×2", "Ace of Spades Card ×3"]);
+        assert_eq!(stacks(run.last())["Damage_Attack"], 3);
     }
 
     #[test]
