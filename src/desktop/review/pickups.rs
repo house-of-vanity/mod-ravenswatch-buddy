@@ -9,6 +9,7 @@ pub(super) struct Pickups {
     anchored: bool,
     removed: bool,
     menu: Option<Trade>,
+    dodger: Option<CardTrade>,
     chest: Option<(u64, Vec<String>)>,
     sold: BTreeMap<&'static str, u64>,
 }
@@ -49,7 +50,19 @@ impl Pickups {
         self.record(screen, id, true, if doubled { 2 } else { 1 });
     }
 
-    pub fn sale(&mut self, row: &Row, screen: Option<u64>) {
+    pub fn trade(&mut self, row: &Row, screen: Option<u64>, refugee: &str) {
+        self.dodger = None;
+        if refugee == "Refugee_Scenario_Child_2" {
+            self.dodger = self
+                .menu
+                .take()
+                .filter(|m| Some(m.screen) == screen)
+                .and_then(|m| m.cards);
+            return;
+        }
+        if refugee != "Refugee_Scenario_Old_Man_2" {
+            return;
+        }
         if let Some(menu) = self.menu.take()
             && let Some(id) = menu.sold_raven(row, screen)
             && self.counts.get(id).copied().unwrap_or_default()
@@ -60,6 +73,7 @@ impl Pickups {
     }
 
     pub fn removal(&mut self) {
+        self.dodger = None;
         self.removed = true;
         self.counts.clear();
         self.screens.clear();
@@ -67,6 +81,18 @@ impl Pickups {
     }
 
     pub fn update(&mut self, row: &mut Row) {
+        if let Some(trade) = self.dodger.take()
+            && trade.current(row)
+        {
+            if let Some((id, before)) = trade.lost_card(row) {
+                let sold = self.sold.entry(id).or_default();
+                if self.counts.get(id).copied() == sold.checked_add(before) {
+                    *sold += 1;
+                }
+            } else {
+                self.dodger = Some(trade);
+            }
+        }
         self.menu = Trade::open(row);
         self.chest = num(row, "selection_serial")
             .filter(|&s| {
@@ -98,14 +124,26 @@ impl Pickups {
         }
         let totals = text(row, "grant_totals");
         if row.contains_key("item_stacks") {
-            self.counts = stacks(row);
+            let counts = stacks(row);
+            if text(row, "grant_history") == "resumed" {
+                // A saved score can still count the card given to Dodger.
+                self.sold.retain(|id, _| {
+                    items::card_source(id).is_some()
+                        && counts
+                            .get(*id)
+                            .zip(self.counts.get(*id))
+                            .is_some_and(|(new, old)| new >= old)
+                });
+            } else if !matches!(text(row, "grant_history"), "first_chapter" | "unresolved") {
+                self.sold.clear();
+            }
+            self.counts = counts;
             self.anchored = true;
             self.removed = false;
             totals.clone_into(&mut self.totals);
             // Old recordings briefly reported cumulative grants as reconciled
             // after a trade, before the next registration callback.
-            if self.sold.is_empty() || text(row, "grant_history") != "first_chapter" {
-                self.sold.clear();
+            if self.sold.is_empty() {
                 return;
             }
         }
@@ -130,10 +168,49 @@ impl Pickups {
                 })
                 .collect();
             row.insert("review_stacks".into(), shown.into());
+            if !self.sold.is_empty() {
+                row.insert("review_trades".into(), serde_json::json!(self.sold));
+            }
             if self.anchored {
                 row.insert("review_includes_save".into(), true.into());
             }
         }
+    }
+}
+
+// Only subtract trades still counted in a linked checkpoint.
+pub(super) fn carry_card_trades(row: &mut Row, traded: &Row, inventory: &BTreeMap<String, u64>) {
+    let Some(saved) = row.get("checkpoint_items").and_then(Value::as_object) else {
+        return;
+    };
+    let mut shown = stacks(row);
+    let mut carried = row
+        .get("review_trades")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for (id, value) in traded {
+        let prior = inventory.get(id).copied().unwrap_or_default();
+        if items::card_source(id).is_some()
+            && let Some(n) = value.as_u64()
+            && prior
+                .checked_add(n)
+                .is_some_and(|total| num(saved, id) == Some(total))
+            && let Some(count) = shown.get_mut(id)
+            && *count >= n
+        {
+            *count -= n;
+            carried.insert(
+                id.clone(),
+                n.saturating_add(num(&carried, id).unwrap_or_default())
+                    .into(),
+            );
+        }
+    }
+    if !carried.is_empty() {
+        shown.retain(|_, count| *count > 0);
+        row.insert("review_stacks".into(), serde_json::json!(shown));
+        row.insert("review_trades".into(), Value::Object(carried));
     }
 }
 
@@ -151,6 +228,7 @@ struct Trade {
     screen: u64,
     shards: f64,
     before: [Option<f64>; 5],
+    cards: Option<CardTrade>,
 }
 
 impl Trade {
@@ -164,6 +242,7 @@ impl Trade {
             screen: num(row, "selection_serial")?,
             shards: row.get("shards")?.as_f64()?,
             before: RAVENS.map(|(_, k)| row.get(k).and_then(Value::as_f64)),
+            cards: CardTrade::open(row),
         })
     }
 
@@ -187,5 +266,100 @@ impl Trade {
             sold = Some(id);
         }
         sold
+    }
+}
+
+// Success alone does not prove a trade. The object list and ability
+// bonus can update several samples apart after the dialogue closes.
+struct CardTrade {
+    play: u64,
+    chapter: u64,
+    run: u64,
+    grants: String,
+    cards: BTreeMap<&'static str, (u64, f64)>,
+}
+
+impl CardTrade {
+    fn open(row: &Row) -> Option<Self> {
+        if row.contains_key("transformed_hero") || row.contains_key("hero_binding_lost") {
+            return None;
+        }
+        let crate::inventory::probe::Probe::Sample(values) = crate::inventory::probe::read(row)?
+        else {
+            return None;
+        };
+        let cards = values
+            .into_iter()
+            .filter_map(|(id, count)| {
+                let (_, key) = items::card_source(id)?;
+                Some((id, (u64::from(count?), row.get(key)?.as_f64()?)))
+            })
+            .collect::<BTreeMap<_, _>>();
+        if cards.is_empty() {
+            return None;
+        }
+        Some(Self {
+            cards,
+            play: num(row, "play_ms")?,
+            chapter: num(row, "chapter")?,
+            run: num(row, "combat_run")?,
+            grants: text(row, "grant_totals").into(),
+        })
+    }
+
+    fn current(&self, row: &Row) -> bool {
+        num(row, "chapter") == Some(self.chapter)
+            && num(row, "combat_run") == Some(self.run)
+            && !row.contains_key("transformed_hero")
+            && !row.contains_key("hero_binding_lost")
+            && text(row, "grant_totals") == self.grants
+            && num(row, "play_ms")
+                .and_then(|t| t.checked_sub(self.play))
+                .is_some_and(|ms| ms <= 5000)
+    }
+
+    fn lost_card(&self, row: &Row) -> Option<(&'static str, u64)> {
+        let crate::inventory::probe::Probe::Sample(values) = crate::inventory::probe::read(row)?
+        else {
+            return None;
+        };
+        let mut lost = None;
+        for (&id, &(before, power)) in &self.cards {
+            let (_, key) = items::card_source(id)?;
+            let delta = power - row.get(key)?.as_f64()?;
+            let remaining = u64::from(values.get(id).copied().unwrap_or(Some(0))?);
+            if remaining == before && delta == 0. {
+                continue;
+            }
+            if lost.is_some() || remaining + 1 != before || (delta - 0.2).abs() > 0.00015 {
+                return None;
+            }
+            lost = Some((id, before));
+        }
+        lost
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_stale_linked_checkpoint_needs_the_trade_subtracted() {
+        let traded = json!({"Damage_Special":1});
+        let previous = BTreeMap::from([("Damage_Special".into(), 1)]);
+        for saved in [1, 2] {
+            let mut row = json!({"checkpoint_items":{"Damage_Special":saved},
+                "item_stacks":{"Damage_Special":saved+1,"Copy_Card":1}});
+            carry_card_trades(
+                row.as_object_mut().unwrap(),
+                traded.as_object().unwrap(),
+                &previous,
+            );
+            let result = stacks(row.as_object().unwrap());
+            assert_eq!(result["Damage_Special"], 2);
+            assert_eq!(result["Copy_Card"], 1);
+        }
     }
 }

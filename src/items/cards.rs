@@ -2,7 +2,7 @@ use super::{Build, Pick};
 
 // Ace, King and Jack add 20 percentage points to their own ability.
 // Do not extrapolate mismatched counters, Joker copies or collection bonuses.
-fn source(id: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn source(id: &str) -> Option<(&'static str, &'static str)> {
     match id {
         "Damage_Attack" => Some(("Attack", "attack_power_basic")),
         "Damage_Power" => Some(("Power", "attack_power_primary")),

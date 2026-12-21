@@ -446,6 +446,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "held_talents"
                 | "item_stacks"
                 | "review_stacks"
+                | "review_trades"
                 | "review_includes_save"
                 | "game_build"
                 | "inventory_status"
@@ -454,6 +455,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "grant_history"
                 | "saved_damage"
                 | "checkpoint_play_ms"
+                | "checkpoint_items"
                 | "checkpoint_damage"
                 | "damage"
                 | "unknown_target_damage"
@@ -1352,6 +1354,60 @@ mod tests {
             .map(|m| m.label.as_str())
             .collect();
         assert_eq!(changes, ["Low Notes · Epic"]);
+    }
+
+    #[test]
+    fn dodger_requires_a_matching_menu_and_two_independent_signals() {
+        let owner = json!({"hero_name":"The Snow Queen","combat_run":2,"game_session_size":1,"hero_count":1,
+            "hp":90,"shards":271,"play_ms":680031,"inventory_probe_status":"sampled",
+            "inventory_probe":"Damage_Special=2","attack_power_secondary":0.4,
+            "grant_totals":"Damage_Special=2"});
+        let mut open = owner.clone();
+        open.as_object_mut().unwrap().extend(
+            json!({"selection_screen":"SelectionMenu",
+            "selection_kind":"other","selection_serial":617,"item_stacks":{"Damage_Special":2}})
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let mut trade = owner.clone();
+        trade.as_object_mut().unwrap().extend(
+            json!({"choice_1_event":"event_end","choice_1_status":"success",
+            "choice_1_type":"refugee","choice_1_event_name":"Refugee_Scenario_Child_2",
+            "choice_1_serial":618,"choice_1_screen_serial":617,"grant_history":"unresolved",
+            "inventory_probe_status":"pending"})
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let mut after = owner.clone();
+        after["inventory_probe"] = json!("Damage_Special=1");
+        after["attack_power_secondary"] = json!(0.2);
+        after["play_ms"] = json!(682747);
+        for (key, value) in [
+            ("attack_power_secondary", json!(0.4)),
+            ("inventory_probe", json!("Damage_Special=2")),
+            ("play_ms", json!(699999)),
+            ("transformed_hero", json!("Merlin")),
+            ("chapter", json!(1)),
+        ] {
+            let mut other = after.clone();
+            other[key] = value;
+            let run = timed(&[(0, open.clone()), (100, trade.clone()), (200, other)]);
+            assert_eq!(stacks(run.last())["Damage_Special"], 2, "{key}");
+        }
+        let mut wrong = trade.clone();
+        wrong["choice_1_screen_serial"] = json!(616);
+        let run = timed(&[(0, open.clone()), (100, wrong), (200, after.clone())]);
+        assert_eq!(stacks(run.last())["Damage_Special"], 2);
+        let mut resumed = owner;
+        resumed["grant_history"] = json!("resumed");
+        resumed["grant_totals"] = json!("");
+        resumed["chapter"] = json!(1);
+        resumed["item_stacks"] = json!({"Damage_Special":2,"Copy_Card":1});
+        let run = timed(&[(0, open), (100, trade), (200, after), (500, resumed)]);
+        assert_eq!(stacks(run.last())["Damage_Special"], 1);
+        assert_eq!(stacks(run.last())["Copy_Card"], 1);
     }
 
     #[test]

@@ -49,6 +49,11 @@ impl Run {
             offset = ms.max(self.end().saturating_add(1));
         }
         let inventory = stacks(self.last());
+        let traded = self
+            .last()
+            .get("review_trades")
+            .and_then(Value::as_object)
+            .cloned();
         let prior = talents(self.last());
         let damage = damage_before_resume(self.last());
         self.parts.push(next.id.clone());
@@ -86,6 +91,8 @@ impl Run {
                     *entry = entry.saturating_add(count);
                 }
                 row.insert("review_stacks".into(), serde_json::json!(combined));
+            } else if let Some(traded) = &traded {
+                pickups::carry_card_trades(row, traded, &inventory);
             }
             row.insert("saved_damage".into(), damage.clone());
             self.observe(frame);
