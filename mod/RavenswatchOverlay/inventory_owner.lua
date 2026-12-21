@@ -37,9 +37,11 @@ end
 function M.confirm(controller, transfiguration)
     local ch = solo_chapter()
     if ch and controller and controller ~= 0 and R.entity.hero(local_only) == controller then
-        if owner ~= controller or chapter ~= ch then checks = {} end
+        -- A missing template cannot establish ownership or revoke a verified
+        -- Transfiguration roster on the same local controller.
+        if owner ~= controller or chapter ~= ch then checks, wukong = {}, nil end
         owner, chapter = controller, ch
-        wukong = transfiguration
+        if transfiguration ~= nil then wukong = transfiguration end
         owner_slot, actor, returned, split = last_slot, nil, nil, nil
     else
         M.reset()

@@ -235,7 +235,9 @@ local function confirm(hero)
     local wukong = false
     if has_form(held) and R.hero and R.hero.entity then
         local ok, name = pcall(R.hero.entity)
-        if ok and type(name) == "string" then
+        if not ok or type(name) ~= "string" or name == "" then
+            wukong = nil
+        else
             local base = name:match("([^/\\]+)$")
             base = base and base:gsub("%.entity%.ot$", "")
             wukong = base == "Hero_SunWukong" or base and base:match("^Hero_SunWukong_[%w_]+$") ~= nil

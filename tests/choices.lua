@@ -494,6 +494,9 @@ assert(row.talent_count==6)
 local function hit(slot)
     owner.hit({source="hero-stats",kind="dealt",slot=slot,is_local=true,damage_kind="attack"})
 end
+-- A missed entity name on the same roster must not demote the owner.
+R.hero.entity=function() return nil end
+timers[2]()
 hit(1)
 current=41
 timers.publish()
