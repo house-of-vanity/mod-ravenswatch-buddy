@@ -1247,7 +1247,7 @@ mod tests {
         assert!(
             !row.contains_key("rerolls") && !row.contains_key("shards") && !row.contains_key("hp")
         );
-        assert_eq!(talents(row)[0], ("Low Notes".into(), "Rare".into()));
+        assert_eq!(talents(row)[1], ("Low Notes".into(), "Rare".into()));
         assert_eq!(stacks(row)["Damage_Attack"], 3);
         assert_eq!(stacks(row)["Damage_Power"], 1);
         assert_eq!(stacks(&run.frames[0].party[0])["Damage_Attack"], 2);
@@ -1361,6 +1361,36 @@ mod tests {
     }
 
     #[test]
+    fn old_form_refresh_stops_repeating_the_stale_roster() {
+        let good = json!({"hero_count":1,"game_session_size":1,"hero_name":"Sun Wukong","hp":90,"combat_run":2,
+            "held_talents":"Skill Controller Ultimate Power 2","talent_tiers":"Skill Controller Ultimate Power 2=4",
+            "transformed_hero":"Kintaro","wukong_form":true});
+        let mut stale = good.clone();
+        stale.as_object_mut().unwrap().remove("wukong_form");
+        stale["choice_1_event"] = json!("gameplay:UPDATE_OBJECT_UI");
+        stale["choice_1_serial"] = json!(381);
+        let mut picked = stale.clone();
+        picked["choice_2_event"] = json!("skill_selected");
+        picked["choice_2_serial"] = json!(390);
+        picked["choice_2_skill_name"] = json!("SkillControllerDashSprint");
+        picked["choice_2_skill_rarity"] = json!("Common");
+        let run = timed(&[
+            (0, good),
+            (100, stale),
+            (200, picked.clone()),
+            (300, picked),
+        ]);
+        assert!(!run.last().contains_key("transformed_hero"));
+        assert_eq!(
+            talents(run.last()),
+            [
+                ("Transfiguration".into(), "Ultimate".into()),
+                ("Sprint".into(), "Common".into())
+            ]
+        );
+    }
+
+    #[test]
     fn talent_picks_keep_controller_aliases_in_slot_order_across_upgrades() {
         let owner = json!({"hero_count":1,"game_session_size":1,"hero_name":"Pied Piper","hp":70,"combat_run":3,
             "held_talents":"Skill Controller Attack Move Speed | Skill Controller Basic Big Shots",
@@ -1382,10 +1412,10 @@ mod tests {
         assert_eq!(
             talents(run.last()),
             [
-                ("Jig".into(), "Common".into()),
-                ("Unchained Melody".into(), "Ultimate".into()),
+                ("Virtuoso".into(), "Common".into()),
                 ("Low Notes".into(), "Epic".into()),
-                ("Virtuoso".into(), "Common".into())
+                ("Unchained Melody".into(), "Ultimate".into()),
+                ("Jig".into(), "Common".into())
             ]
         );
         let changes: Vec<_> = run
