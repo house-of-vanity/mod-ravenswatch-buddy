@@ -427,6 +427,24 @@ pub(crate) fn provisional_menu(last: &Row, marker: &Row) -> bool {
 
 // End markers are cumulative. Older markers lack the matching dealt totals,
 // so leave their last complete gameplay sample intact.
+// Final chapter reports include pre-resume damage. Only use the rounded
+// total if the independently counted sources explain it.
+pub(crate) fn confirm_result(last: &mut Row, marker: &Row) {
+    if let Some(run) = last.get("combat_run").and_then(|v| v.as_u64())
+        && run > 0
+        && marker.get("final_run").and_then(|v| v.as_u64()) == Some(run)
+        && !crate::coach::party(last)
+        && !crate::coach::party(marker)
+        && let Some(total) = marker
+            .get("chapter_report_damage_dealt")
+            .and_then(|v| v.as_u64())
+        && total > 0
+        && (total as f64 - damage_totals(last).combined).abs() <= 1.
+    {
+        last.insert("damage".into(), total.into());
+    }
+}
+
 pub(crate) fn apply_final(last: &mut Row, marker: &Row) {
     let Some(run) = last.get("combat_run").and_then(|v| v.as_u64()) else {
         return;
@@ -492,6 +510,7 @@ pub(crate) fn apply_final(last: &mut Row, marker: &Row) {
             }
         }
     }
+    confirm_result(last, marker);
 }
 
 pub fn run(

@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Keep a resumed run together when loading briefly shows level 32 or the player spends several minutes on the chapter results screen. Include checkpoint damage when the final score confirms it.
 - **Desktop** — Keep checkpoint items in the build without listing them as fresh pickups when a resumed chapter loads. Extra copies picked up during loading still appear in the Chronicle.
 - **Desktop + In-game** — Keep a verified solo Wukong inventory owner when the hero name briefly disappears. Treat missing counters during Transfiguration as unavailable instead of assuming zero.
 - **Desktop + In-game** — Recover solo item stacks after advancing from a resumed chapter when the inventory sample confirms every checkpoint and pickup count.

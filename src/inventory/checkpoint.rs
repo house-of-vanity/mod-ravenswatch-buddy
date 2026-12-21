@@ -12,6 +12,7 @@ pub struct Checkpoint {
     damage: Option<Value>,
     play_ms: Option<u64>,
     unknown_melody: bool,
+    corrected_run: std::cell::Cell<Option<u64>>,
 }
 
 // Object indices vary across saves. Ambiguous records can belong to other players.
@@ -152,6 +153,7 @@ impl Checkpoint {
             damage: saved_damage(score),
             play_ms: saved_play_ms(hero_fields),
             unknown_melody,
+            corrected_run: Default::default(),
         })
     }
 
@@ -193,18 +195,35 @@ impl Checkpoint {
         row.insert("resume_shards".into(), self.shards.into());
     }
 
-    // The epilogue can briefly report level 32. The collector freezes
-    // the opening value in resume_level for the entire encounter.
+    // Loading can report 32 in any chapter. The collector repeats that
+    // opening level even after the player levels up or switches maps.
     fn reconcile_level(&self, row: &mut Row) {
-        if self.chapter != 3
-            || row.get("chapter").and_then(Value::as_u64) != Some(3)
-            || row.get("resume_level").and_then(Value::as_u64) != Some(32)
+        let run = row
+            .get("combat_run")
+            .and_then(Value::as_u64)
+            .filter(|&id| id > 0);
+        if run != self.corrected_run.get() {
+            self.corrected_run.set(None);
+        }
+        if row.get("resume_level").and_then(Value::as_u64) != Some(32)
             || self.level >= 32
             || !self.matches_identity(row)
         {
             return;
         }
         let level = row.get("level").and_then(Value::as_u64);
+        let chapter = row.get("chapter").and_then(Value::as_u64);
+        if run.is_some()
+            && self.corrected_run.get() == run
+            && chapter.is_some_and(|c| c >= u64::from(self.chapter))
+            && level.is_some_and(|l| l >= u64::from(self.level) && l != 32)
+        {
+            row.insert("resume_level".into(), self.level.into());
+            return;
+        }
+        if chapter != Some(self.chapter.into()) {
+            return;
+        }
         if level == Some(32) {
             // Hero binding can lag the opening sample. Verify the combat
             // counter against saved damage plus hits in this chapter.
@@ -225,6 +244,7 @@ impl Checkpoint {
         } else if level != Some(self.level.into()) || !row.contains_key("hero_name") {
             return;
         }
+        self.corrected_run.set(run);
         row.insert("resume_level".into(), self.level.into());
     }
 
@@ -435,6 +455,34 @@ pub(crate) mod tests {
         assert!(cp.attach(&mut later));
         assert_eq!(later["resume_level"], 12);
         assert_eq!(later["checkpoint_damage"]["total"], 485725.125);
+    }
+
+    #[test]
+    fn level_correction_follows_only_the_confirmed_resume() {
+        let mut cp = Checkpoint::parse(&profile()).unwrap();
+        cp.damage = Some(json!({"total":37550.171875}));
+        let mut row = resumed();
+        row.remove("hero_name");
+        row.extend(
+            json!({"level":32,"resume_level":32,"combat_run":2,"damage":1192406572})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        cp.attach(&mut row);
+        assert_eq!(row["level"], 5);
+        assert!(cp.matches_resume(&row));
+        for (ch, run, ok) in [(1, 2, true), (2, 2, true), (2, 3, false)] {
+            let mut later = resumed();
+            later.extend(
+                json!({"chapter":ch,"combat_run":run,"resume_level":32})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            );
+            assert_eq!(cp.attach(&mut later), ok);
+            assert_eq!(later.contains_key("checkpoint_damage"), ok);
+        }
     }
 
     #[test]

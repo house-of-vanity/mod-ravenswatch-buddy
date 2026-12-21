@@ -211,6 +211,16 @@ impl Session {
         })
     }
 
+    fn expired(&self, elapsed: Duration) -> bool {
+        // The post-boss choice has no time limit. Menu, exit and new-run
+        // signals still close the recording independently of this timeout.
+        if continuity::boss(&self.last).is_some() {
+            return false;
+        }
+        let epilogue = self.last.get("chapter").and_then(|v| v.as_u64()) == Some(3);
+        elapsed > Duration::from_secs(if epilogue { 300 } else { 90 })
+    }
+
     fn awaiting_result(&self, event: &Event) -> bool {
         matches!(&event.snapshot, Snapshot::Fresh(row) if combat::provisional_menu(&self.last, row))
             && self
@@ -263,9 +273,12 @@ pub(crate) fn restarted(old: &Row, row: &Row) -> bool {
     if !matches!((number(old, "level"), number(row, "level")), (Some(a), Some(b)) if a > b) {
         return false;
     }
-    // The epilogue may correct level 32 mid-fight even without a local checkpoint.
-    let corrected = number(old, "chapter") == Some(3)
-        && number(row, "chapter") == Some(3)
+    // A resumed chapter may correct its opening level before the first hit.
+    let corrected = (number(old, "chapter") == Some(3)
+        || (number(old, "resume_level") == Some(32)
+            && number(old, "resume_chapter").is_some()
+            && number(old, "resume_chapter") == number(old, "chapter")))
+        && number(row, "chapter") == number(old, "chapter")
         && number(old, "level") == Some(32)
         && number(old, "combat_run")
             .is_some_and(|id| id > 0 && Some(id) == number(row, "combat_run"))
@@ -384,12 +397,7 @@ pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
         }
         // The epilogue cutscene can outlast the normal inactivity timeout.
         if let Some(session) = &active
-            && (done
-                || status
-                || last_seen.is_some_and(|t| {
-                    let epilogue = session.last.get("chapter").and_then(|v| v.as_u64()) == Some(3);
-                    t.elapsed() > Duration::from_secs(if epilogue { 300 } else { 90 })
-                }))
+            && (done || status || last_seen.is_some_and(|t| session.expired(t.elapsed())))
         {
             tx.send(active.take().unwrap())?;
         }
@@ -452,6 +460,28 @@ pub(crate) mod tests {
         let mut regular = old;
         regular["level"] = json!(13);
         assert!(split(&regular, &next));
+    }
+
+    #[test]
+    fn continued_chapter_survives_a_long_post_boss_pause() {
+        use serde_json::json;
+        let tmp = Temp::new();
+        fs::create_dir(tmp.0.join("recordings")).unwrap();
+        let mut session = Session::new(&tmp.0).unwrap();
+        session.last = json!({"chapter":1,"combat_run":2,"level":32,"resume_chapter":1,"resume_level":32,"play_ms":0}).as_object().unwrap().clone();
+        let mut corrected = session.last.clone();
+        corrected.insert("level".into(), 5.into());
+        assert!(!restarted(&session.last, &corrected));
+        assert!(session.expired(Duration::from_secs(142)));
+        session.last.extend(
+            json!({"choice_1_event":"gameplay:BOSS_DEFEATED","choice_1_serial":518})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        assert!(!session.expired(Duration::from_secs(142)));
+        corrected.insert("combat_run".into(), 3.into());
+        assert!(restarted(&session.last, &corrected));
     }
 
     #[test]
