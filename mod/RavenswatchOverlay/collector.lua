@@ -6,6 +6,7 @@ local inventory_probe = require "inventory_probe"
 local combat = require "combat"
 local results = require "results"
 local modifiers = require "modifiers"
+local hourglass = require "hourglass"
 local M = {}
 local registrations = {}
 local run_modifiers
@@ -51,6 +52,7 @@ local scene_values = {
     "dream_shard_costs_modifier", "game_session_size", "is_session_host", "is_connected_to_session", "ally_death_door",
     "hero_death_door", "hero_permadeath", "current_map_id", "random_seed",
     "is_in_boss_fighting", "is_in_overtime", "is_in_safe_zone", "current_hourglass_time",
+    "last_map_hourglass_time_ratio",
 }
 
 local function scene(row)
@@ -161,8 +163,8 @@ function M.sample()
     local readable = detached or max_hp ~= nil
     local damage = R.damage.engine_totals()
     local seconds
-    if R.game.cached("game_chrono_started") == 1
-        and R.game.cached("gamemodifier_no_boss_timer") ~= 1 then
+    local untimed = R.game.cached("gamemodifier_no_boss_timer") == 1
+    if R.game.cached("game_chrono_started") == 1 and not untimed then
         seconds = R.game.cached("remaining_time_before_boss_awakens")
     end
 
@@ -200,6 +202,7 @@ function M.sample()
     for key, value in pairs(stats) do row[key] = value end
     row.max_health, row.cooldown_reduction_primary, row.cooldown_reduction_secondary = nil, nil, nil
     scene(row)
+    hourglass.attach(row, untimed)
     combat.attach(row, damage)
     party.attach(row, hero)
     return row

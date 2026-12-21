@@ -62,6 +62,7 @@ placements.start()
 -- Preserve bursts between snapshots without guessing offer boundaries.
 local recent, held, tiers = {}, nil, nil
 local melodies = require "melodies"
+local hourglass = require "hourglass"
 local serial, pickup_requests = 0, 0
 local life = {}
 local life_events = {
@@ -76,6 +77,7 @@ local function reset(started)
     screens.reset()
     interactions.reset()
     melodies.reset()
+    hourglass.reset()
     pickup_requests = 0
     life = {}
     offers.clear()
@@ -123,6 +125,7 @@ local function observe(event, fields)
         if counter then life[counter] = (life[counter] or 0) + 1 end
         results.ui(event, ev.class)
         melodies.observe(event, ev)
+        hourglass.observe(event)
         if event == "event_end" then inventory.refugee(ev) end
         local removal = event:match("^gameplay:REMOVE_.*OBJECT")
         if removal then inventory.invalidate() end

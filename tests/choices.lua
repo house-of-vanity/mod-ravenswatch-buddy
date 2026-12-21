@@ -517,3 +517,35 @@ grant(nil, 40, 555, 1, 0)
 timers.publish()
 assert(row.wukong_form==false and row.talent_count==8 and row.held_talents:find("Dash Sprint"))
 assert(row.grant_totals=="TestItem=1")
+
+local hourglass = require "hourglass"
+local function chapter(n, timer, overtime, untimed)
+    local sample = {chapter=n, is_in_safe_zone=timer and 0 or 1,
+        current_hourglass_time=timer or 1080, is_in_overtime=overtime or 0}
+    hourglass.attach(sample, untimed)
+    return sample
+end
+handlers["run:start"]()
+assert(chapter(0).hourglass_used == nil)
+handlers["gameplay:BOSS_DEFEATED"]({})
+chapter(0, 89.4)
+chapter(0, 1080)
+handlers["gameplay:MAP_GENERATION_DONE"]({})
+assert(chapter(1).previous_hourglass_time == 89.4)
+assert(chapter(1).hourglass_used == false)
+handlers.hourglass({dream_shard=94, object_count=0})
+for _ = 1, 15 do handlers.sandman_buy({}) end
+assert(chapter(1).hourglass_used)
+assert(chapter(1).hourglass_used)
+handlers["gameplay:BOSS_DEFEATED"]({})
+chapter(1, 0, 1)
+assert(not chapter(2).previous_hourglass_time and chapter(2).hourglass_used == false)
+handlers["gameplay:BOSS_DEFEATED"]({})
+chapter(2, 1080, 0, true)
+assert(not chapter(3).previous_hourglass_time)
+assert(chapter(3, nil, nil, true).hourglass_used == nil)
+handlers["run:start"]()
+handlers.hourglass({dream_shard=65, object_count=1})
+assert(chapter(2).hourglass_used)
+handlers["run:end"]()
+assert(chapter(2).hourglass_used == false and not chapter(2).previous_hourglass_time)
