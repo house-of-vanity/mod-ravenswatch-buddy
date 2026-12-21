@@ -37,6 +37,8 @@
 - **In-game** — Keep a local reward or talent choice visible when another player interacts at the same time. Refresh Sandman stock without assigning unowned purchases, key use or stat gains to your hero.
 - **Desktop** — Keep stale chest cards hidden when the map covers a reroll in Run History.
 - **Desktop** — Match final ally damage by map and combat slot, including an ally whose first hit lands just before the results screen.
+- **In-game** — Keep pending talent cards after spending a Star of Fate on Hua’s three map reveals.
+- **CLI** — Report observed Star balances for gains and spends, and collapse duplicate melody starts in history.
 - **CLI** — Estimate consecutive upgrades of the same Sandman talent in a single sample when the shop and discounts stay unchanged.
 - **CLI** — Keep unattributed co-op events out of personal purchase and pick comparisons. Distinguish inventory readings that agree with a resumed checkpoint and subsequent grants despite a registration mismatch.
 
