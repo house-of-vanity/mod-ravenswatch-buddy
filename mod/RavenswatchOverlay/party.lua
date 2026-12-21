@@ -17,9 +17,12 @@ local function size(n)
     if type(n) == "number" and n >= 2 and n <= 4 then return math.tointeger(n) end
 end
 
+function M.session_size()
+    return size(cached("game_session_size")) or reported or multiplayer
+end
+
 function M.size()
-    local session = size(cached("game_session_size"))
-    return session or size(cached("hero_count")) or reported or multiplayer
+    return M.session_size() or size(cached("hero_count"))
 end
 
 function M.clear()

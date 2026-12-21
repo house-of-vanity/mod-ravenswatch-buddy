@@ -140,7 +140,7 @@ function M.rerolls()
     local hero = party.hero()
     if not hero then return nil end
     local owner, checks = inventory_owner.current(hero)
-    if owner == hero and not R.hp.max() then return nil end
+    if not owner or (owner == hero and not R.hp.max()) then return nil end
     return balance("reroll_count", R.reroll.get, 999, owner ~= hero, checks)
 end
 
@@ -157,6 +157,7 @@ function M.sample()
 
     if party.size() and stats_hero ~= hero then return nil end
     local owner, checks = inventory_owner.current(hero)
+    if not owner then return nil end
     local totals = inventory_available and registrations[owner]
     local detached = owner ~= hero
     local max_hp = R.hp.max()

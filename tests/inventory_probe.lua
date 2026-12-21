@@ -108,3 +108,15 @@ sample("pending")
 probe.clear()
 publish(nil)
 sample("pending")
+
+-- After a verified return the SDK can still report the spent actor.
+current = card
+local function verified()
+    probe.refresh(function(entity) return ids[entity] end, hero)
+end
+verified()
+publish("pending")
+verified()
+publish("sampled", "Damage_Power=3|Reduce_Primary_CD=?")
+current = hero
+publish("changed")

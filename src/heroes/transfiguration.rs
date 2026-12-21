@@ -91,7 +91,9 @@ impl Transfiguration {
             self.inventory = None;
             return;
         }
-        if let Some(name) = row.remove("hero_name") {
+        if row.get("wukong_form") == Some(&Value::Bool(false)) && !crate::coach::party(row) {
+            row.remove("transformed_hero");
+        } else if let Some(name) = row.remove("hero_name") {
             row.insert("transformed_hero".into(), name);
         } else if let Some(name) = template_form(row) {
             row.insert("transformed_hero".into(), name.into());
@@ -302,6 +304,11 @@ mod tests {
             assert!(result.get("item_stacks").is_none());
         }
         form["hero_template"] = "Hero_Merlin_Default".into();
+        form["wukong_form"] = false.into();
+        let returned = sample(&mut tracker, form.clone(), 3);
+        assert!(returned.get("transformed_hero").is_none());
+        assert_eq!(returned["hero_name"], "Sun Wukong");
+        form.as_object_mut().unwrap().remove("wukong_form");
         form["hero_name"] = "Juliet".into();
         assert_eq!(sample(&mut tracker, form, 3)["transformed_hero"], "Juliet");
     }
