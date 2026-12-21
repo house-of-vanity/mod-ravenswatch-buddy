@@ -68,6 +68,7 @@ impl Window {
         };
         self.kind = kind.into();
         if kind == "shop"
+            && !crate::coach::party(row)
             && row
                 .get("shop_purchases")
                 .and_then(Value::as_u64)
@@ -77,7 +78,7 @@ impl Window {
             return;
         }
         self.cached = row.get("candidates_cached").and_then(Value::as_bool) == Some(true);
-        if let Some(context) = text("selection_context").or_else(|| text("interaction_source")) {
+        if let Some(context) = crate::screens::context(row) {
             self.context = context.into();
         }
         let mut cards = Vec::new();
@@ -150,7 +151,8 @@ impl Window {
             _ => "no cards",
         };
         if let Some(stars) = row.get("rerolls").and_then(Value::as_u64) {
-            if self.stars.is_some_and(|prev| prev > stars)
+            if !crate::coach::party(row)
+                && self.stars.is_some_and(|prev| prev > stars)
                 && !cards.is_empty()
                 && cards == self.cards
             {
@@ -207,6 +209,9 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             let Some(w) = windows.get_mut(&(session, owner)) else {
                 continue;
             };
+            if crate::coach::party(&row) && kind != "ui:close" {
+                continue;
+            }
             match kind {
                 "sandman_buy" => w.finished = true,
                 "skill_proposed" => {

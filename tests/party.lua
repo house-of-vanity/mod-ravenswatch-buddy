@@ -29,11 +29,20 @@ assert(row.roster_status=="matched" and row.lobby_self=="Juliet"
     and row.lobby_allies=="Romeo" and row.party_1_pick=="Romeo")
 assert(row.recorder_name == me and row.lobby_ally_1_name == friend)
 assert(row.lobby_ally_1_pick == "Romeo" and row.lobby_ally_1_slot == 2)
+R.entity.hero = function() return 8 end
+assert(read(false).roster_status == "uncertain")
+assert(read().party_1_pick == "Romeo")
+R.entity.hero = function() return 7 end
 members[1], members[2] = members[2], members[1]
 assert(read().lobby_ally_1_name == friend)
 members[1], members[2] = members[2], members[1]
 board[1], board[2] = board[2], board[1]
 assert(read().party_1_pick=="Romeo")
+board[1].slot = 2
+assert(read().roster_status == "ambiguous")
+board[1].slot, board[1].player = 1, friend
+assert(read().roster_status == "ambiguous")
+board[1].player = me
 board[2].label_guess = true
 row = read()
 assert(not row.party_1_pick and not row.lobby_ally_1_slot and row.lobby_ally_1_name == friend)
@@ -78,7 +87,16 @@ row = read()
 assert(row.roster_status=="lobby" and row.lobby_ally_1_name=="Another" and not row.lobby_ally_1_slot)
 R.lobby = nil
 assert(read().roster_status=="unavailable")
+scene.hero_count, scene.game_session_size = nil, nil
+party.clear()
+assert(read().roster_status == "uncertain")
 scene.hero_count, scene.game_session_size = 1, 1
+R.entity.hero = function(opts) if opts and opts.local_only then return 0 end return 42 end
+row = read()
+assert(row.party_run and row.roster_status == "uncertain" and not row.recorder_name)
+assert(not party.hero() and not owner.matches(42))
+party.reset()
+assert(party.hero() == 42)
 row = read()
 assert(not row.roster_status and not row.recorder_name and not row.lobby_ally_1_name)
 party.report(2)

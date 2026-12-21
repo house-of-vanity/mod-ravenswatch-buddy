@@ -289,6 +289,10 @@ impl Replay {
                 }
             }
             self.last_event = serial;
+            // Bus confirmations lack a player ID. A local menu serial is not ownership.
+            if crate::coach::party(row) && event != "ui:close" {
+                continue;
+            }
             let selected = matches!(event, "skill_selected" | "object_selected");
             if selected {
                 self.report.selections += 1;
@@ -563,6 +567,23 @@ mod tests {
             assert_eq!(report.inventory_frames["reconciled"], 1);
             assert!(report.failures.is_empty() && report.warnings.is_empty());
         }
+        let mut resumed = frame.clone();
+        resumed["item_registrations"] = json!(16);
+        resumed["inventory_probe"] =
+            json!("Damage_Power=3|Reduce_All_DS_Price=1|Reduce_Primary_CD=2");
+        let report = check(&[resumed.clone()]);
+        assert_eq!(report.inventory_probe_frames["matches_resumed_grants"], 1);
+        assert_eq!(report.inventory_frames["registration_mismatch"], 1);
+        assert!(report.failures.is_empty());
+        resumed["inventory_probe"] = json!("Damage_Power=3");
+        assert_eq!(
+            check(&[resumed.clone()]).inventory_probe_frames["differs_from_resumed_grants"],
+            1
+        );
+        resumed["party_run"] = json!(true);
+        let party = check(&[resumed]);
+        assert_eq!(party.inventory_probe_frames["no_reference"], 1);
+        assert_eq!(party.inventory_frames["partial"], 1);
         frame["inventory_probe"] = json!("Reduce_All_DS_Price=1");
         frame["grant_history"] = json!("first_chapter");
         assert_eq!(
@@ -653,6 +674,17 @@ mod tests {
             1
         );
         assert_eq!(check(&[confirm.clone()]).compared, 0);
+        let mut party = confirm.clone();
+        party["game_session_size"] = json!(2);
+        let report = check(&[open.clone(), party]);
+        assert_eq!(
+            (
+                report.selections,
+                report.compared,
+                report.absent_at_confirmation
+            ),
+            (0, 0, 0)
+        );
         confirm["choice_2_serial"] = json!(7);
         assert_eq!(check(&[open, confirm]).compared, 0);
     }

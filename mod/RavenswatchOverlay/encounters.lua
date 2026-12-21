@@ -54,6 +54,8 @@ for event, key in pairs({HERO_DEATH_DOOR="down_signals", REVIVE_TOKEN_LOSS="toke
 end
 
 local function matches_hero(ev)
+    -- Until RSMM learns the dispatcher offset, give.hero() can point to an ally.
+    if party.size() then return false end
     local target = math.tointeger(tonumber(ev.dispatcher))
     return target and target > 0 and R.give and R.give.hero and R.give.hero() == target
 end

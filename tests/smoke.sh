@@ -56,6 +56,20 @@ printf '%s\n' '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data"
 "$bin" audit "$tmp/replay" | grep -Fq 'paid 45  base 50  estimated 45  [price match]'
 echo "Legacy advice and shop price audit passed"
 
+# Neither client can identify the buyer from the open menu serial alone.
+for role in host guest; do
+    is_host=0
+    if [[ $role == host ]]; then is_host=1; fi
+    printf '%s\n' \
+        '{"version":1,"elapsed_ms":10,"snapshot":{"status":"fresh","data":{"combat_run":2,"game_session_size":2,"hero_count":2,"is_session_host":'"$is_host"',"local_confirmed":true,"recorder_name":"Private","party_1_label":"Private","party_1_enemy_hits":1,"choice_1_event":"ui:open","choice_1_serial":1,"choice_1_class":"SandmanMenu"}}}' \
+        '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data":{"combat_run":2,"game_session_size":1,"hero_count":1,"choice_1_event":"sandman_buy","choice_1_serial":2,"choice_1_screen_serial":1,"choice_1_article_name":"Damage_Attack","choice_1_article_price":100}}}' >"$tmp/replay"
+    report=$("$bin" party "$tmp/replay")
+    [[ $report == *"$role · 2 players"* && $report == *"party size unknown"* && $report != *Private* ]]
+    [[ -z $("$bin" audit "$tmp/replay") ]]
+    "$bin" history "$tmp/replay" | grep -q 'Party · Sandman.*100 shards'
+done
+echo "Co-op host and guest attribution passed"
+
 printf 's\toverlay.rows\t[{"hero_controllers":"Skill Controller Attack Controller Burst|Skill_Defense_Reload|Skill Controller Passive More Ammo|Skill Controller Passive Bonus Object|Skill Controller Power Quest Explode|Skill Controller Special Quest Dream Shard|Skill Controller Attack Rose AOE|Skill Controller Special Projectile"}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
 "$bin" inspect --state "$state" >"$tmp/replay"
 grep -q '"hero_name":"Juliet"' "$tmp/replay"

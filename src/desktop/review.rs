@@ -203,8 +203,8 @@ impl Run {
         }
         // Removing a sold slot doesn't constitute a new shop roll.
         !(serial.is_some()
-            && num(row, "shop_purchases").is_some_and(|n| n > 0)
-            && old.contains_key("shop_purchases")
+            && num(row, "shop_revision").is_some_and(|n| n > 0)
+            && old.contains_key("shop_revision")
             && frame
                 .offers
                 .split(" / ")
@@ -381,14 +381,25 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
             .unwrap_or_default()
     };
     recovery.update(&mut row);
+    if row
+        .get("party_rows")
+        .and_then(Value::as_array)
+        .is_some_and(|p| p.len() > 1)
+    {
+        row.insert("party_run".into(), true.into());
+    }
     let others = row.remove("party_rows");
+    // Older files use the purchase count as the stock revision.
+    if let Some(count) = row.remove("shop_purchases") {
+        row.entry("shop_revision").or_insert(count);
+    }
     // Keep only review fields after computing advice. The recording retains the full sample.
     row.retain(|k, _| {
         matches!(
             k.as_str(),
             "chapter"
                 | "selection_serial"
-                | "shop_purchases"
+                | "shop_revision"
                 | "game_session_size"
                 | "reported_players"
                 | "local_confirmed"
@@ -421,6 +432,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "hero_name"
                 | "transformed_hero"
                 | "hero_unresolved"
+                | "hero_binding_lost"
                 | "combat_run"
                 | "recording_parent"
                 | "recording_resume"
@@ -446,9 +458,10 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "damage"
                 | "unknown_target_damage"
                 | "scenery_damage"
-        ) || ["party_", "dealt_", "enemy_damage_"]
-            .iter()
-            .any(|prefix| k.starts_with(prefix))
+        ) || (k.starts_with("lobby_ally_") && (k.ends_with("_slot") || k.ends_with("_pick")))
+            || ["party_", "dealt_", "enemy_damage_"]
+                .iter()
+                .any(|prefix| k.starts_with(prefix))
     });
     let mut party = vec![row];
     if let Some(Value::Array(rows)) = others {
@@ -671,9 +684,9 @@ impl Progress {
                 // Stop at the last gameplay sample, before the loading screen.
                 run.trim_tail_gap();
                 if matches!(status, "victory" | "defeat") && row.contains_key("final_run") {
-                    let players = Arc::make_mut(&mut run.frames.last_mut().unwrap().party);
+                    let players = &mut run.frames.last_mut().unwrap().party;
                     party::finish(players, &row);
-                    let last = &mut players[0];
+                    let last = &mut Arc::make_mut(players)[0];
                     // A late hit invalidates the engine total, not the verified chapter baseline.
                     let totals = combat::damage_totals(last);
                     let baseline = totals.saved.filter(|_| totals.verified.is_some()).cloned();
@@ -1508,6 +1521,49 @@ mod tests {
         assert_eq!(run.at(200).party[1]["enemy_damage_power"], 9);
         assert_eq!(last.party[0]["enemy_damage_power"], 500);
         assert!(stacks(&last.party[1]).is_empty());
+    }
+
+    #[test]
+    fn score_page_reorders_slots_without_swapping_damage() {
+        let start = json!({"combat_run":2,"hero_name":"Juliet","hero_count":3,
+            "party_1_label":"Ally 1","party_1_slot":4,"party_1_epoch":1,
+            "party_2_label":"Ally 2","party_2_slot":1,"party_2_epoch":1});
+        let result = json!({"buddy_status":"victory","final_run":2,
+            "final_party_1_slot":1,"final_party_1_epoch":1,"final_party_1_dealt_attack":30,"final_party_1_enemy_damage_attack":30,
+            "final_party_2_slot":4,"final_party_2_epoch":1,"final_party_2_dealt_attack":70,"final_party_2_enemy_damage_attack":70});
+        let run = timed(&[(0, start), (100, result)]);
+        let last = run.at(0);
+        assert_eq!(last.party[1]["enemy_damage_attack"], 70);
+        assert_eq!(last.party[2]["enemy_damage_attack"], 30);
+    }
+
+    #[test]
+    fn first_ally_hit_on_score_page_needs_the_same_run_and_map() {
+        let frame = json!({"combat_run":2,"hero_name":"Juliet","hero_count":2,
+            "party_epoch":3,"enemy_damage_attack":123});
+        let result = json!({"buddy_status":"victory","final_run":2,"final_party_epoch":3,
+            "final_party_1_slot":4,"final_party_1_epoch":3,"final_party_1_label":"Private",
+            "final_party_1_enemy_hits":1,"final_party_1_enemy_kills":1,
+            "final_party_1_dealt_attack":40,"final_party_1_enemy_damage_attack":40});
+        let parse = |r| timed(&[(0, frame.clone()), (200, frame.clone()), (400, r)]);
+        let run = parse(result.clone());
+        assert_eq!(run.at(0).party.len(), 1);
+        let last = &run.at(200).party;
+        assert_eq!(last[0]["enemy_damage_attack"], 123);
+        assert_eq!(hero(&last[1]), "Ally 1");
+        assert_eq!(last[1]["enemy_damage_attack"], 40);
+        assert_eq!(last[1]["enemy_kills"], 1);
+        for (k, v) in [
+            ("final_run", 3),
+            ("final_party_epoch", 4),
+            ("final_party_1_epoch", 4),
+            ("final_party_2_slot", 4),
+            ("final_party_1_enemy_damage_attack", 70),
+        ] {
+            let mut bad = result.clone();
+            bad[k] = json!(v);
+            assert_eq!(parse(bad).at(200).party.len(), 1, "{k}");
+        }
     }
 
     #[test]

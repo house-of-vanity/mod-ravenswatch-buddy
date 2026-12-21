@@ -61,23 +61,50 @@ pub(super) fn observations(rows: &mut Vec<Row>) {
     }
 }
 
-// Update only the same map's observed counters, never a peer's build or the
-// local run totals. The score page can arrive between two regular samples.
-pub(super) fn finish(rows: &mut [Row], result: &Row) {
-    let (local, peers) = rows.split_first_mut().unwrap();
-    if num(local, "combat_run").is_none() || num(local, "combat_run") != num(result, "final_run") {
+// A teammate's first hit can fall between the last sample and the score page.
+// Slots are valid only within one map. Never join these rows by damage rank.
+pub(super) fn finish(rows: &mut Arc<[Row]>, result: &Row) {
+    let local = &rows[0];
+    let Some(run) = num(local, "combat_run").filter(|&n| n > 0) else {
+        return;
+    };
+    let Some(epoch) =
+        num(local, "party_epoch").or_else(|| rows.get(1).and_then(|p| num(p, "epoch")))
+    else {
+        return;
+    };
+    if num(result, "final_run") != Some(run)
+        || (result.contains_key("final_party_epoch")
+            && num(result, "final_party_epoch") != Some(epoch))
+        || rows[1..].iter().any(|p| {
+            p.get("peer_partial") != Some(&Value::Bool(true)) || num(p, "epoch") != Some(epoch)
+        })
+    {
         return;
     }
-    for (i, p) in peers.iter_mut().enumerate() {
-        let prefix = format!("final_party_{}_", i + 1);
-        if !p.contains_key("peer_partial")
-            || !p.contains_key("slot")
-            || ["slot", "epoch"]
-                .iter()
-                .any(|key| num(p, key) != num(result, &format!("{prefix}{key}")))
+    let limit = crate::party::size(local).unwrap_or(rows.len());
+    for i in 1..=3 {
+        let prefix = format!("final_party_{i}_");
+        let Some(slot) = num(result, &format!("{prefix}slot")).filter(|s| (1..=4).contains(s))
+        else {
+            continue;
+        };
+        if num(result, &format!("{prefix}epoch")) != Some(epoch)
+            || (1..=3)
+                .any(|j| i != j && num(result, &format!("final_party_{j}_slot")) == Some(slot))
         {
             continue;
         }
+        let mut matches = (1..rows.len()).filter(|&j| num(&rows[j], "slot") == Some(slot));
+        let existing = matches.next();
+        if matches.next().is_some() || (existing.is_none() && rows.len() >= limit) {
+            continue;
+        }
+        let mut fresh = Row::new();
+        let p = match existing {
+            Some(j) => &mut Arc::make_mut(rows)[j],
+            None => &mut fresh,
+        };
         let mut marker = Row::new();
         marker.insert("final_run".into(), result["final_run"].clone());
         p.insert("combat_run".into(), result["final_run"].clone());
@@ -97,6 +124,23 @@ pub(super) fn finish(rows: &mut [Row], result: &Row) {
             {
                 p.insert(key.into(), n.into());
             }
+        }
+
+        if existing.is_none()
+            && combat::KINDS.iter().any(|kind| {
+                fresh
+                    .get(&format!("enemy_damage_{kind}"))
+                    .and_then(Value::as_f64)
+                    .is_some_and(|v| v > 0.)
+            })
+        {
+            fresh.insert("peer_partial".into(), true.into());
+            fresh.insert("hero_name".into(), format!("Ally {}", rows.len()).into());
+            fresh.insert("epoch".into(), epoch.into());
+            fresh.insert("slot".into(), slot.into());
+            let mut players = rows.to_vec();
+            players.push(fresh);
+            *rows = players.into();
         }
     }
 }

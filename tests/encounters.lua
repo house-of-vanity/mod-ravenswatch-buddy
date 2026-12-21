@@ -31,6 +31,10 @@ assert(row.chapter_reports == 2 and row.chapter_report_enemy_killed == 6)
 assert(not row.chapter_report_damage_dealt and not row.chapter_report_player_id)
 assert(row.reported_players == 2 and row.down_signals == 1 and row.token_loss_signals == 1)
 local gain = h["gameplay:GAIN_REROLL"]
+gain{dispatcher=16,class="oCDtNamedEventGainReroll",u50=4}
+h["gameplay:ADD_MODIFIER"]{dispatcher=16,class="oCGameEventNetworkModifier",u54=12}
+assert(not read().observed_gain_rerolls and not read().modifier_stat)
+h["run:start"]()
 gain{dispatcher=16,w50=3}
 gain{dispatcher=32,class="oCDtNamedEventGainReroll",u50=4}
 gain{dispatcher=16,class="oCDtNamedEventGainReroll",u50=65535}

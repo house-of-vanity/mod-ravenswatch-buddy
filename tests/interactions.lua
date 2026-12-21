@@ -112,3 +112,14 @@ s.event("ui:open", {class="SelectionMenu"}, 3)
 local local_menu = {}
 s.attach(local_menu)
 assert(local_menu.interaction_source=="LocalChest" and local_menu.interaction_match=="target")
+
+for _, dispatcher in ipairs({0x2100, player}) do
+    ask(0x1000)
+    i.observe{phase="success", dispatcher=dispatcher, entity=0x2000, interactor=0x1000}
+    teammate()
+    assert(open(player).interaction_source == "LocalChest")
+end
+ask(0x1000)
+i.observe{phase="success", dispatcher=0x2100}
+now = now + 3
+assert(not open(player).interaction_source)

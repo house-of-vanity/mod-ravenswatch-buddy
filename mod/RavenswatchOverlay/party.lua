@@ -6,7 +6,7 @@ local names = {
     Aladdin="Aladdin", Melusine="Melusine", Geppetto="Geppetto", Sun_Wukong="Sun Wukong",
     Carmilla="Carmilla", Romeo="Romeo", Juliet="Juliet", Merlin="Merlin", Kintaro="Kintaro",
 }
-local reported, snapshot
+local reported, snapshot, multiplayer
 local function cached(key)
     if R.game and R.game.cached and (not R.game.keys or R.game.keys[key]) then
         return R.game.cached(key)
@@ -18,7 +18,8 @@ local function size(n)
 end
 
 function M.size()
-    return size(cached("game_session_size")) or size(cached("hero_count")) or reported
+    local session = size(cached("game_session_size"))
+    return session or size(cached("hero_count")) or reported or multiplayer
 end
 
 function M.clear()
@@ -26,16 +27,19 @@ function M.clear()
 end
 
 function M.reset()
-    snapshot, reported = nil, nil
+    snapshot, reported, multiplayer = nil, nil, nil
 end
 
 function M.report(n)
     reported = size(n)
+    if reported then multiplayer = reported end
 end
 
 function M.hero()
-    if not M.size() then return R.entity.hero() end
-    return R.entity.hero(local_only)
+    local hero
+    if M.size() then hero = R.entity.hero(local_only)
+    else hero = R.entity.hero() end
+    if hero and hero ~= 0 then return hero end
 end
 
 local function display_name(value)
@@ -71,11 +75,14 @@ local function roster(s)
     -- Rank and label are unstable. Only join an explicitly identified player.
     local matched, used, slots = {}, {}, {}
     for _, entry in ipairs(R.damage.board()) do
-        if not entry.pending and entry.is_local == false then
+        if not entry.pending then
             local player, slot = entry.player, math.tointeger(entry.slot)
             if not slot or slot < 1 or slot > 4 or slots[slot] then return "ambiguous" end
             slots[slot] = true
-            if player and not entry.label_guess then
+            if entry.is_local == true and player and not entry.label_guess and player ~= me then
+                return "ambiguous"
+            end
+            if entry.is_local == false and player and not entry.label_guess then
                 if player == me or used[player] or not by_name[player] then return "ambiguous" end
                 used[player], matched[slot] = slot, by_name[player].pick
             end
@@ -87,7 +94,8 @@ end
 
 local function consistent(n)
     local heroes, session = cached("hero_count"), cached("game_session_size")
-    return (not heroes or heroes == n) and (not session or session == n)
+    return (heroes == n or session == n or reported == n)
+        and (not heroes or heroes == n) and (not session or session == n)
         and (not reported or reported == n) and cached("is_connected_to_session") ~= 0
 end
 
@@ -96,22 +104,28 @@ function M.refresh()
     snapshot = nil
     local n = M.size()
     if not n or not R.run.playing() or cached("is_in_loading_screen") == 1 then return end
-    local s = {count=n, chapter=cached("current_chapter")}
+    -- A disconnect or map change can briefly leave only the local controller.
+    if size(cached("game_session_size")) or reported then multiplayer = n end
+    local s = {count=n, chapter=cached("current_chapter"), controller=M.hero()}
     snapshot = s
-    if not consistent(n) then s.status = "uncertain"; return end
+    if not s.controller or not consistent(n) then s.status = "uncertain"; return end
     local ok, status = pcall(roster, s)
     s.status = ok and status or "unavailable"
 end
 
-function M.attach(row)
+function M.attach(row, controller)
     local n, s = M.size(), snapshot
     if not n then return end
+    row.party_run = true
+    controller = controller or M.hero()
+    if not controller then row.roster_status = "uncertain"; return end
     row.local_confirmed = true
     if R.damage and R.damage.tracks_allies then
         local ok, available = pcall(R.damage.tracks_allies)
         if ok and type(available) == "boolean" then row.ally_meter = available end
     end
-    if not s or n ~= s.count or s.chapter ~= row.chapter or not consistent(n) then
+    if not s or n ~= s.count or s.chapter ~= row.chapter
+        or controller ~= s.controller or not consistent(n) then
         row.roster_status = "uncertain"
         return
     end

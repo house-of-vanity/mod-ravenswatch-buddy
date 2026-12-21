@@ -201,7 +201,7 @@ function M.sample()
     row.max_health, row.cooldown_reduction_primary, row.cooldown_reduction_secondary = nil, nil, nil
     scene(row)
     combat.attach(row, damage)
-    party.attach(row)
+    party.attach(row, hero)
     return row
 end
 

@@ -2,6 +2,10 @@ use crate::coach::{Advice, AdviceKind, Row};
 use serde_json::Value;
 
 fn reward_room(row: &Row) -> bool {
+    // A teammate can finish a Grimoire while our chest is open.
+    if crate::coach::party(row) {
+        return false;
+    }
     for slot in crate::telemetry::slots(row).rev() {
         let field = |key| slot.text(key);
         match field("event") {
@@ -225,6 +229,17 @@ pub fn recommend(row: &Row) -> Option<Advice> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn another_players_grimoire_does_not_hide_a_local_chest() {
+        let row = json!({"hero_count":2,"selection_screen":"SelectionMenu","item_menu":1,
+            "selection_kind":"item_or_reward","stock_sources":"owner_resource|owner_resource",
+            "stock_probe":"Damage_Attack|Reduce_Primary_CD","choice_1_event":"gameplay:GRIMOIRE_QUEST_FINISHED",
+            "selection_context":"grimoire","interaction_source":"LocalChest"});
+        let data = row.as_object().unwrap();
+        assert_eq!(crate::screens::context(data), Some("LocalChest"));
+        assert!(recommend(data).is_some());
+    }
+
     #[test]
     fn early_shrine_and_pending_talent_advice() {
         let mut row = json!({"level":3, "talent_count":1,"rerolls":3, "selection_screen":"SelectionMenu",

@@ -107,7 +107,7 @@ fn describe(row: &coach::Row) -> Option<String> {
     if let Some(hero) = crate::heroes::identify(row) {
         parts.push(hero.name.clone());
     }
-    if let Some(context) = text("selection_context").or_else(|| text("interaction_source")) {
+    if let Some(context) = crate::screens::context(row) {
         parts.push(context.to_owned());
     }
     for (field, label) in [
@@ -121,6 +121,7 @@ fn describe(row: &coach::Row) -> Option<String> {
         }
     }
     if kind == "shop"
+        && !coach::party(row)
         && let Some(bought) = text("shop_bought_ids")
     {
         let names = bought
@@ -246,7 +247,9 @@ fn describe(row: &coach::Row) -> Option<String> {
         if let Some(refs) = text("merchant_refs") {
             parts.push(format!("references  {refs}"));
         }
-        if let Some(article) = text("shop_last_article") {
+        if !coach::party(row)
+            && let Some(article) = text("shop_last_article")
+        {
             parts.push(format!(
                 "purchase {}  {}",
                 number("shop_purchases").unwrap_or(1),
@@ -271,6 +274,10 @@ pub(crate) struct RecordedRoll {
 
 impl RecordedRoll {
     pub(crate) fn observe(&mut self, row: &mut coach::Row) {
+        // A map or pause menu can cover an unpaid or still refreshing hand.
+        if row.get("selection_blocked") == Some(&Value::Bool(true)) {
+            return;
+        }
         let serial = row.get("selection_serial").and_then(Value::as_u64);
         if serial.is_none() || !crate::item_coach::item_menu(row) {
             *self = Self::default();
@@ -411,6 +418,24 @@ mod tests {
     }
 
     #[test]
+    fn covering_a_chest_does_not_restore_stale_cards_during_a_reroll() {
+        let mut roll = RecordedRoll::default();
+        let mut row = json!({"selection_kind":"item_or_reward","selection_serial":4,
+            "selection_screen":"SelectionMenu","item_menu":1,"stock_sources":"owner_resource|owner_resource",
+            "stock_probe":"a|b","rerolls":2});
+        roll.observe(row.as_object_mut().unwrap());
+        roll.observe(
+            json!({"selection_blocked":true,"map_open":true})
+                .as_object_mut()
+                .unwrap(),
+        );
+        row["rerolls"] = json!(1);
+        roll.observe(row.as_object_mut().unwrap());
+        assert_eq!(row["stock_probe_status"], "awaiting_reroll");
+        assert!(!row.as_object().unwrap().contains_key("stock_probe"));
+    }
+
+    #[test]
     fn juliet_starter_restrictions() {
         let mut row = serde_json::json!({"hero_name":"Juliet","hero_rank":4,"candidate_count":4,
             "candidate_1":"SpecialQuestDreamShard","candidate_2":"AttackBurst",
@@ -492,6 +517,11 @@ mod tests {
         assert!(text.contains("pool  Mermaid Tears (100 base) + Dreamcatcher (100 base)"));
         assert!(text.contains("purchase 2  Mermaid Tears  84 shards"));
         assert!(text.contains("reduce_sandman_dream_shard_prices=0.2"));
+        let mut party = row;
+        party["party_run"] = json!(true);
+        party["shop_bought_ids"] = json!("Healing_Effect");
+        let text = describe(party.as_object().unwrap()).unwrap();
+        assert!(!text.contains("purchase") && !text.contains("84 shards"));
     }
 
     #[test]

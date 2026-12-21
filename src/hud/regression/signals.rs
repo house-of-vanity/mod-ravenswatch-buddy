@@ -31,14 +31,10 @@ pub(super) fn observe(row: &Row, seen: &mut BTreeSet<&'static str>) {
             seen.insert(key);
         }
     }
-    match n("hero_count") {
-        1 => {
-            seen.insert("solo");
-        }
-        2..=4 => {
-            seen.insert("party");
-        }
-        _ => {}
+    if crate::coach::party(row) {
+        seen.insert("party");
+    } else if n("hero_count") == 1 {
+        seen.insert("solo");
     }
     if n("chapter_reports") > 0 && row.contains_key("chapter_report_damage_dealt") {
         seen.insert("chapter_damage");

@@ -22,6 +22,12 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Keep co-op safeguards active through temporary disconnects. Reject conflicting teammate identities when matching combat damage or checking partner-only talents.
+- **In-game** — Keep a local reward or talent choice visible when another player interacts at the same time. Refresh Sandman stock without assigning unowned purchases, key use or stat gains to your hero.
+- **Desktop** — Keep stale chest cards hidden when the map covers a reroll in Run History.
+- **Desktop** — Match final ally damage by map and combat slot, including an ally whose first hit lands just before the results screen.
+- **CLI** — Keep unattributed co-op events out of personal purchase and pick comparisons. Distinguish inventory readings that agree with a resumed checkpoint and subsequent grants despite a registration mismatch.
+
 - **Desktop + In-game** — Recognize saved chapters above level 10 for automatic backups, restoration and inventory tracking after a resume.
 - **In-game** — Keep the confirmed Light Feet bonus visible when a temporary Wukong form reports default cooldowns.
 - **In-game** — Keep Sun Wukong’s solo talents and item grants with their owner when RSMM keeps reporting a temporary hero after Transfiguration. Use local combat and talent selections to detect his return.
