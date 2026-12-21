@@ -23,14 +23,36 @@ fn latest(row: &Row) -> Option<(u64, usize)> {
         .max()
 }
 
+fn registration_matches(before: &Row, after: &Row) -> bool {
+    match (
+        before.get("item_registrations"),
+        after.get("item_registrations"),
+    ) {
+        (Some(a), Some(b)) => a
+            .as_u64()
+            .and_then(|n| n.checked_add(1))
+            .is_some_and(|n| b.as_u64() == Some(n)),
+        // After a form swap we can still match a menu-specific grant with the
+        // exact price paid from an independently checked solo scene balance.
+        (None, None) => [before, after].iter().all(|row| {
+            row.get("hero_name").and_then(|v| v.as_str()) == Some("Sun Wukong")
+                && !crate::coach::party(row)
+                && row.get("hero_count").and_then(|v| v.as_u64()) == Some(1)
+                && row.get("game_session_size").and_then(|v| v.as_u64()) == Some(1)
+                && row.get("wukong_form").and_then(|v| v.as_bool()) == Some(false)
+                && row.get("scene_shards") == row.get("shards")
+        }),
+        _ => false,
+    }
+}
+
 pub(super) fn purchase(before: &Row, after: &Row) -> Option<(&'static str, u16)> {
     let menu = before.get("selection_serial")?.as_u64()?;
     let same = open(after) && after.get("selection_serial") == before.get("selection_serial");
     if !(same || closed(after, menu))
         || before.get("chapter")? != after.get("chapter")?
         || before.get("hero_name")? != after.get("hero_name")?
-        || after.get("item_registrations")?.as_u64()?
-            != before.get("item_registrations")?.as_u64()?.checked_add(1)?
+        || !registration_matches(before, after)
     {
         return None;
     }
@@ -137,6 +159,31 @@ mod tests {
         assert_eq!(text.lines().count(), 2);
         assert!(text.contains("Dreamcatcher  90 shards"));
         assert!(text.contains("Ace of Spades Card  122 shards"));
+    }
+
+    #[test]
+    fn returned_form_can_use_verified_scene_spend_and_a_single_mirror_grant() {
+        let mut start = mirror();
+        let mut end = grant(&start, "Gain_Armor_From_Talents_Rarity", 618.5);
+        for row in [&mut start, &mut end] {
+            row.as_object_mut().unwrap().remove("item_registrations");
+            row["hero_name"] = json!("Sun Wukong");
+            row["scene_shards"] = row["shards"].clone();
+            row["wukong_form"] = json!(false);
+            row["hero_count"] = json!(1);
+            row["game_session_size"] = json!(1);
+        }
+        assert!(history(&[start.clone(), end.clone()]).contains("Dragon Hide"));
+        for (k, v) in [
+            ("scene_shards", json!(600)),
+            ("game_session_size", json!(2)),
+            ("grant_8_screen_serial", json!(889)),
+            ("wukong_form", json!(true)),
+        ] {
+            let mut bad = end.clone();
+            bad[k] = v;
+            assert!(history(&[start.clone(), bad]).is_empty(), "{k}");
+        }
     }
 
     #[test]
