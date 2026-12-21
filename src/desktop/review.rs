@@ -761,7 +761,10 @@ impl Progress {
         self.timer.record(self.end - run.offset, &row);
         if !row.contains_key("item_stacks") {
             self.player.reconcile(&mut row);
-        } else if hero(&row) == "Sun Wukong" {
+        } else if hero(&row) == "Sun Wukong"
+            || (text(&row, "grant_history") == "resumed"
+                && row.get("chapter") == row.get("resume_chapter"))
+        {
             // Validate future carry-over independently of recorded stacks.
             self.player.reconcile(&mut row.clone());
         }
@@ -1185,6 +1188,27 @@ mod tests {
         assert_eq!(frame.party[0]["crit_damage"], 0.35);
         assert_eq!(frame.party[1]["crit_chance"], 0.1);
         assert!(!run.last().contains_key("crit_chance"));
+    }
+
+    #[test]
+    fn replay_uses_recorded_inventory_to_witness_a_reload_without_repeating_pickups() {
+        let saved = json!({"hero_name":"Geppetto","combat_run":2,"chapter":1,"level":7,
+            "hero_count":1,"game_session_size":1,"grant_history":"resumed","grant_observer":true,
+            "checkpoint_items":{"Damage_Attack":1},"resume_chapter":1,"resume_level":5,
+            "resume_shards":80,"grant_unresolved":0,"grant_totals":"Damage_Attack=1",
+            "item_registrations":1,"item_registrations_flagged":1,"item_registrations_unknown":0,
+            "inventory_status":"reconciled","item_stacks":{"Damage_Attack":2}});
+        let mut next = saved.clone();
+        next.as_object_mut().unwrap().remove("item_stacks");
+        next["inventory_status"] = "registration_mismatch".into();
+        next["chapter"] = 2.into();
+        next["item_registrations"] = 3.into();
+        next["item_registrations_flagged"] = 3.into();
+        next["inventory_probe_status"] = "sampled".into();
+        next["inventory_probe"] = "Damage_Attack=2".into();
+        let run = timed(&[(0, saved), (1000, next)]);
+        assert_eq!(run.last()["item_stacks"]["Damage_Attack"], 2);
+        assert!(run.marks.iter().all(|m| m.ms == 0 || m.kind != Kind::Item));
     }
 
     #[test]

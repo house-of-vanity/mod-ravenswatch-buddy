@@ -74,7 +74,7 @@ impl Reload {
         if resumed.checked_add(1)? != chapter
             || row.get("inventory_status")? != "registration_mismatch"
             || keys.iter().any(|k| row.get(*k) != anchor.identity.get(*k))
-            || (anchor.offset.is_none() && anchor.grants != totals)
+            || (!anchor.confirmed && anchor.grants != totals)
         {
             return None;
         }
