@@ -2,7 +2,7 @@ mod checkpoint;
 pub(crate) mod probe;
 pub use checkpoint::Checkpoint;
 #[cfg(test)]
-pub(crate) use checkpoint::tests::profile as test_profile;
+pub(crate) use checkpoint::tests::{chapter_profile, profile as test_profile};
 
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};

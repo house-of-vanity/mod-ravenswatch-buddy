@@ -125,7 +125,7 @@ impl Checkpoint {
         let (mode, fields) = definition(record(buf, "GameModeDefault")?)?;
         let chapter = word(fields.get(4..)?)?;
         if mode != "GameModes\\All_Chapters.gamemodedefaultdef.ot"
-            || !(1..=2).contains(&chapter)
+            || !(1..=3).contains(&chapter)
             || word(fields.get(8..)?)? != 0xaabb2222
         {
             return None;
@@ -193,11 +193,50 @@ impl Checkpoint {
         row.insert("resume_shards".into(), self.shards.into());
     }
 
+    // The epilogue can briefly report level 32. The collector freezes
+    // the opening value in resume_level for the entire encounter.
+    fn reconcile_level(&self, row: &mut Row) {
+        if self.chapter != 3
+            || row.get("chapter").and_then(Value::as_u64) != Some(3)
+            || row.get("resume_level").and_then(Value::as_u64) != Some(32)
+            || self.level >= 32
+            || !self.matches_identity(row)
+        {
+            return;
+        }
+        let level = row.get("level").and_then(Value::as_u64);
+        if level == Some(32) {
+            // Hero binding can lag the opening sample. Verify the combat
+            // counter against saved damage plus hits in this chapter.
+            let Some(saved) = self.damage.as_ref().and_then(|d| d.get("total")?.as_f64()) else {
+                return;
+            };
+            let expected = saved + crate::combat::damage_totals(row).observed;
+            if saved <= 0.
+                || !row
+                    .get("damage")
+                    .and_then(Value::as_f64)
+                    .and_then(|n| crate::combat::game_total(n, expected))
+                    .is_some_and(|total| (total - expected).abs() <= 1.0_f64.max(expected * 0.0001))
+            {
+                return;
+            }
+            row.insert("level".into(), self.level.into());
+        } else if level != Some(self.level.into()) || !row.contains_key("hero_name") {
+            return;
+        }
+        row.insert("resume_level".into(), self.level.into());
+    }
+
     pub(crate) fn matches_resume(&self, row: &Row) -> bool {
+        self.matches_identity(row)
+            && row.get("resume_level").and_then(Value::as_u64) == Some(self.level.into())
+    }
+
+    fn matches_identity(&self, row: &Row) -> bool {
         !crate::coach::party(row)
             && row.get("grant_history").and_then(Value::as_str) == Some("resumed")
             && row.get("resume_chapter").and_then(Value::as_u64) == Some(self.chapter.into())
-            && row.get("resume_level").and_then(Value::as_u64) == Some(self.level.into())
             && self.matches_shards(row.get("resume_shards"))
             && row
                 .get("hero_name")
@@ -205,6 +244,7 @@ impl Checkpoint {
     }
 
     pub fn attach(&self, row: &mut Row) -> bool {
+        self.reconcile_level(row);
         let Some(hero) = crate::heroes::identify(row) else {
             return false;
         };
@@ -272,6 +312,10 @@ pub(crate) mod tests {
     }
 
     fn profile_with_shards(shards: f32) -> Vec<u8> {
+        chapter_profile(shards, 1, 5)
+    }
+
+    pub(crate) fn chapter_profile(shards: f32, chapter: u32, level: u32) -> Vec<u8> {
         fn number(b: &mut Vec<u8>, n: u32) {
             b.extend(n.to_le_bytes());
         }
@@ -307,11 +351,11 @@ pub(crate) mod tests {
         string(&mut b, "Definitions");
         string(&mut b, "GameModes\\All_Chapters.gamemodedefaultdef.ot");
         number(&mut b, 123);
-        number(&mut b, 1);
+        number(&mut b, chapter);
         number(&mut b, end);
         begin(&mut b, 5);
         b.extend([0; 17]);
-        number(&mut b, 5);
+        number(&mut b, level);
         number(&mut b, 0);
         number(&mut b, end);
         number(&mut b, 1);
@@ -357,6 +401,40 @@ pub(crate) mod tests {
         .as_object()
         .unwrap()
         .clone()
+    }
+
+    #[test]
+    fn epilogue_corrects_only_matching_resume_samples() {
+        assert!(Checkpoint::parse(&chapter_profile(166., 4, 12)).is_none());
+        let mut cp = Checkpoint::parse(&chapter_profile(166., 3, 12)).unwrap();
+        cp.damage = Some(json!({"total":485725.125}));
+        let mut opening = json!({"level":32,"chapter":3,"resume_level":32,"resume_chapter":3,
+            "grant_history":"resumed","resume_shards":166,"damage":1223502756})
+        .as_object()
+        .unwrap()
+        .clone();
+        for (key, value) in [
+            ("damage", json!(486000)),
+            ("reported_players", json!(2)),
+            ("hero_name", json!("Aladdin")),
+            ("resume_shards", json!(165)),
+            ("chapter", json!(2)),
+        ] {
+            let mut other = opening.clone();
+            other.insert(key.into(), value);
+            assert!(!cp.attach(&mut other));
+            assert_eq!(other["level"], 32);
+            assert_eq!(other["resume_level"], 32);
+        }
+        let mut later = opening.clone();
+        assert!(!cp.attach(&mut opening));
+        assert!(cp.matches_resume(&opening));
+        assert_eq!(opening["level"], 12);
+        later.insert("hero_name".into(), json!("The Snow Queen"));
+        later.insert("level".into(), json!(12));
+        assert!(cp.attach(&mut later));
+        assert_eq!(later["resume_level"], 12);
+        assert_eq!(later["checkpoint_damage"]["total"], 485725.125);
     }
 
     #[test]

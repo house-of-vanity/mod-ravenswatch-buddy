@@ -20,7 +20,7 @@ pub fn follows(previous_id: &str, previous: &Row, next: &Row) -> bool {
             .and_then(|v| v.as_str())
             .is_none_or(str::is_empty)
         || previous.get("hero_name") != next.get("hero_name")
-        || !matches!((n(previous,"chapter"), n(next,"resume_chapter")), (Some(a),Some(b)) if a < 2 && b == a+1)
+        || !matches!((n(previous,"chapter"), n(next,"resume_chapter")), (Some(a),Some(b)) if a < 3 && b == a+1)
         || next.get("chapter") != next.get("resume_chapter")
         || previous.get("level").is_none()
         || previous.get("level") != next.get("resume_level")
