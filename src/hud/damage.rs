@@ -186,6 +186,7 @@ impl EndScreen {
                     last.insert(key, amount.clone());
                 }
             }
+            combat::confirm_result(&mut last, &row);
             panel.damage = Breakdown::build(&last, true, verified);
         } else if self
             .last
@@ -476,6 +477,26 @@ mod tests {
                 .is_none()
         );
         assert!(hud.last.is_none());
+    }
+
+    #[test]
+    fn matching_score_restores_checkpoint_when_actor_damage_is_stale() {
+        let fresh = |v: serde_json::Value| Snapshot::Fresh(v.as_object().unwrap().clone());
+        let mut hud = EndScreen::default();
+        hud.panel(fresh(json!({"combat_run":2,"chapter":2,"grant_history":"resumed",
+            "checkpoint_damage":{"total":37550.17,"power":37550.17},"enemy_damage_attack":404171.31})));
+        for (total, players, expected) in [
+            (441722, 1, 441722),
+            (441722, 2, 404171),
+            (440000, 1, 404171),
+        ] {
+            let p = hud
+                .panel(fresh(json!({"buddy_status":"victory","final_run":2,
+                "chapter_report_damage_dealt":total,"reported_players":players,
+                "final_damage_attack":404171.31})))
+                .unwrap();
+            assert_eq!(p.damage.unwrap().total, expected);
+        }
     }
 
     #[test]
