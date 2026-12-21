@@ -269,7 +269,7 @@ impl Renderer {
         let mut img = self.frame(panel, width, bottom - top);
 
         self.heading()
-            .centered(&mut img, (width / 2, top + 18), 13., GOLD, label);
+            .centered(&mut img, (width / 2, top + 18), 13., wording.accent, label);
         let gap = (self.heading().measure(label, 13.) / 2.).ceil() as u32 + 12;
         for x in self.px(INSET)..self.px((width / 2).saturating_sub(gap)) {
             let opposite = img.width() - x - 1;
