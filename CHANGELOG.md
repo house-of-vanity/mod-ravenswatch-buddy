@@ -27,6 +27,7 @@
 - **Desktop** — Keep checkpoint items in the build without listing them as fresh pickups when a resumed chapter loads. Extra copies picked up during loading still appear in the Chronicle.
 - **Desktop + In-game** — Keep a verified solo Wukong inventory owner when the hero name briefly disappears. Treat missing counters during Transfiguration as unavailable instead of assuming zero.
 - **Desktop + In-game** — Recover solo item stacks after advancing from a resumed chapter when the inventory sample confirms every checkpoint and pickup count.
+- **Desktop** — Show talents in pick order across upgrades and resumes. Recover confirmed picks from older Wukong recordings after a stuck transformation and fill missing inventory at chapter load when independent counts agree, without logging carried items as new pickups.
 - **Desktop** — Run History accounts for damage cards traded to Dodger when both the stack and ability bonus drop. A stale checkpoint no longer adds the traded card back to a linked run.
 - **Desktop + In-game** — Recognize epilogue checkpoints and keep the House of Nightmares in the same run when the game briefly reports level 32. Preserve the final result, hero icons and verified full-run damage when the menu appears before the score screen.
 - **Desktop** — Use the saved game clock to remove excess loading time between chapters in resumed runs.

@@ -7,6 +7,7 @@ pub(super) struct Pickups {
     grant_serial: u64,
     totals: String,
     anchored: bool,
+    reload_checked: Option<u64>,
     removed: bool,
     menu: Option<Trade>,
     dodger: Option<CardTrade>,
@@ -78,6 +79,62 @@ impl Pickups {
         self.counts.clear();
         self.screens.clear();
         self.sold.clear();
+    }
+
+    // A resumed chapter may have lost callbacks before a map change. Only
+    // bridge the opening snapshot when the independent registration surplus
+    // accounts for every copy and no previously observed item disappears.
+    fn reload(&mut self, row: &Row) -> Option<BTreeMap<String, u64>> {
+        let chapter = num(row, "chapter")?;
+        if self.reload_checked == Some(chapter)
+            || num(row, "resume_chapter")?.checked_add(1)? != chapter
+            || num(row, "play_ms")? != 0
+            || text(row, "grant_history") != "resumed"
+            || text(row, "game_build") != "verified"
+            || row.get("grant_observer")? != true
+            || num(row, "grant_unresolved")? != 0
+            || num(row, "item_registrations_unknown")? != 0
+            || row.contains_key("transformed_hero")
+            || row.contains_key("hero_binding_lost")
+            || row.contains_key("item_stacks")
+            || !self.sold.is_empty()
+        {
+            return None;
+        }
+        let registrations = num(row, "item_registrations")?;
+        if num(row, "item_registrations_flagged")? != registrations {
+            return None;
+        }
+        use crate::inventory::probe::{self, Probe};
+        let Probe::Sample(entries) = probe::read(row)? else {
+            return None;
+        };
+        self.reload_checked = Some(chapter);
+        let mut counts = BTreeMap::new();
+        for (id, value) in entries {
+            let count = u64::from(value?);
+            let item = items::catalog_item(id)?;
+            if !(1..=99).contains(&count)
+                || item.rarity == "Powerups"
+                || (count > 1 && matches!(item.rarity.as_str(), "Legendary" | "Cursed"))
+                || id == "Destroy_Legendary_To_Damage"
+            {
+                return None;
+            }
+            counts.insert(id.to_owned(), count);
+        }
+        if counts.len() < 2
+            || !counts.values().any(|&v| v > 1)
+            || registrations.checked_sub(num(row, "grant_calls")?)? != counts.values().sum::<u64>()
+            || self.counts.is_empty()
+            || self
+                .counts
+                .iter()
+                .any(|(id, n)| counts.get(id).is_none_or(|v| v < n))
+        {
+            return None;
+        }
+        Some(counts)
     }
 
     pub fn update(&mut self, row: &mut Row) {
@@ -156,6 +213,11 @@ impl Pickups {
                 *current = (*current).max(count);
             }
             totals.clone_into(&mut self.totals);
+        }
+        if let Some(counts) = self.reload(row) {
+            self.counts = counts;
+            self.anchored = true;
+            row.insert("review_reload".into(), true.into());
         }
         if !self.counts.is_empty() {
             let shown: Row = self

@@ -51,7 +51,17 @@ impl Build {
                 }
             }
         } else if !lost {
-            if !row.contains_key("hero_name") || !row.contains_key("hp") {
+            if !row.contains_key("hero_name") {
+                return;
+            }
+            if !row.contains_key("hp") {
+                // A missing health mirror does not change established slot order.
+                if hero(&self.known) == hero(row)
+                    && num(row, "combat_run")
+                        .is_some_and(|id| Some(id) == num(&self.known, "combat_run"))
+                {
+                    self.sort(row);
+                }
                 return;
             }
             self.known.clear();
@@ -147,6 +157,10 @@ impl Build {
             }
         }
         self.order.extend(added);
+        self.sort(row);
+    }
+
+    fn sort(&self, row: &mut Row) {
         reorder(row, |name| {
             self.order
                 .iter()
