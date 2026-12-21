@@ -388,6 +388,7 @@ pub fn display(row: &Row, id: &str) -> Option<&'static str> {
 pub(crate) struct Player {
     party_run: Option<u64>,
     forms: transfiguration::Transfiguration,
+    reload: crate::grants::Reload,
     solo: solo::Solo,
 }
 
@@ -397,12 +398,16 @@ impl Player {
         if row.contains_key("hero_controllers") {
             annotate(row);
         }
+        if row.contains_key("buddy_status") {
+            self.reload = Default::default();
+        }
         self.forms.observe(row);
         self.solo.observe(row);
     }
 
     pub fn reconcile(&mut self, row: &mut Row) {
         self.forms.reconcile(row);
+        self.reload.observe(row);
     }
 
     pub fn gap(&mut self, snapshot: &crate::Snapshot) {

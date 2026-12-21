@@ -1,4 +1,6 @@
+mod reload;
 use crate::{coach::Row, items::catalog_item};
+pub(crate) use reload::Reload;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -135,6 +137,10 @@ pub fn annotate(row: &mut Row) {
         }
         _ => "partial",
     };
+    publish(row, status, &stacks);
+}
+
+fn publish(row: &mut Row, status: &str, stacks: &BTreeMap<&str, u32>) {
     row.insert("inventory_status".into(), json!(status));
     if status == "reconciled" {
         row.insert(
