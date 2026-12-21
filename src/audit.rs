@@ -1,4 +1,4 @@
-use crate::{Result, Snapshot, coach::Row, events, items};
+use crate::{Result, Snapshot, coach::Row, items, player_events};
 use std::io::{BufRead, Write};
 
 #[derive(Default)]
@@ -156,7 +156,7 @@ impl Menu {
 pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut last = 0;
     let mut menu: Option<Menu> = None;
-    for event in events(input) {
+    for event in player_events(input) {
         let Snapshot::Fresh(row) = event?.snapshot else {
             if let Some(mut m) = menu.take() {
                 m.gap = true;
@@ -184,6 +184,11 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 }
             }
             last = serial;
+            // The collector stamps the open screen on events without buyer IDs.
+            if crate::coach::party(&row) {
+                menu = None;
+                continue;
+            }
             let class = text("class");
             let kind = choice.event;
             if kind == "ui:open" && matches!(class, Some("SelectionMenu" | "SandmanMenu")) {

@@ -31,6 +31,75 @@ fn live_registrations(row: &Row, distinct: usize) -> Option<u64> {
     calls.checked_sub(extra)
 }
 
+// Cumulative grants are evidence, not proof of current ownership.
+pub(crate) struct Grants {
+    pub stacks: BTreeMap<&'static str, u32>,
+    total: u64,
+    distinct: usize,
+}
+
+pub(crate) fn parse(row: &Row) -> Result<Grants, &'static str> {
+    if row.get("catalog_miss") == Some(&Value::Bool(true)) {
+        return Err(UNKNOWN_CATALOG_ITEM);
+    }
+    let raw = row
+        .get("grant_totals")
+        .and_then(Value::as_str)
+        .ok_or("invalid")?;
+    let mut total = 0u64;
+    let mut stacks = BTreeMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for pair in raw.split('|').filter(|_| !raw.is_empty()) {
+        let (id, count) = pair.split_once('=').ok_or("invalid")?;
+        let count = count.parse::<u32>().map_err(|_| "invalid")?;
+        if id.is_empty() || count == 0 || !seen.insert(id) {
+            return Err("invalid");
+        }
+        let item = catalog_item(id).ok_or(UNKNOWN_CATALOG_ITEM)?;
+        total += u64::from(count);
+        if count > 1 && matches!(item.rarity.as_str(), "Legendary" | "Cursed") {
+            return Err("invalid");
+        }
+        if item.rarity != "Powerups" {
+            stacks.insert(item.id.as_str(), count);
+        }
+    }
+    if row.get("grant_history").and_then(Value::as_str) == Some("resumed") {
+        // Only a solo checkpoint can supply the starting inventory.
+        if crate::coach::party(row) {
+            return Err("partial");
+        }
+        let saved = row
+            .get("checkpoint_items")
+            .and_then(Value::as_object)
+            .filter(|m| !m.is_empty())
+            .ok_or("partial")?;
+        for (id, value) in saved {
+            let count = value
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or("invalid")?;
+            if id.is_empty() || count == 0 {
+                return Err("invalid");
+            }
+            let item = catalog_item(id).ok_or(UNKNOWN_CATALOG_ITEM)?;
+            let current = stacks.entry(item.id.as_str()).or_default();
+            let combined = current.checked_add(count).ok_or("invalid")?;
+            if item.rarity == "Powerups"
+                || combined > 1 && matches!(item.rarity.as_str(), "Legendary" | "Cursed")
+            {
+                return Err("invalid");
+            }
+            *current = combined;
+        }
+    }
+    Ok(Grants {
+        stacks,
+        total,
+        distinct: seen.len(),
+    })
+}
+
 // Each frame contains cumulative counts, so replay and HUD sampling rates can differ.
 pub fn annotate(row: &mut Row) {
     if !row.contains_key("grant_totals") {
@@ -38,79 +107,25 @@ pub fn annotate(row: &mut Row) {
     }
     row.remove("active_items");
     row.remove("item_stacks");
-    if row.get("catalog_miss") == Some(&Value::Bool(true)) {
-        row.insert("inventory_status".into(), json!(UNKNOWN_CATALOG_ITEM));
-        return;
-    }
-    row.insert("inventory_status".into(), json!("invalid"));
-    let Some(raw) = row.get("grant_totals").and_then(Value::as_str) else {
-        return;
+    let Grants {
+        stacks,
+        total,
+        distinct,
+    } = match parse(row) {
+        Ok(grants) => grants,
+        Err(status) => {
+            row.insert("inventory_status".into(), status.into());
+            return;
+        }
     };
-    let mut total = 0u64;
-    let mut stacks = BTreeMap::new();
-    let mut seen = std::collections::HashSet::new();
-    for pair in raw.split('|').filter(|_| !raw.is_empty()) {
-        let Some((id, count)) = pair.split_once('=') else {
-            return;
-        };
-        let Ok(count) = count.parse::<u32>() else {
-            return;
-        };
-        if id.is_empty() || count == 0 || !seen.insert(id) {
-            return;
-        }
-        let Some(item) = catalog_item(id) else {
-            row.insert("inventory_status".into(), json!(UNKNOWN_CATALOG_ITEM));
-            return;
-        };
-        total += u64::from(count);
-        if count > 1 && matches!(item.rarity.as_str(), "Legendary" | "Cursed") {
-            return;
-        }
-        if item.rarity != "Powerups" {
-            stacks.insert(item.id.as_str(), count);
-        }
-    }
     let history = row.get("grant_history").and_then(Value::as_str);
-    if history == Some("resumed") {
-        let Some(saved) = row
-            .get("checkpoint_items")
-            .and_then(Value::as_object)
-            .filter(|m| !m.is_empty())
-        else {
-            row.insert("inventory_status".into(), json!("partial"));
-            return;
-        };
-        for (id, value) in saved {
-            let Some(count) = value.as_u64().and_then(|n| u32::try_from(n).ok()) else {
-                return;
-            };
-            if id.is_empty() || count == 0 {
-                return;
-            }
-            let Some(item) = catalog_item(id) else {
-                row.insert("inventory_status".into(), json!(UNKNOWN_CATALOG_ITEM));
-                return;
-            };
-            let current = stacks.entry(item.id.as_str()).or_default();
-            let Some(combined) = current.checked_add(count) else {
-                return;
-            };
-            if item.rarity == "Powerups"
-                || combined > 1 && matches!(item.rarity.as_str(), "Legendary" | "Cursed")
-            {
-                return;
-            }
-            *current = combined;
-        }
-    }
     let status = match history {
         Some("removal") => "removal",
         Some("unresolved") => "unresolved",
         Some("first_chapter" | "resumed")
             if row.get("grant_observer") == Some(&Value::Bool(true)) =>
         {
-            if live_registrations(row, seen.len()) != Some(total) {
+            if live_registrations(row, distinct) != Some(total) {
                 "registration_mismatch"
             } else if stacks.contains_key("Destroy_Legendary_To_Damage") {
                 "destruction"

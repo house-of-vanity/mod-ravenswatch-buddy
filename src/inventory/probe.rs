@@ -78,11 +78,7 @@ impl Probe {
             Self::State(s) => return s,
             Self::Sample(v) => v,
         };
-        let Some(stacks) = row.get("item_stacks").and_then(Value::as_object) else {
-            return "no_reference";
-        };
-        if row.get("inventory_status").and_then(Value::as_str) != Some("reconciled")
-            || row.contains_key("hero_binding_lost")
+        if row.contains_key("hero_binding_lost")
             || row.contains_key("transformed_hero")
             || row.contains_key("hero_unresolved")
             || crate::coach::party(row)
@@ -91,6 +87,32 @@ impl Probe {
         {
             return "no_reference";
         }
+        let status = row.get("inventory_status").and_then(Value::as_str);
+        // A resumed chapter can re-register components without issuing grants.
+        // Compare both observations without promoting either to verified inventory.
+        if status == Some("registration_mismatch")
+            && row.get("grant_history").and_then(Value::as_str) == Some("resumed")
+            && let Ok(grants) = crate::grants::parse(row)
+            && !values.is_empty()
+            && values.values().all(Option::is_some)
+        {
+            return if values.len() == grants.stacks.len()
+                && values
+                    .iter()
+                    .all(|(id, v)| grants.stacks.get(id).copied() == v.map(u32::from))
+            {
+                "matches_resumed_grants"
+            } else {
+                "differs_from_resumed_grants"
+            };
+        }
+        let Some(stacks) = row
+            .get("item_stacks")
+            .and_then(Value::as_object)
+            .filter(|_| status == Some("reconciled"))
+        else {
+            return "no_reference";
+        };
         if stacks.len() != values.len() || values.keys().any(|&id| !stacks.contains_key(id)) {
             return "different_objects";
         }

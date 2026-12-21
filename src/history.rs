@@ -92,6 +92,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             idol = None;
             continue;
         };
+        let multiplayer = crate::coach::party(&row);
         let sec = event.elapsed_ms / 1000;
         let stamp = format!("{:02}:{:02}", sec / 60, sec % 60);
         let current = row
@@ -207,14 +208,14 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 }
                 continue;
             }
-            if kind == "gameplay:USE_BLOOD_FOUNTAIN" {
+            if !multiplayer && kind == "gameplay:USE_BLOOD_FOUNTAIN" {
                 // Recording omits identical samples. Start the window at activation.
                 idol = last_vitals.map(|v| Vitals {
                     ms: event.elapsed_ms,
                     ..v
                 });
             }
-            let name = if matches!(action, "Talent" | "Sandman") {
+            let name = if !multiplayer && matches!(action, "Talent" | "Sandman") {
                 crate::heroes::display(&row, id).unwrap_or_else(|| crate::items::name(id))
             } else {
                 crate::items::name(id)
@@ -261,7 +262,22 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                     .to_lowercase(),
                 _ => name.to_owned(),
             };
-            write!(out, "{stamp}  {action}  {label}")?;
+            let scope = if multiplayer
+                && matches!(
+                    action,
+                    "Talent"
+                        | "Sandman"
+                        | "Reward"
+                        | "Camp"
+                        | "Corpse"
+                        | "Sacrificial Idol"
+                        | "Effect"
+                ) {
+                "Party · "
+            } else {
+                ""
+            };
+            write!(out, "{stamp}  {scope}{action}  {label}")?;
             if action == "Activity"
                 && kind == "event_end"
                 && string("status") == Some("success")
@@ -279,7 +295,8 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
             } else if let Some(q) = string(quality) {
                 write!(out, "  ({q})")?
             }
-            if matches!(action, "Corpse" | "Camp")
+            if !multiplayer
+                && matches!(action, "Corpse" | "Camp")
                 && let Some((menu, old)) = before
                 && field("screen_serial").and_then(Value::as_u64) == Some(menu)
                 && let Some(new) = power
