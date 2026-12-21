@@ -123,6 +123,7 @@ hit{kind="dealt", is_local=true, damage_kind="power", amount=5, killed=true, is_
 handlers["run:end"]()
 result = {}
 combat.result(result)
+assert(result.final_party_epoch == 0 and result.final_party_1_epoch == 0)
 assert(result.final_enemy_kills_power == 1 and result.final_dealt_power == 9)
 assert(result.final_damage_taken == 25 and result.final_party_1_enemy_damage_power == 6 and result.final_party_1_enemy_kills==1)
 handlers["run:start"]()
@@ -148,5 +149,6 @@ hit{kind="dealt", is_local=true, damage_kind="dash", amount=8, is_enemy=true}
 handlers["gameplay:MAP_GENERATION_DONE"]()
 ally(2, 7)
 row = sample()
+assert(row.party_epoch == 1 and row.party_1_epoch == 1)
 assert(row.party_1_slot == 2 and row.party_1_enemy_damage_dash == 7)
 assert(not row.party_2_slot and row.enemy_damage_dash == 8)

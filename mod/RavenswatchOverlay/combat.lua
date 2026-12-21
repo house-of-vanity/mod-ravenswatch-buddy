@@ -98,7 +98,7 @@ if ok and enabled then
         final = nil
         run, epoch = run + 1, 0
         window, next_hit, peers = {}, 1, {}
-        counters = {combat_run=run}
+        counters = {combat_run=run, party_epoch=epoch}
     end)
     -- SDK slots can change owners when controllers respawn on a new map.
     R.on("gameplay:MAP_GENERATION_DONE", function()
@@ -107,6 +107,7 @@ if ok and enabled then
             if key:match("^party_") then counters[key] = nil end
         end
         peers, epoch = {}, epoch + 1
+        counters.party_epoch = epoch
     end)
     R.on("run:end", function()
         final = counters or final
