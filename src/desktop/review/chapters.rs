@@ -7,15 +7,46 @@ impl Run {
         self.parts.iter().any(|id| settings.favorites.contains(id))
     }
 
+    // The chapter clock resets during loading. Only shorten gaps that end
+    // at a chapter boundary, and only if they explain the entire difference.
+    fn trim_loads(&mut self, mut excess: u64) {
+        let mut cuts = Vec::new();
+        for mark in self.marks.iter().rev().filter(|m| m.kind == Kind::Chapter) {
+            let i = self.frames.partition_point(|f| f.ms < mark.ms);
+            if i == 0 || !self.frames[i - 1].gap {
+                continue;
+            }
+            let cut = excess.min(mark.ms - self.frames[i - 1].ms - 1);
+            cuts.push((mark.ms, cut));
+            excess -= cut;
+            if excess == 0 {
+                break;
+            }
+        }
+        if excess != 0 {
+            return;
+        }
+        for (at, cut) in cuts {
+            for frame in self.frames.iter_mut().rev().take_while(|f| f.ms >= at) {
+                frame.ms -= cut;
+            }
+            for mark in self.marks.iter_mut().rev().take_while(|m| m.ms >= at) {
+                mark.ms -= cut;
+            }
+        }
+    }
+
     pub(super) fn append(&mut self, next: &Run, saves: &[Arc<Run>]) {
         let mut offset = self.end().saturating_add(1);
         // Only a recording starting in Dark Hills shares the save's time origin.
         if num(&self.frames[0].party[0], "chapter") == Some(0)
             && let Some(ms) = resume_time(next, saves)
-            && ms >= offset
             && ms <= self.wall_ms
         {
-            offset = ms;
+            if ms < offset && self.timing == Timing::Estimated {
+                self.trim_loads(offset - ms);
+            }
+            offset = ms.max(self.end().saturating_add(1));
         }
         let inventory = stacks(self.last());
         let prior = talents(self.last());
@@ -200,6 +231,56 @@ mod tests {
             stars.favorites.insert(second);
             assert!(run.favorite(&stars));
             assert!(Arc::ptr_eq(run, &index.scan(root).unwrap()[0]));
+        }
+    }
+
+    #[test]
+    fn saved_clock_can_remove_loading_time_but_never_combat() {
+        let tmp = library::tests::Temp::new();
+        let path = tmp.0.join("loads.jsonl");
+        let samples = [
+            (0, Some((0, 0))),
+            (1000, Some((0, 1000))),
+            (1200, None),
+            (6200, Some((1, 0))),
+            (7200, Some((1, 1000))),
+            (7400, None),
+            (12400, Some((2, 0))),
+            (13400, Some((2, 1000))),
+        ];
+        let body = samples.into_iter().map(|(ms,sample)| {
+            let snapshot = match sample {
+                Some((chapter,play)) => json!({"status":"fresh","data":{"level":12,"chapter":chapter,"play_ms":play}}),
+                None => json!({"status":"inactive"}),
+            };
+            json!({"version":1,"elapsed_ms":ms,"snapshot":snapshot}).to_string()
+        }).collect::<Vec<_>>().join("\n");
+        std::fs::write(&path, body).unwrap();
+        let first = load(&path, SystemTime::now()).unwrap().remove(0);
+        assert_eq!(first.timing, Timing::Estimated);
+        assert_eq!(first.end(), 13400);
+        for (clock, expected) in [(4401, 4401), (3000, 13401)] {
+            let id = segment(&tmp.0, 3, None, "victory");
+            let mut last = load(&tmp.0.join(format!("{id}.jsonl")), SystemTime::now())
+                .unwrap()
+                .remove(0);
+            Arc::make_mut(&mut Arc::make_mut(&mut last).frames[0].party)[0]
+                .insert("checkpoint_play_ms".into(), json!(clock));
+            let mut run = (*first).clone();
+            run.append(&last, &[]);
+            assert_eq!(run.frames[8].ms, expected);
+            assert_eq!(
+                run.marks
+                    .iter()
+                    .rfind(|m| m.kind == Kind::Chapter)
+                    .unwrap()
+                    .ms,
+                expected
+            );
+            assert!(run.frames.windows(2).all(|pair| pair[0].ms < pair[1].ms));
+            for i in [0, 3, 6] {
+                assert_eq!(run.frames[i + 1].ms - run.frames[i].ms, 1000);
+            }
         }
     }
 

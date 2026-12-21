@@ -133,7 +133,7 @@ fn adjacent(prev: &Run, next: &Run) -> bool {
         && (parent.is_empty() || continuity::id(&prev.file) == Some(parent))
         && text(first, "grant_history") == "resumed"
         && num(first, "resume_chapter") == num(first, "chapter")
-        && matches!((num(last, "chapter"), num(first, "chapter")), (Some(a), Some(b)) if a < 2 && b == a + 1)
+        && matches!((num(last, "chapter"), num(first, "chapter")), (Some(a), Some(b)) if a < 3 && b == a + 1)
         && num(last, "level").is_some()
         && num(last, "level") == num(first, "resume_level")
 }
@@ -270,6 +270,32 @@ mod tests {
         )
         .unwrap();
         file
+    }
+
+    #[test]
+    fn epilogue_completes_the_same_run_unless_restored() {
+        for fork in [false, true] {
+            let tmp = Temp::new();
+            write(&tmp.0, 0, "", "a", false);
+            write(&tmp.0, 1, "a", "b", false);
+            write(&tmp.0, 2, "b", "c", false);
+            let last = write(&tmp.0, 3, "c", "", fork);
+            let contents = fs::read_to_string(&last)
+                .unwrap()
+                .replace("\"ready\"", "\"victory\"");
+            fs::write(last, contents).unwrap();
+            for all in [false, true] {
+                let runs = Index::new(all).scan(&tmp.0).unwrap();
+                assert_eq!(runs.len(), if fork { 2 } else { 1 });
+                let win = runs.iter().find(|r| r.result == "Victory").unwrap();
+                assert_eq!(win.parts.len(), if fork { 1 } else { 4 });
+                assert_eq!(win.last()["chapter"], 3);
+                assert_eq!(
+                    win.marks.iter().filter(|m| m.kind == Kind::Result).count(),
+                    1
+                );
+            }
+        }
     }
 
     #[test]

@@ -22,6 +22,8 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Recognize epilogue checkpoints and keep the House of Nightmares in the same run when the game briefly reports level 32. Preserve the final result, hero icons and verified full-run damage when the menu appears before the score screen.
+- **Desktop** — Use the saved game clock to remove excess loading time between chapters in resumed runs.
 - **Desktop + In-game** — Keep co-op safeguards active through temporary disconnects. Reject conflicting teammate identities when matching combat damage or checking partner-only talents.
 - **In-game** — Keep a local reward or talent choice visible when another player interacts at the same time. Refresh Sandman stock without assigning unowned purchases, key use or stat gains to your hero.
 - **Desktop** — Keep stale chest cards hidden when the map covers a reroll in Run History.
