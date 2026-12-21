@@ -88,12 +88,12 @@ impl Build {
                         self.pickups.choice(row, &event, id);
                     }
                 }
-                "event_end"
-                    if field("type") == "refugee"
-                        && field("event_name") == "Refugee_Scenario_Old_Man_2"
-                        && field("status") == "success" =>
-                {
-                    self.pickups.sale(row, event.fields.number("screen_serial"))
+                "event_end" if field("type") == "refugee" && field("status") == "success" => {
+                    self.pickups.trade(
+                        row,
+                        event.fields.number("screen_serial"),
+                        field("event_name"),
+                    )
                 }
                 "gameplay:RESET_SKILLS" => {
                     self.newest.clear();
