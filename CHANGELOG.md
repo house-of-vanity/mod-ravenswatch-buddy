@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- **Desktop** — Run History accounts for damage cards traded to Dodger when both the stack and ability bonus drop. A stale checkpoint no longer adds the traded card back to a linked run.
 - **Desktop + In-game** — Recognize epilogue checkpoints and keep the House of Nightmares in the same run when the game briefly reports level 32. Preserve the final result, hero icons and verified full-run damage when the menu appears before the score screen.
 - **Desktop** — Use the saved game clock to remove excess loading time between chapters in resumed runs.
 - **Desktop + In-game** — Keep co-op safeguards active through temporary disconnects. Reject conflicting teammate identities when matching combat damage or checking partner-only talents.
