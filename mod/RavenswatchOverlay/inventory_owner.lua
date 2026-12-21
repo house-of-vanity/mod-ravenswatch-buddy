@@ -12,6 +12,17 @@ function M.reset()
     last_slot, owner_slot, actor, returned, split = nil, nil, nil, nil, nil
 end
 
+-- While a solo form is removed the hero count can briefly disappear or
+-- include both actors. Suspend attribution until the scene is consistent.
+local function swapping()
+    local cached = R.game and R.game.cached
+    if not wukong or not cached or not R.run.playing() or party.session_size() then return false end
+    local players = cached("game_session_size")
+    return (not players or players == 0 or players == 1) and cached("is_connected_to_session") == 0
+        and cached("current_chapter") == chapter and cached("is_in_loading_screen") == 0
+        and cached("is_in_main_menu") == 0 and (players ~= 1 or cached("hero_count") ~= 1)
+end
+
 local function solo_chapter()
     local cached = R.game and R.game.cached
     if party.size() or not cached or (R.game.keys and not R.game.keys.game_session_size)
@@ -35,6 +46,7 @@ function M.hit(hit)
 end
 
 function M.confirm(controller, transfiguration)
+    if swapping() then return end
     local ch = solo_chapter()
     if ch and controller and controller ~= 0 and R.entity.hero(local_only) == controller then
         -- A missing template cannot establish ownership or revoke a verified
@@ -43,13 +55,14 @@ function M.confirm(controller, transfiguration)
         owner, chapter = controller, ch
         if transfiguration ~= nil then wukong = transfiguration end
         owner_slot, actor, returned, split = last_slot, nil, nil, nil
-    else
+    elseif not (wukong and ch == chapter and controller == owner) then
         M.reset()
     end
 end
 
 function M.current(current)
     if owner then
+        if swapping() then return nil end
         if solo_chapter() ~= chapter then M.reset()
         elseif not current then return owner, checks
         elseif current == owner then
@@ -69,10 +82,12 @@ function M.current(current)
 end
 
 function M.form(controller)
-    if wukong and owner == controller and actor then return not returned end
+    if wukong and owner == controller and actor and not swapping() then return not returned end
 end
 
-function M.selected()
+-- UPDATE_OBJECT_UI follows the swap back even when the SDK keeps the
+-- temporary hero and both forms shared a single damage slot.
+function M.returned()
     if actor then returned = true end
 end
 

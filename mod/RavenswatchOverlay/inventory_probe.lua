@@ -3,7 +3,7 @@ local R = require "rsmm"
 local party = require "party"
 local guard = require "probe_guard"
 local M = {}
-local previous, owner, chapter, sampled_at, status
+local previous, owner, chapter, sampled_at, status, actor
 local local_only = {local_only = true}
 
 local function typed(p, expected)
@@ -55,7 +55,7 @@ local function scan(hero, resource)
     return table.concat(entries, "|")
 end
 
-local function sample(resource)
+local function sample(resource, verified)
     local ready, reason = guard.ready()
     if not ready then return nil, reason end
     local cached = R.game.cached
@@ -63,36 +63,37 @@ local function sample(resource)
         or cached("is_in_main_menu") ~= 0 then return nil, "inactive" end
     if party.size() or cached("hero_count") ~= 1 or cached("game_session_size") ~= 1 then return nil, "session" end
     local ch = cached("current_chapter")
-    local hero = R.entity.hero(local_only)
+    local current = R.entity.hero(local_only)
+    local hero = verified or current
     if not ch or not typed(hero, "oCDtEntityCpntHeroController") then return nil, "owner" end
     R.damage._pflush()
     local ok, raw, problem = pcall(scan, hero, resource)
     R.damage._pflush()
     if not ok then return nil, "unreadable" end
     if not raw then return nil, problem end
-    if R.entity.hero(local_only) ~= hero or cached("current_chapter") ~= ch then
+    if R.entity.hero(local_only) ~= current or cached("current_chapter") ~= ch then
         return nil, "changed"
     end
-    return raw, nil, hero, ch
+    return raw, nil, hero, ch, current
 end
 
 function M.clear()
-    previous, owner, chapter, sampled_at, status = nil, nil, nil, nil, nil
+    previous, owner, chapter, sampled_at, status, actor = nil, nil, nil, nil, nil, nil
 end
 
 -- Only scan from the main-thread timer. A publisher tick is not a second sample.
-function M.refresh(resource)
+function M.refresh(resource, verified)
     local now = os.time()
-    local ok, raw, problem, hero, ch = pcall(sample, resource)
+    local ok, raw, problem, hero, ch, current = pcall(sample, resource, verified)
     if not ok then raw, problem = nil, "unreadable" end
     if not raw then
         M.clear()
         status = problem
         return
     end
-    local stable = raw == previous and owner == hero and chapter == ch
+    local stable = raw == previous and owner == hero and actor == current and chapter == ch
         and now >= sampled_at and now - sampled_at <= 2
-    previous, owner, chapter, sampled_at = raw, hero, ch, now
+    previous, owner, chapter, sampled_at, actor = raw, hero, ch, now, current
     status = stable and "sampled" or "pending"
 end
 
@@ -100,7 +101,7 @@ function M.attach(row)
     if previous then
         local age = os.time() - sampled_at
         local ok, current = pcall(R.entity.hero, local_only)
-        if age < 0 or age > 1 or not ok or current ~= owner or chapter ~= row.chapter
+        if age < 0 or age > 1 or not ok or current ~= actor or chapter ~= row.chapter
             or row.party_run or row.hero_count ~= 1 or row.game_session_size ~= 1 then
             M.clear()
             status = "changed"

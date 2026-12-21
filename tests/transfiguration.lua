@@ -34,8 +34,23 @@ assert(inventory.form(owner)==false and inventory.current(hero)==owner)
 assert(inventory.form(owner)==false)
 attack(2,true)
 assert(inventory.form(owner))
-inventory.selected()
+inventory.returned()
 assert(inventory.form(owner)==false)
+-- One local player, no separate damage slot, transient counts at return.
+scene.is_connected_to_session=0
+for _, count in ipairs({0,2}) do
+    hero=owner
+    inventory.confirm(owner,true)
+    hero=200001
+    assert(inventory.current(hero)==owner and inventory.form(owner))
+    scene.hero_count=count
+    assert(not inventory.matches(owner) and not inventory.matches(hero))
+    inventory.returned()
+    inventory.confirm(hero,false)
+    scene.hero_count=1
+    assert(inventory.matches(owner) and not inventory.matches(hero))
+    assert(inventory.form(owner)==false)
+end
 local known = {[skill]={name="Skill Controller Ultimate Power 2"}}
 assert(probe.refresh(owner,known)[1].tier==4)
 mem[skill+0x78]=hero

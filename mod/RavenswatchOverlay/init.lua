@@ -162,7 +162,9 @@ local function observe(event, fields)
             offers.clear()
             if current then current.checked = nil end
         end
-        if event == "skill_selected" then inventory_owner.selected() end
+        if event == "skill_selected" or event == "gameplay:UPDATE_OBJECT_UI" then
+            inventory_owner.returned()
+        end
         if event:find("SKILL") or event == "skill_selected" or event == "sandman_buy" then
             last_count = nil
         end
@@ -267,6 +269,7 @@ local function refresh_form()
         t.held, t.tier = true, skill.tier
     end
     held, tiers, last_count = next_held, table.concat(levels, " | "), #skills
+    return captured
 end
 
 local function refresh_held()
@@ -327,7 +330,10 @@ end)
 R.schedule.every_main(2, refresh_held)
 R.schedule.every_main(1, function()
     inventory.refresh()
-    inventory_probe.refresh(inventory.resource)
+    -- Only reuse the owner after a fresh double-checked Wukong roster scan.
+    local verified
+    if inventory_owner.form(captured) == false then verified = refresh_form() end
+    inventory_probe.refresh(inventory.resource, verified)
 end)
 local publish_interval = 0.5
 R.schedule.every(publish_interval, function()

@@ -193,3 +193,20 @@ scene.current_chapter, scene.reroll_count = 2, 1
 assert(not collector.rerolls() and not collector.sample().scene_shards)
 current, maximum, shards = 100, 160, 45.25
 assert(collector.sample().shards == 45.25)
+
+-- The SDK may keep Kintaro after the swap back, even for later purchases.
+scene.current_chapter, scene.is_connected_to_session = 2, 0
+scene.current_dream_shards_count, shards, maximum = 1388, 1388, 400
+owner.confirm(current,true)
+assert(collector.sample().shards == 1388)
+current = 301
+assert(collector.sample().scene_shards == 1388)
+scene.game_session_size = 0
+owner.returned()
+assert(not collector.sample())
+scene.game_session_size, scene.current_dream_shards_count = 1, 1238
+register(nil, 100, 4, 1)
+register(nil, 301, 5, 1)
+row = collector.sample()
+assert(owner.form(100) == false and row.scene_shards == 1238 and row.shards == 1238)
+assert(row.item_registrations == 2)
