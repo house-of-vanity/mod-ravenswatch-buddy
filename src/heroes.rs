@@ -156,6 +156,7 @@ impl Hero {
         let k = match (self.name.as_str(), normalized.as_str()) {
             ("Beowulf", "passiveigniteexplosion") => "crimsonfire",
             ("Kintaro", "passiveapperinternaldamage") => "passivedamageperinternaldamage",
+            ("Scarlet", "powerbleed") => "evisceration",
             _ => normalized.as_str(),
         };
         // Numbered controllers use unlock order within each ultimate branch.
@@ -1077,6 +1078,29 @@ mod tests {
             display(row, "SkillControllerPassiveIgniteExplosion"),
             Some("Explosive Fire")
         );
+    }
+
+    #[test]
+    fn scarlet_ranks_and_records_evisceration_under_its_live_controller() {
+        let row = json!({"hero_name":"Scarlet","hero_rank":6,"level":7,
+            "skill_menu":1,"talent_stage":"level_up","offer_count":2,
+            "held_talents":"Skill Controller Primary Wolf Quest | Skill Controller Primary Triggers Special",
+            "offer_1":"Skill Controller Defensive Combo","offer_tier_1":0,
+            "offer_2":"Skill Controller Primary Bleed","offer_tier_2":0});
+        let row = row.as_object().unwrap();
+        let hero = identify(row).unwrap();
+        let ranking = ranked_offers(hero, row).unwrap();
+        let names: Vec<_> = ranking
+            .cards
+            .iter()
+            .map(|(_, t, _)| t.name.as_str())
+            .collect();
+        assert!(names.contains(&"Evisceration") && names.contains(&"Murderous Intent"));
+        assert_eq!(
+            display(row, "SkillControllerPrimaryBleed"),
+            Some("Evisceration")
+        );
+        assert_eq!(display(row, "Evisceration"), Some("Evisceration"));
     }
 
     #[test]
