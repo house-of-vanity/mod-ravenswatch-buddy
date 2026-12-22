@@ -13,43 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(all(windows, feature = "desktop"))]
-static PORTABLE_DATA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-
-#[cfg(all(windows, feature = "desktop"))]
-pub fn init_portable() -> Result<bool> {
-    let exe = std::env::current_exe()?;
-    let Some(data) = portable_folder(exe.parent().ok_or("Missing application folder")?)? else {
-        return Ok(false);
-    };
-    PORTABLE_DATA
-        .set(data)
-        .map_err(|_| "Library already initialized")?;
-    Ok(true)
-}
-
-#[cfg(any(test, all(windows, feature = "desktop")))]
-fn portable_folder(app: &Path) -> Result<Option<PathBuf>> {
-    Ok(app
-        .join("Buddy.portable.txt")
-        .try_exists()?
-        .then(|| app.join("Data")))
-}
-
 pub fn root() -> Result<PathBuf> {
-    #[cfg(all(windows, feature = "desktop"))]
-    if let Some(data) = PORTABLE_DATA.get() {
-        return Ok(data.clone());
-    }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from);
-    #[cfg(windows)]
-    let base = base.or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from));
-    let base = base
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state")))
-        .ok_or("Missing home directory")?;
-    Ok(base.join("ravenswatch-overlay"))
+    Ok(crate::paths::current()?.library())
 }
 
 pub fn reader(path: &Path) -> Result<Box<dyn BufRead>> {
@@ -295,6 +260,7 @@ pub fn capture(state: &Path) -> Result<()> {
 }
 
 pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
+    crate::paths::current()?.prepare()?;
     let root = root()?;
     fs::create_dir_all(root.join("recordings"))?;
     let lock = File::create(root.join("capture.lock"))?;
@@ -528,14 +494,14 @@ pub(crate) mod tests {
         let tmp = Temp::new();
         let app = tmp.0.join("Desktop Buddy");
         fs::create_dir(&app).unwrap();
-        assert_eq!(portable_folder(&app).unwrap(), None);
+        assert_eq!(crate::paths::portable_folder(&app).unwrap(), None);
         fs::write(app.join("Buddy.portable.txt"), []).unwrap();
-        let data = portable_folder(&app).unwrap().unwrap();
+        let data = crate::paths::portable_folder(&app).unwrap().unwrap();
         fs::create_dir(&data).unwrap();
         fs::write(data.join("desktop-source"), "all://").unwrap();
         let moved = tmp.0.join("Другой диск");
         fs::rename(app, &moved).unwrap();
-        let saved = portable_folder(&moved)
+        let saved = crate::paths::portable_folder(&moved)
             .unwrap()
             .unwrap()
             .join("desktop-source");

@@ -32,12 +32,13 @@ impl Watcher {
     pub(in crate::hud) fn start(size: (u16, u16)) -> Option<Self> {
         let path = std::env::var_os("RW_BUDDY_SCREENSHOTS")
             .or_else(|| {
-                let config = std::env::var_os("XDG_CONFIG_HOME")
-                    .map(PathBuf::from)
-                    .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
-                let dir = std::fs::read_to_string(config.join("ravenswatch-buddy/screenshots-dir"))
-                    .ok()?;
-                Some(dir.trim().into())
+                let paths = crate::paths::current().ok()?;
+                paths
+                    .settings()
+                    .ok()?
+                    .overlay
+                    .screenshots_directory
+                    .map(PathBuf::into_os_string)
             })
             .filter(|p| !p.is_empty())?;
         Self::open(path.into(), size)

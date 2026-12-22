@@ -33,8 +33,8 @@ fn discover(root: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
         }
         Ok(())
     };
-    add(root)?;
-    let remote = root.join("remote");
+    add(&root.join("library"))?;
+    let remote = root.join("devices");
     if !remote.is_symlink() && remote.is_dir() {
         for entry in std::fs::read_dir(remote)? {
             let entry = entry?;
@@ -112,7 +112,9 @@ pub(crate) fn run(
 ) -> Result<()> {
     let mut files = BTreeSet::new();
     if inputs.is_empty() {
-        discover(&library::root()?, &mut files)?;
+        let paths = crate::paths::current()?;
+        paths.prepare()?;
+        discover(&paths.data, &mut files)?;
     }
     for path in inputs {
         if path.is_dir() {
@@ -190,19 +192,19 @@ mod tests {
         let data =
             br#"{"version":1,"elapsed_ms":1,"snapshot":{"status":"fresh","data":{"level":1,"hero_count":1,"inventory_probe_status":"pending"}}}"#;
         for dir in [
-            "recordings",
-            "remote/test/recordings",
-            "remote/second/recordings",
+            "library/recordings",
+            "devices/test/recordings",
+            "devices/second/recordings",
         ] {
             std::fs::create_dir_all(tmp.0.join(dir)).unwrap();
         }
-        std::fs::write(tmp.0.join("recordings/game.jsonl"), data).unwrap();
+        std::fs::write(tmp.0.join("library/recordings/game.jsonl"), data).unwrap();
         std::fs::write(
-            tmp.0.join("remote/test/recordings/game.jsonl.zst"),
+            tmp.0.join("devices/test/recordings/game.jsonl.zst"),
             zstd::encode_all(&data[..], 1).unwrap(),
         )
         .unwrap();
-        std::fs::write(tmp.0.join("remote/second/recordings/bad.jsonl"), b"?").unwrap();
+        std::fs::write(tmp.0.join("devices/second/recordings/bad.jsonl"), b"?").unwrap();
         std::fs::write(tmp.0.join("unrelated.jsonl"), b"?").unwrap();
         let mut files = BTreeSet::new();
         discover(&tmp.0, &mut files).unwrap();

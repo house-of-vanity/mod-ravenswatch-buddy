@@ -1,4 +1,4 @@
-use crate::{Result, library};
+use crate::{Result, library, paths::artwork};
 use std::{
     fs,
     io::{self, Read},
@@ -152,24 +152,27 @@ pub struct Servers(pub Vec<String>);
 impl Servers {
     pub fn load() -> Self {
         let mut servers = Self::default();
-        if let Ok(root) = library::root()
-            && let Ok(text) = fs::read_to_string(root.join("desktop-servers"))
-        {
-            for host in text.lines() {
-                servers.add(host);
+        if let Ok(settings) = crate::paths::current().and_then(|p| p.settings()) {
+            for host in settings.desktop.servers.unwrap_or_default() {
+                servers.add(&host);
             }
         }
         servers
     }
 
-    pub fn forget(&mut self, root: &Path, host: &str, active: &Source) -> Result<()> {
+    pub fn forget(
+        &mut self,
+        paths: &crate::paths::Paths,
+        host: &str,
+        active: &Source,
+    ) -> Result<()> {
         if !valid_host(host)
             || !self.0.iter().any(|entry| entry == host)
             || active.host.as_deref() == Some(host)
         {
             return Err("Select another library before forgetting this server".into());
         }
-        let remote = root.join("remote");
+        let remote = paths.devices();
         let dir = remote.join(host);
         if remote.is_symlink() || dir.is_symlink() {
             return Err("Cannot remove a linked cache directory".into());
@@ -202,7 +205,9 @@ impl Servers {
             }
         }
         self.0.retain(|entry| entry != host);
-        library::atomic(&root.join("desktop-servers"), self.0.join("\n").as_bytes())?;
+        let mut settings = paths.settings()?;
+        settings.desktop.servers = Some(self.0.clone());
+        paths.save_settings(&settings)?;
         Ok(())
     }
 
@@ -244,11 +249,15 @@ impl Source {
     }
 
     pub fn new(value: Option<&str>) -> Result<Self> {
-        let local = library::root()?;
+        let paths = crate::paths::current()?;
         let value = value.map(str::trim).unwrap_or_default();
         if value.is_empty() || value == ALL_DEVICES {
             return Ok(Self {
-                root: local,
+                root: if value.is_empty() {
+                    paths.library()
+                } else {
+                    paths.data.clone()
+                },
                 host: None,
                 local: value.is_empty(),
                 all_devices: value == ALL_DEVICES,
@@ -260,13 +269,13 @@ impl Source {
                 return Err("Enter a trusted SSH alias or user@host".into());
             }
             return Ok(Self {
-                root: local.join("remote").join(host),
+                root: paths.devices().join(host),
                 host: Some(host.to_owned()),
                 local: false,
                 all_devices: false,
             });
         }
-        let root = PathBuf::from(value);
+        let root = paths.resolve_import(PathBuf::from(value));
         if !root.is_dir() {
             return Err("Library folder not found".into());
         }
@@ -335,26 +344,15 @@ impl Source {
         })
     }
 
-    pub fn art_ready(&self) -> bool {
-        self.root.join(".art/asset_map.json").is_file()
-            && self.root.join(".art/challenges-v1").is_file()
-    }
-
     pub fn art(&self) -> Result<PathBuf> {
+        use sha2::{Digest, Sha256};
         use std::collections::{BTreeMap, HashSet};
         let host = self.host.as_deref().ok_or("Missing SSH host")?;
-        let root = self.root.join(".art");
-        let map_file = root.join("asset_map.json");
-        if self.art_ready() {
-            return Ok(root);
-        }
+        let root = crate::paths::current()?.artwork();
         let base = format!("game=$(\n{}) && cd \"$game\" && ", crate::steam::DISCOVER);
-        let _lock = lock_cache(&self.root)?;
-        let raw = Self::ssh(
-            host,
-            &format!("{base}cat asset_map.json"),
-            MAX_SSH_METADATA_BYTES,
-        )?;
+        let _lock = lock_cache(&root)?;
+        let mut shared = artwork::index(&root);
+        let marker = root.join("manifest");
         let catalog: HashSet<_> = crate::hud::icons::catalog()
             .into_values()
             .chain([
@@ -362,6 +360,26 @@ impl Source {
                 "HUD/AstralBonus_Frame".into(),
             ])
             .collect();
+        // A matching asset map lets a second device skip the map and every texture.
+        let mut names: Vec<_> = catalog.iter().collect();
+        names.sort_unstable();
+        let fingerprint = blake3::hash(&serde_json::to_vec(&names)?);
+        let mut cmd = format!("{base}cat asset_map.json");
+        if let Ok(saved) = fs::read_to_string(&marker)
+            && let Some((hash, stamp)) = saved.split_once(' ')
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            && stamp == format!("{fingerprint} {}", shared.len())
+            && !shared.is_empty()
+        {
+            cmd = format!(
+                r#"{base}if test "$(sha256sum asset_map.json)" != "{hash}  asset_map.json"; then cat asset_map.json; fi"#
+            );
+        }
+        let raw = Self::ssh(host, &cmd, MAX_SSH_METADATA_BYTES)?;
+        if raw.is_empty() && !shared.is_empty() {
+            return Ok(root);
+        }
         let map: BTreeMap<String, String> = serde_json::from_slice(&raw)?;
         let mut files = BTreeMap::new();
         for (encoded, original) in map {
@@ -371,28 +389,25 @@ impl Source {
                 .strip_prefix("Ui/")
                 .and_then(|v| v.strip_suffix(".png.Texture.dxt"))
                 .is_some_and(|s| catalog.contains(s))
-                && path.starts_with("Jd/")
-                && path.len() < 240
-                && !path.contains("..")
-                && !path.contains(['\'', '\n', '\r'])
+                && artwork::safe(&path)
             {
-                files.insert(path, original);
+                files.entry(original).or_insert(path);
             }
         }
         if files.is_empty() {
             return Err("No compatible game art".into());
         }
-        fs::create_dir_all(&root)?;
-        let cache = root.join("DarkTalesResources/_Cooking");
+        let cache = artwork::textures(&root);
+        fs::create_dir_all(cache.join("Jd"))?;
         let mut remaining = MAX_ART_CACHE_BYTES.saturating_sub(cached_bytes(&cache)?);
         let missing: Vec<_> = files
-            .keys()
-            .filter(|name| !cache.join(name).is_file())
+            .iter()
+            .filter(|(name, _)| !shared.contains_key(&artwork::key(name)))
             .collect();
         for group in missing.chunks(100) {
             let paths = group
                 .iter()
-                .map(|p| format!("'{p}'"))
+                .map(|(_, p)| format!("'{p}'"))
                 .collect::<Vec<_>>()
                 .join(" ");
             let bytes = Self::ssh(
@@ -404,7 +419,7 @@ impl Source {
             )?;
             remaining -= bytes.len() as u64;
             let mut cursor = bytes.as_slice();
-            for name in group {
+            for &(name, _) in group {
                 let end = cursor
                     .iter()
                     .position(|b| *b == 10)
@@ -417,15 +432,24 @@ impl Source {
                     .split_at_checked(n)
                     .ok_or("Incomplete image data")?;
                 cursor = rest;
-                if n > 0 {
-                    let p = cache.join(name);
-                    fs::create_dir_all(p.parent().unwrap())?;
-                    library::atomic(&p, pixels)?;
+                if crate::hud::icons::valid_texture(pixels) {
+                    let key = artwork::key(name);
+                    library::atomic(&cache.join(&key), pixels)?;
+                    shared.insert(key, name.clone());
                 }
             }
+            artwork::publish(&root, &shared)?;
         }
-        library::atomic(&map_file, &serde_json::to_vec(&files)?)?;
-        library::atomic(&root.join("challenges-v1"), b"1")?;
+        if files
+            .keys()
+            .all(|name| shared.contains_key(&artwork::key(name)))
+        {
+            let hash = Sha256::digest(&raw);
+            library::atomic(
+                &marker,
+                format!("{hash:x} {fingerprint} {}", shared.len()).as_bytes(),
+            )?;
+        }
         Ok(root)
     }
     pub fn compact_cache(&self, verified: impl Fn(&Path) -> bool) -> Result<()> {
@@ -473,7 +497,9 @@ impl Source {
             Self::ssh(
                 host,
                 &format!(
-                    r#"cd "${{XDG_STATE_HOME:-$HOME/.local/state}}/ravenswatch-overlay" && {script}"#
+                    r#"{}
+{script}"#,
+                    include_str!("remote.sh")
                 ),
                 limit,
             )
@@ -593,7 +619,17 @@ pub(super) fn archived_prefix(raw: &Path, archive: &Path) -> Result<bool> {
 }
 
 pub fn caches(root: &Path) -> Vec<PathBuf> {
-    let remote = root.join("remote");
+    let Ok(paths) = crate::paths::current() else {
+        return Vec::new();
+    };
+    if paths.data == root {
+        device_dirs(paths)
+    } else {
+        device_dirs(&crate::paths::Paths::isolated(root.to_owned()))
+    }
+}
+fn device_dirs(paths: &crate::paths::Paths) -> Vec<PathBuf> {
+    let remote = paths.devices();
     if remote.is_symlink() {
         return Vec::new();
     }
@@ -601,7 +637,7 @@ pub fn caches(root: &Path) -> Vec<PathBuf> {
         return Vec::new();
     };
     // With no saved list, CLI-only libraries still discover their downloaded hosts.
-    let saved = fs::read_to_string(root.join("desktop-servers")).ok();
+    let saved = paths.settings().ok().and_then(|s| s.desktop.servers);
     let mut caches: Vec<_> = entries
         .flatten()
         .filter(|e| {
@@ -610,7 +646,7 @@ pub fn caches(root: &Path) -> Vec<PathBuf> {
                     valid_host(host)
                         && saved
                             .as_ref()
-                            .is_none_or(|list| list.lines().any(|h| h == host))
+                            .is_none_or(|list| list.iter().any(|h| h == host))
                 })
         })
         .map(|e| e.path())
@@ -621,13 +657,15 @@ pub fn caches(root: &Path) -> Vec<PathBuf> {
 
 pub fn review_files(root: &Path, all_devices: bool) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    collect_library(root, &mut files)?;
     if all_devices {
+        collect_library(&root.join("library"), &mut files)?;
         for device in caches(root) {
             if let Err(e) = collect_library(&device, &mut files) {
                 eprintln!("Library in {}: {e}", device.display());
             }
         }
+    } else {
+        collect_library(root, &mut files)?;
     }
     Ok(files)
 }
@@ -730,7 +768,7 @@ mod tests {
             let host = src.host.unwrap();
             assert_eq!(
                 src.root,
-                library::root().unwrap().join("remote").join(&host)
+                crate::paths::current().unwrap().devices().join(&host)
             );
             servers.add(&host);
         }
@@ -773,7 +811,9 @@ mod tests {
             local: false,
             all_devices: true,
         };
-        let remote = root.join("remote");
+        let paths = crate::paths::Paths::isolated(root.clone());
+        let remote = paths.devices();
+        fs::create_dir_all(paths.artwork()).unwrap();
         let dir = remote.join("old");
         let mut servers = Servers(vec!["old".into(), "other".into(), "empty".into()]);
         for host in ["old", "other", "stale"] {
@@ -789,12 +829,12 @@ mod tests {
             }
         }
         let lock = lock_cache(&dir).unwrap();
-        assert!(servers.forget(root, "old", &active).is_err());
+        assert!(servers.forget(&paths, "old", &active).is_err());
         drop(lock);
         assert!(
             servers
                 .forget(
-                    root,
+                    &paths,
                     "old",
                     &Source {
                         host: Some("old".into()),
@@ -803,14 +843,15 @@ mod tests {
                 )
                 .is_err()
         );
-        assert!(servers.forget(root, "../other", &active).is_err());
+        assert!(servers.forget(&paths, "../other", &active).is_err());
         assert!(dir.join("favorites").is_file());
-        servers.forget(root, "old", &active).unwrap();
-        servers.forget(root, "empty", &active).unwrap();
+        servers.forget(&paths, "old", &active).unwrap();
+        servers.forget(&paths, "empty", &active).unwrap();
         assert!(!dir.exists());
+        assert!(paths.artwork().is_dir());
         assert_eq!(
-            fs::read_to_string(root.join("desktop-servers")).unwrap(),
-            "other"
+            paths.settings().unwrap().desktop.servers.unwrap(),
+            ["other"]
         );
         assert_eq!(caches(root), [remote.join("other")]);
         assert!(remote.join("other/favorites").is_file());
@@ -819,7 +860,7 @@ mod tests {
         {
             std::os::unix::fs::symlink(remote.join("other"), &dir).unwrap();
             servers.add("old");
-            assert!(servers.forget(root, "old", &active).is_err());
+            assert!(servers.forget(&paths, "old", &active).is_err());
             assert!(remote.join("other/favorites").is_file());
         }
     }
@@ -829,12 +870,13 @@ mod tests {
         let local = library::tests::Temp::new();
         let viewer = library::tests::Temp::new();
         let remote = Source {
-            root: viewer.0.join("remote/host"),
+            root: viewer.0.join("devices/host"),
             host: Some("host".into()),
             local: false,
             all_devices: false,
         };
         let mut list = String::new();
+        let library = local.0.join("library");
         for rel in [
             "recordings/run.jsonl.zst",
             "recordings/recovered-test.jsonl",
@@ -850,7 +892,7 @@ mod tests {
             "recordings/Profile_1.ob",
             "run.jsonl",
         ] {
-            let path = local.0.join(rel);
+            let path = library.join(rel);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"x").unwrap();
             list.push_str(&format!("1 1 {rel}\n"));
@@ -866,8 +908,8 @@ mod tests {
         ];
         let check = |names: &[&str]| {
             for (root, all, device) in [
-                (&local.0, false, &local.0),
-                (&local.0, true, &local.0),
+                (&library, false, &library),
+                (&local.0, true, &library),
                 (&remote.root, false, &remote.root),
                 (&viewer.0, true, &remote.root),
             ] {
@@ -888,7 +930,7 @@ mod tests {
         );
         check(&expected);
         let moved = expected.pop().unwrap();
-        fs::rename(local.0.join(moved), local.0.join("preserved/run.jsonl.zst")).unwrap();
+        fs::rename(library.join(moved), library.join("preserved/run.jsonl.zst")).unwrap();
         let list = list.replace(&format!("1 1 {moved}\n"), "");
         remote.download(list.as_bytes(), |_, _| panic!()).unwrap();
         check(&expected);

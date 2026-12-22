@@ -193,7 +193,7 @@ fn load_texture(path: &Path) -> Option<RgbaImage> {
 }
 
 // Cooked oCTexture, one mip level. Reject changed layouts and truncated blocks.
-fn decode(data: &[u8]) -> Option<RgbaImage> {
+fn layout(data: &[u8]) -> Option<(u32, u32, u32, usize, usize)> {
     let word = |i: usize| Some(u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?));
     if data.get(20..29)? != b"oCTexture" || !data.ends_with(&0xaabb2222u32.to_le_bytes()) {
         return None;
@@ -216,6 +216,15 @@ fn decode(data: &[u8]) -> Option<RgbaImage> {
     if data.len() != size + 200 || word(153)? as usize != size || word(157)? as usize != size {
         return None;
     }
+    Some((w, h, format, stride, size))
+}
+
+pub(crate) fn valid_texture(data: &[u8]) -> bool {
+    layout(data).is_some()
+}
+
+fn decode(data: &[u8]) -> Option<RgbaImage> {
+    let (w, h, format, stride, size) = layout(data)?;
     if format == 0 {
         return RgbaImage::from_raw(w, h, data[161..161 + size].to_vec());
     }

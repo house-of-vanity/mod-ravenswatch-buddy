@@ -343,16 +343,21 @@ mod tests {
     #[test]
     fn preserved_fragments_never_duplicate_the_stitched_victory() {
         let tmp = library::tests::Temp::new();
+        let local = tmp.0.join("library");
+        let dir = local.join("recordings");
+        std::fs::create_dir_all(&dir).unwrap();
         let originals = tmp.0.join("preserved/repair/originals");
         std::fs::create_dir_all(&originals).unwrap();
         segment(&originals, 1, None, "");
         let id = segment(&originals, 2, None, "");
-        assert_eq!(segment(&tmp.recordings(), 2, None, "victory"), id);
+        assert_eq!(segment(&dir, 2, None, "victory"), id);
         for all in [false, true] {
-            let runs = Index::new(all).scan(&tmp.0).unwrap();
+            let runs = Index::new(all)
+                .scan(if all { &tmp.0 } else { &local })
+                .unwrap();
             assert_eq!(runs.len(), 1);
             assert_eq!(runs[0].result, "Victory");
-            assert!(runs[0].file.starts_with(tmp.recordings()));
+            assert!(runs[0].file.starts_with(&dir));
         }
     }
 
