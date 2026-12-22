@@ -3,7 +3,7 @@ Ravenswatch Buddy | Portable Desktop
 Extract the entire folder somewhere writable. Keep this file beside
 ravenswatch-buddy.exe. It selects Desktop Buddy and keeps your data portable.
 
-Open ravenswatch-buddy.exe once to create Data/recordings. Copy existing
+Open ravenswatch-buddy.exe once to create Data/library/recordings. Copy existing
 .jsonl or .jsonl.zst recordings there and click Refresh. You can also use
 Add server with a working SSH alias or user@host on this PC.
 

@@ -101,6 +101,8 @@ echo request >> "$HOME/requests"
 cp "$HOME/sample" "$HOME/.local/share/Steam/userdata/42/config/shortcuts.vdf"
 ''')
         self.command()
+        cli = self.home / ".local/bin/ravenswatch-buddy"
+        self.assertEqual(cli.readlink(), self.app / "ravenswatch-buddy")
         self.assertIn(str(self.app / "viewer.sh"), self.desktop.read_text())
         self.assertFalse((self.home / "commands").exists())
         self.assertTrue(os.access(self.app / "viewer.sh", os.X_OK))
@@ -118,6 +120,15 @@ cp "$HOME/sample" "$HOME/.local/share/Steam/userdata/42/config/shortcuts.vdf"
         self.assertEqual(list(grid.iterdir()), [custom])
         self.assertFalse(self.desktop.exists())
         self.assertTrue(vdf.exists())
+        self.assertFalse(cli.is_symlink())
+
+    def test_preserve_existing_command(self):
+        cli = self.home / ".local/bin/ravenswatch-buddy"
+        cli.parent.mkdir(parents=True)
+        cli.write_text("custom")
+        self.command("--desktop")
+        self.command("--yes", script="uninstall.sh")
+        self.assertEqual(cli.read_text(), "custom")
 
     def test_delayed_artwork(self):
         self.command("--desktop")

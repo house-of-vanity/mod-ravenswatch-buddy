@@ -4,8 +4,9 @@ set -euo pipefail
 : "${DISPLAY:?An X11 display is required}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-unset RW_BUDDY_STATE RW_BUDDY_GAME_DIR STEAM_COMPAT_INSTALL_PATH
-export HOME="$tmp/home" XDG_STATE_HOME="$tmp"
+unset RW_BUDDY_HOME RW_BUDDY_STATE RW_BUDDY_GAME_DIR STEAM_COMPAT_INSTALL_PATH
+export HOME="$tmp/home" XDG_STATE_HOME="$tmp" XDG_DATA_HOME="$tmp/data"
+export XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache"
 export RW_BUDDY_SCREENSHOTS="$HOME/.screenshots"
 steam="$HOME/.local/share/Steam/steamapps"
 library="$tmp/SD Card"
@@ -32,9 +33,9 @@ PY
     sleep 1
     xwininfo -name "Ravenswatch Buddy" | grep "Map State: IsUnMapped"
 '
-grep -q 'Buddy screenshots disabled:' "$tmp/ravenswatch-overlay/launch.log"
+grep -q 'Buddy screenshots disabled:' "$tmp/ravenswatch-buddy/logs/launch.log"
 [[ ! -e "$RW_BUDDY_SCREENSHOTS" ]]
-run=("$tmp"/ravenswatch-overlay/recordings/*.jsonl.zst)
+run=("$tmp"/data/ravenswatch-buddy/library/recordings/*.jsonl.zst)
 ./ravenswatch-buddy replay "${run[0]}" --instant > "$tmp/replay"
 grep -q '"offer_count":2' "$tmp/replay"
 grep -q '"status":"inactive"' "$tmp/replay"
@@ -43,18 +44,35 @@ echo 'Launcher and recording passed'
 # Run the remote shell commands locally with a disposable host and separate viewer cache.
 mkdir -p "$tmp/bin" "$game/DarkTalesResources/_Cooking/Jd"
 printf '%s\n' '{"Jd/sample":"Ui/Heroes/Ability_Dash.png.Texture.dxt"}' > "$game/asset_map.json"
-printf 'sample' > "$game/DarkTalesResources/_Cooking/Jd/sample"
+python3 - "$game/DarkTalesResources/_Cooking/Jd/sample" <<'PY'
+import struct, sys
+texture = bytearray(1800)
+texture[20:29] = b"oCTexture"
+for offset, value in [(137,40),(141,40),(149,5),(153,1600),(157,1600),(1796,0xaabb2222)]:
+    struct.pack_into("<I", texture, offset, value)
+open(sys.argv[1], "wb").write(texture)
+PY
 cat > "$tmp/bin/ssh" <<'SH'
 #!/bin/sh
 while [ "$#" -gt 2 ]; do shift; done
-[ "$1" = test-host ] || exit 1
+case "$1" in
+    test-host) ;;
+    second-host) case "$2" in *'stat -c'*) touch "$REMOTE_STATE/refetched"; exit 1 ;; esac ;;
+    *) exit 1 ;;
+esac
+unset RW_BUDDY_HOME
 export XDG_STATE_HOME="$REMOTE_STATE"
 exec /bin/sh -c "$2"
 SH
 chmod +x "$tmp/bin/ssh"
-PATH="$tmp/bin:$PATH" REMOTE_STATE="$tmp" XDG_STATE_HOME="$tmp/client" \
+PATH="$tmp/bin:$PATH" REMOTE_STATE="$tmp" RW_BUDDY_HOME="$tmp/client" \
     ./ravenswatch-buddy desktop --source ssh://test-host --check > "$tmp/index"
-cache="$tmp/client/ravenswatch-overlay/remote/test-host"
+cache="$tmp/client/devices/test-host"
 cmp "${run[0]}" "$cache/recordings/${run[0]##*/}"
-cmp "$game/DarkTalesResources/_Cooking/Jd/sample" "$cache/.art/DarkTalesResources/_Cooking/Jd/sample"
+art="$tmp/client/cache/artwork/DarkTalesResources/_Cooking/Jd"
+cmp "$game/DarkTalesResources/_Cooking/Jd/sample" "$art"/*
+PATH="$tmp/bin:$PATH" REMOTE_STATE="$tmp" RW_BUDDY_HOME="$tmp/client" \
+    ./ravenswatch-buddy desktop --source ssh://second-host --check > "$tmp/index2"
+[[ ! -e "$tmp/refetched" ]]
+cmp "$tmp/index" "$tmp/index2"
 echo 'Remote recording and artwork lookup passed'

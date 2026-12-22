@@ -16,7 +16,7 @@ bash package.sh --windows
 
 The build uses the `desktop` feature and embeds the Buddy icon. `build-setup.ps1` downloads portable Inno Setup 7.1.1 and the [Python 3.14.4 embeddable distribution](https://www.python.org/downloads/release/python-3144/) and verifies both SHA-256 digests. The overlay component installs Python privately for setup, launch and removal. The viewer works without Python or RSMM.
 
-Find the unsigned installer and portable Desktop Buddy ZIP in `target/`. Both use the same Rust build. The ZIP includes only the executable, the `Buddy.portable.txt` marker with instructions, and licenses. The marker selects the desktop interface and puts Buddy's library in `Data` beside the executable, even when `XDG_STATE_HOME` is set. Extract it separately from an installed copy.
+Find the unsigned installer and portable Desktop Buddy ZIP in `target/`. Both use the same Rust build. The ZIP includes only the executable, the `Buddy.portable.txt` marker with instructions, and licenses. The marker selects the desktop interface and puts Buddy's library in `Data` beside the executable, even when `RW_BUDDY_HOME` is set. Extract it separately from an installed copy.
 
 If a locally running Buddy locks its EXE, use a separate Cargo output directory, for example `CARGO_TARGET_DIR=target/verify bash package.sh --windows`. The final packages and their test checksums still go to `target/`.
 
@@ -59,7 +59,7 @@ Unattended removal stops by default when a dependency is missing. Pass `/LOCALON
 
 1. On a matching game build, install both components and launch **Ravenswatch with Buddy** from Start. Steam installations use the Steam launch URI. Other installations use the selected game executable. If the game is already open, the launcher can attach only after the mod has loaded.
 2. Start a run in windowed or borderless mode. Check that the panel appears above the minimap without taking focus, hides on Alt+Tab and reappears on return. Open a choice and check the hero and displayed suggestions against the game. Some offers are unavailable with restricted telemetry.
-3. Finish the run or close the game. Open **Ravenswatch Buddy** and check the recording in Run History. By default the launch log and recordings are under `%LOCALAPPDATA%\ravenswatch-overlay`. If set, `XDG_STATE_HOME` replaces `%LOCALAPPDATA%`.
+3. Finish the run or close the game. Open **Ravenswatch Buddy** and check the recording in Run History. Check `logs\launch.log` and `library\recordings` under `%LOCALAPPDATA%\Ravenswatch Buddy`. Setup keeps programs in the separate per-user Programs folder. The launcher queries `ravenswatch-buddy.exe paths` so it uses the same Windows known folder as the recorder.
 4. If the panel stays hidden, compare `launch.log` with RSMM's Log page. `HUD active` means the collector published a fresh snapshot. An empty `overlay.rows` in `mods\RavenswatchOverlay\.rsmm_state` is normal in menus. During play, check for disabled hero capture or game values. A successful Lua initialization alone cannot confirm full telemetry. After RSMM restores a vanilla installation, reapply the active profile and rerun Setup if files are missing.
 
 The automated tests exercise packaging, telemetry transport and recording. Confirm actual hero capture, damage values and choice timing in a live game before reporting them as verified.

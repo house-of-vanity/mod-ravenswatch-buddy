@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="Buddy portable ") as tmp:
         payload.extractall(folder)
 
     installed = Path(tmp) / "installed"
-    env = dict(os.environ, XDG_STATE_HOME=str(installed), LOCALAPPDATA=str(installed))
+    env = dict(os.environ, RW_BUDDY_HOME=str(installed), XDG_STATE_HOME=str(installed), LOCALAPPDATA=str(installed))
 
     def run(*args, check=True):
         return subprocess.run([folder / "ravenswatch-buddy.exe", *args], env=env, cwd=tmp,
@@ -37,12 +37,16 @@ with tempfile.TemporaryDirectory(prefix="Buddy portable ") as tmp:
 
     if run("overlay", "--help", check=False).returncode == 0:
         raise RuntimeError("Portable app exposed the overlay command")
-    run("--check")
     sample = folder / "Data/recordings/sample.jsonl"
+    sample.parent.mkdir(parents=True)
     sample.write_text(json.dumps({"version": 1, "elapsed_ms": 0, "snapshot": {
         "status": "fresh", "data": {"hero_name": "Merlin", "level": 1, "chapter": 0}}}) + "\n")
+    if run("--check").stdout.count(b"sample Recorded Merlin") != 1 or sample.exists():
+        raise RuntimeError("Legacy portable library migration failed")
+    if not (folder / "Data/library/recordings/sample.jsonl").is_file():
+        raise RuntimeError("Missing portable recording")
     folder = folder.rename(Path(tmp) / "Другая папка")
     if b"sample Recorded Merlin" not in run("--check").stdout:
         raise RuntimeError("Portable app lost its library after being moved")
-    if (installed / "ravenswatch-overlay").exists():
+    if installed.exists():
         raise RuntimeError("Portable app wrote to the installed library")

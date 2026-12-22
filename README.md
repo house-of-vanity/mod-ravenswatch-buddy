@@ -32,7 +32,7 @@ The overlay appears above the minimap during gameplay. Buddy reads icons from th
 
 Extract `ravenswatch-buddy-desktop-<version>-windows-x86_64.zip` to a writable folder. Keep `Buddy.portable.txt` beside `ravenswatch-buddy.exe` and open the EXE. No setup, game, Python or RSMM is required.
 
-Copy recordings into `Data\recordings` and click **Refresh**, or use **Add server**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. SSH credentials stay on the PC. For in-game suggestions and recording, use Setup.
+Copy recordings into `Data\library\recordings` and click **Refresh**, or use **Add server**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. SSH credentials stay on the PC. For in-game suggestions and recording, use Setup.
 
 ### Windows Setup
 
@@ -41,7 +41,7 @@ Copy recordings into `Data\recordings` and click **Refresh**, or use **Add serve
 3. Confirm the game folder and **active RSMM profile**. Setup applies all enabled mods in that profile and checks the shared loader. If RSMM's local data is out of date, Setup asks RSMM for an update matching your game. If no match is available, install just the viewer or update the game and RSMM before retrying.
 4. Open **Ravenswatch with Buddy** from Start to play and record. The shortcut launches the game or attaches to a running copy that already has the mod loaded. Use windowed or borderless mode. The panel hides when you switch away and the recorder stops when the game closes.
 
-The Windows launcher uses standard telemetry and leaves Steam launch options alone. Buddy tracks observed rerolls and Star balances. Experimental marker tracing, reroll cost probes and Sandman slot readings require SDK-private functions and are unavailable on Windows. This also limits Sandman purchase advice. On restricted loaders, randomized talent and chest suggestions may be unavailable. Check `%LOCALAPPDATA%\ravenswatch-overlay\launch.log` if no panel appears. Buddy uses DejaVu Sans when installed, then Segoe UI. Set `RW_BUDDY_FONT` to override the body font.
+The Windows launcher uses standard telemetry and leaves Steam launch options alone. Buddy tracks observed rerolls and Star balances. Experimental marker tracing, reroll cost probes and Sandman slot readings require SDK-private functions and are unavailable on Windows. This also limits Sandman purchase advice. On restricted loaders, randomized talent and chest suggestions may be unavailable. Check `%LOCALAPPDATA%\Ravenswatch Buddy\logs\launch.log` if no panel appears. Buddy uses DejaVu Sans when installed, then Segoe UI. Set `RW_BUDDY_FONT` to override the body font.
 
 Setup looks in Steam libraries and `%APPDATA%\rsmm\mods\profiles`. For custom paths set `RW_BUDDY_GAME_DIR`, `RSMM_MODS_DIR` and `RSMM_CLI` (absolute path to `rsmm.exe`). For unattended installation use `/VERYSILENT /COMPONENTS="viewer,overlay" /GAME="..." /PROFILE="..."` with the game and active profile folders.
 
@@ -62,7 +62,7 @@ Start a private lobby. Each player who wants suggestions or a recording runs Bud
 
 - **Linux** — Open **Ravenswatch Buddy** from the applications menu or run `ravenswatch-buddy` directly.
 - **Mac with Apple silicon** — Open the DMG from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), drag **Ravenswatch Buddy** into **Applications**, then eject the disk image. The app is ad-hoc signed and has not been notarized.
-- **Windows x64** — Open **Ravenswatch Buddy** from Start after [installing the viewer](#install-on-windows-x64). The default library is `%LOCALAPPDATA%\ravenswatch-overlay`. With both components installed, the viewer reads icons from the game folder you selected.
+- **Windows x64** — Open **Ravenswatch Buddy** from Start after [installing the viewer](#install-on-windows-x64). With both components installed, the viewer reads icons from the game folder you selected.
 
 The viewer can open existing libraries without the game or mod. Run History lists files directly in `recordings/`. Saved Games reads backups from `checkpoints/<backup>/`. Move copies outside those locations to keep them out of the viewer. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
 
@@ -70,9 +70,27 @@ The viewer can open existing libraries without the game or mod. Run History list
 - Hover over **?** for page shortcuts or click to pin them. Toggle help with **F1** or **?**, **Menu** on Xbox or Steam Deck, **Options** on PlayStation, or **+** on Switch. Click the end of the timeline to follow the latest event.
 - With a controller, change tabs with the triggers, browse runs and events with the D-pad, inspect items with the left stick, and scroll the Chronicle with the right stick.
 - On Windows, the viewer supports Xbox and other XInput-compatible controllers.
-- To browse another device, select **Add server** and enter an SSH alias or `user@host` with working key authentication. Remote access is read-only. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer. To remove a server, switch to another library and choose **Forget**. This deletes its cached runs, saves, artwork and server-specific favorites on this device. Remote files stay intact.
+- To browse another device, select **Add server** and enter an SSH alias or `user@host` with working key authentication. Remote access is read-only. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer. To remove a server, switch to another library and choose **Forget**. This deletes its cached runs, saves and server-specific favorites on this device. Shared artwork and remote files stay intact.
 - On Windows, **Add server** uses the Windows OpenSSH Client optional feature.
-- Each remote library refresh downloads up to 512 MiB of recording and checkpoint data from up to 128 new or changed files. Later refreshes continue the download. Each remote host has an 8 GiB library cache limit and a separate 128 MiB artwork cache limit.
+- Each remote library refresh downloads up to 512 MiB of recording and checkpoint data from up to 128 new or changed files. Later refreshes continue the download. Each remote host has an 8 GiB library cache limit. All hosts share one local artwork cache with a 128 MiB texture budget.
+
+## Where Buddy stores your data
+
+Close the old viewer and game before updating. The first launch moves managed data from the old `ravenswatch-overlay` folder, or from the previous portable layout. Buddy checks the copied files before removing originals. Leave enough free space for a second copy during the move. If two recordings conflict, Buddy stops and keeps both. Manually archived runs stay where you put them.
+
+| System | Application | Data folder |
+| --- | --- | --- |
+| Windows Setup | `%LOCALAPPDATA%\Programs\Ravenswatch Buddy` | `%LOCALAPPDATA%\Ravenswatch Buddy` |
+| Windows portable | Extracted folder | `Data` beside the EXE |
+| macOS | `/Applications/Ravenswatch Buddy.app` | `~/Library/Application Support/Ravenswatch Buddy` |
+| Linux and SteamOS | `~/Applications/ravenswatch-buddy` | `~/.local/share/ravenswatch-buddy` |
+
+- Local runs live in `library/recordings`, save backups in `library/checkpoints` and local stars in `library/favorites.json`. Remote libraries in `devices/<host>` include downloaded save profiles. Treat them as private. All Devices and imported folders store favorites under `all-devices` and `imports`.
+- On Windows, settings are in `config/settings.json`, artwork in `cache/artwork` and logs in `logs` inside the data folder. On Mac, settings use the same relative path, artwork lives in `~/Library/Caches/Ravenswatch Buddy/artwork` and the log directory is `~/Library/Logs/Ravenswatch Buddy`.
+- Linux uses `~/.config/ravenswatch-buddy/settings.json`, `~/.cache/ravenswatch-buddy/artwork` and `~/.local/state/ravenswatch-buddy/` for logs and overlay positions. Absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` override the defaults. The desktop installer adds `~/.local/bin/ravenswatch-buddy` if available.
+- Run `ravenswatch-buddy paths` with an installed build to print resolved directories. For testing, set `RW_BUDDY_HOME` to an absolute, dedicated directory to isolate Buddy data. The portable marker always takes precedence.
+
+The game keeps its live profile in `_Save`. RSMM manages its own profile, mod settings and loader. Buddy uses your existing SSH client and keys.
 
 ## Save and restore
 
@@ -86,10 +104,10 @@ Run and backup retention default to **Unlimited**. In the mod settings, choose 5
 
 - If Steam artwork is missing, open Buddy from Game Mode after Steam saves the shortcut. Restart Steam if the artwork still hasn't refreshed. Existing custom artwork takes priority.
 - For terminal installation, run `sh install.sh --help`. For custom RSMM paths set `RSMM_CLI` to the executable and `RSMM_MODS_DIR` to the active profile folder.
-- If the overlay is missing, verify the mod is enabled and check `~/.local/state/ravenswatch-overlay/launch.log`. Buddy stores runs in `recordings/` and backups in `checkpoints/` beside that log. If set, `XDG_STATE_HOME` replaces `~/.local/state`. Live profiles stay in the game's `_Save/` folder.
+- If the overlay is missing, verify the mod is enabled and check `~/.local/state/ravenswatch-buddy/logs/launch.log`.
 - Buddy checks Steam libraries including SD cards. To select a specific installation, set `RW_BUDDY_GAME_DIR` to the full path of the folder containing `Ravenswatch.exe` for the launcher and Linux viewer.
 - If icons are missing, run `./ravenswatch-buddy icon-check "/path/to/Ravenswatch"`.
-- For optional screenshot copies with Buddy visible, put the absolute path of an existing Steam screenshot or export folder in `~/.config/ravenswatch-buddy/screenshots-dir`. A missing folder disables copies for that session. Steam lists only the original.
+- For optional Linux screenshot copies with Buddy visible, set `RW_BUDDY_SCREENSHOTS` to an existing absolute directory or set `overlay.screenshots_directory` in `settings.json`. For a new file, use `{"version":1,"overlay":{"screenshots_directory":"/home/deck/.screenshots"}}`. A missing folder disables copies for that session. Steam lists only the original.
 - Damage by source can differ slightly from the game. **Since resume** means earlier damage could not be verified. Higher-difficulty epilogue tracking still needs confirmation.
 
 ## Build from source
