@@ -404,6 +404,31 @@ mod tests {
     }
 
     #[test]
+    fn coop_defeat_after_loading_keeps_local_ability_art() {
+        let fresh = |v: serde_json::Value| Snapshot::Fresh(v.as_object().unwrap().clone());
+        let mut results = EndScreen::default();
+        results.panel(fresh(
+            json!({"combat_run":2,"chapter":0,"hero_name":"Pied Piper",
+            "local_confirmed":true,"party_run":true,"roster_status":"uncertain","hero_count":1,
+            "enemy_damage_attack":11000}),
+        ));
+        assert!(results.panel(Snapshot::Inactive).is_none());
+        let marker = json!({"buddy_status":"defeat","final_run":2,
+            "final_damage_attack":14272,"final_party_1_dealt_attack":7432});
+        let icons = crate::hud::icons::catalog();
+        for _ in 0..2 {
+            let panel = results.panel(fresh(marker.clone())).unwrap();
+            assert_eq!(panel.hero, "Pied Piper");
+            let damage = panel.damage.unwrap();
+            assert_eq!(damage.total, 14272);
+            for name in ["Attack", "Power", "Special", "Defense", "Trait"] {
+                let source = damage.sources.iter().find(|s| s.label == name).unwrap();
+                assert!(icons.contains_key(&format!("{}/{}", panel.hero, source.icon)));
+            }
+        }
+    }
+
+    #[test]
     fn epilogue_menu_before_scores_keeps_hero_and_verified_damage() {
         let fresh = |v: serde_json::Value| Snapshot::Fresh(v.as_object().unwrap().clone());
         let mut hud = EndScreen::default();

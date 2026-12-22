@@ -136,7 +136,10 @@ fn compose(
     }
     let game = read(source)?;
     let (w, h) = (u32::from(size.0), u32::from(size.1));
-    if game.dimensions() == (w, h) {
+    // Steam can pad a Gamescope capture by two scanlines (3840×2162).
+    if game.dimensions() == (w, h)
+        || (game.width() == w && h >= 360 && (h..=h + 2).contains(&game.height()))
+    {
         return save(game, hud, pos, output);
     }
     if game.width() * h != game.height() * w || w == 0 || h == 0 {
@@ -183,6 +186,28 @@ mod tests {
         ] {
             assert!(companion(shared, name).is_none());
         }
+    }
+
+    #[test]
+    fn steam_padding_preserves_native_coordinates() {
+        let dir = std::env::temp_dir().join(format!("buddy-padding-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("source.png");
+        let out = dir.join("copy.png");
+        RgbaImage::new(640, 362).save(&source).unwrap();
+        let pixel = Rgba([255, 0, 0, 255]);
+        compose(
+            &source,
+            &out,
+            &RgbaImage::from_pixel(1, 1, pixel),
+            (639, 359),
+            (640, 360),
+        )
+        .unwrap();
+        let image = read(&out).unwrap();
+        assert_eq!(image.dimensions(), (640, 362));
+        assert_eq!(*image.get_pixel(639, 359), pixel);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
