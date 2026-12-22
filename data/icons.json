@@ -1,5 +1,6 @@
 {
   "@Dash": "Heroes/Ability_Dash",
+  "@Locked": "Lock",
   "@Other": "BookMenu/UI_ResultIcon_Damage",
   "Ace of Spades Card": "Objects/Icon_Object_AceCard",
   "Adamant": "Objects/Icon_PowerUp_Adamant",
