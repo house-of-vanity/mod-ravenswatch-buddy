@@ -19,9 +19,11 @@ use super::placement::Drag;
 
 pub fn run(path: &Path, font: Option<&Path>, gamescope: bool) -> Result<()> {
     let mut profile = LiveProfile::default();
+    // Gamescope may switch modes after the last gameplay sample.
+    let mut results = super::damage::EndScreen::default();
     loop {
         // Refresh the X11 screen dimensions and saved position on a mode change.
-        run_display(path, font, gamescope, &mut profile)?;
+        run_display(path, font, gamescope, &mut profile, &mut results)?;
     }
 }
 
@@ -59,6 +61,7 @@ fn run_display(
     font: Option<&Path>,
     gamescope: bool,
     profile: &mut LiveProfile,
+    results: &mut super::damage::EndScreen,
 ) -> Result<()> {
     let (conn, index) = x11rb::connect(None)?;
     let screen = &conn.setup().roots[index];
@@ -175,7 +178,6 @@ fn run_display(
     let mut mask = Vec::new();
     let mut previous = None;
     let mut last_status = None;
-    let mut results = super::damage::EndScreen::default();
     let mut shots = super::shots::Watcher::start((width_px, height_px));
     let mut next = Instant::now();
     loop {

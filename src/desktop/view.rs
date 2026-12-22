@@ -639,6 +639,9 @@ impl App {
                 selected = (selected + 1) % frame.party.len();
             }
             ui.horizontal_wrapped(|ui| {
+                let height =
+                    ui.fonts_mut(|f| f.row_height(&face(16.))) + 2. * ui.spacing().button_padding.y;
+                ui.set_row_height(height.max(ui.spacing().interact_size.y));
                 ui.label(title(format!("Party of {size}"), 16.).color(GOLD));
                 if frame.party.len() > 1 {
                     for (i, p) in frame.party.iter().enumerate() {
