@@ -75,11 +75,6 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     crest(ui);
-                    const TITLE_GAP: f32 = 24.;
-                    if ui.available_width() >= 848. + TITLE_GAP {
-                        ui.label(title("Ravenswatch Buddy", 25.));
-                        ui.add_space(TITLE_GAP);
-                    }
                     let (tabs, _) = ui.allocate_exact_size(vec2(244., 42.), Sense::hover());
                     ui.painter().rect_filled(tabs, 21., BG);
                     for (i, (tab, name)) in
