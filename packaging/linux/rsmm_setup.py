@@ -51,7 +51,8 @@ def discover(source, data):
 def command(cli, game, profile, *args):
     env = dict(os.environ, RSMM_MODS_DIR=str(profile), RSMM_GAME_DIR=str(game))
     return subprocess.run([cli, *args], env=env, stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, check=True, timeout=240).stdout
+                          capture_output=True, text=True, check=True, timeout=240,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
 
 
 def verify_loader(run, game):

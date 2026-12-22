@@ -301,7 +301,13 @@ impl Source {
             }
             path
         };
-        let mut child = Command::new(ssh)
+        let mut command = Command::new(ssh);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        }
+        let mut child = command
             .args([
                 "-T",
                 "-oBatchMode=yes",
