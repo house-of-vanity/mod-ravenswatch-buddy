@@ -203,10 +203,11 @@ mod tests {
     fn legacy_and_linked_chapters_show_one_build_and_one_result() {
         for explicit in [false, true] {
             let tmp = library::tests::Temp::new();
+            let dir = tmp.recordings();
             let root = &tmp.0;
-            let first = segment(root, 0, explicit.then_some(""), "");
-            let second = segment(root, 1, explicit.then_some(&first), "");
-            segment(root, 2, explicit.then_some(&second), "");
+            let first = segment(&dir, 0, explicit.then_some(""), "");
+            let second = segment(&dir, 1, explicit.then_some(&first), "");
+            segment(&dir, 2, explicit.then_some(&second), "");
             let mut index = Index::default();
             let runs = index.scan(root).unwrap();
             assert_eq!(runs.len(), 1);
@@ -244,6 +245,7 @@ mod tests {
     #[test]
     fn saved_clock_can_remove_loading_time_but_never_combat() {
         let tmp = library::tests::Temp::new();
+        let dir = tmp.recordings();
         let path = tmp.0.join("loads.jsonl");
         let samples = [
             (0, Some((0, 0))),
@@ -267,8 +269,8 @@ mod tests {
         assert_eq!(first.timing, Timing::Estimated);
         assert_eq!(first.end(), 13400);
         for (clock, expected) in [(4401, 4401), (3000, 13401)] {
-            let id = segment(&tmp.0, 3, None, "victory");
-            let mut last = load(&tmp.0.join(format!("{id}.jsonl")), SystemTime::now())
+            let id = segment(&dir, 3, None, "victory");
+            let mut last = load(&dir.join(format!("{id}.jsonl")), SystemTime::now())
                 .unwrap()
                 .remove(0);
             Arc::make_mut(&mut Arc::make_mut(&mut last).frames[0].party)[0]
@@ -295,9 +297,10 @@ mod tests {
     fn resume_clock_anchors_the_next_chapter_only_for_complete_runs() {
         for (start, ms, expected) in [(0, 2500, 3501), (0, 99999, 2003), (1, 2500, 2003)] {
             let tmp = library::tests::Temp::new();
-            let first = segment(&tmp.0, start, Some(""), "");
-            let second = segment(&tmp.0, start + 1, Some(&first), "defeat");
-            let path = tmp.0.join(format!("{second}.jsonl"));
+            let dir = tmp.recordings();
+            let first = segment(&dir, start, Some(""), "");
+            let second = segment(&dir, start + 1, Some(&first), "defeat");
+            let path = dir.join(format!("{second}.jsonl"));
             let body = std::fs::read_to_string(&path).unwrap();
             std::fs::write(
                 &path,
@@ -317,9 +320,10 @@ mod tests {
     #[test]
     fn legacy_join_requires_matching_damage_and_a_completed_session() {
         let tmp = library::tests::Temp::new();
-        let first = segment(&tmp.0, 0, None, "");
-        let second = segment(&tmp.0, 1, None, "");
-        let opening = tmp.0.join(format!("{second}.jsonl"));
+        let dir = tmp.recordings();
+        let first = segment(&dir, 0, None, "");
+        let second = segment(&dir, 1, None, "");
+        let opening = dir.join(format!("{second}.jsonl"));
         let original = std::fs::read_to_string(&opening).unwrap();
         let mut index = Index::default();
         std::fs::write(
@@ -330,18 +334,35 @@ mod tests {
         assert_eq!(index.scan(&tmp.0).unwrap().len(), 2);
         std::fs::write(&opening, original).unwrap();
         assert_eq!(index.scan(&tmp.0).unwrap().len(), 1);
-        let path = tmp.0.join(format!("{first}.jsonl"));
+        let path = dir.join(format!("{first}.jsonl"));
         let body = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, body.rsplit_once('\n').unwrap().0).unwrap();
         assert_eq!(index.scan(&tmp.0).unwrap().len(), 2);
     }
 
     #[test]
+    fn preserved_fragments_never_duplicate_the_stitched_victory() {
+        let tmp = library::tests::Temp::new();
+        let originals = tmp.0.join("preserved/repair/originals");
+        std::fs::create_dir_all(&originals).unwrap();
+        segment(&originals, 1, None, "");
+        let id = segment(&originals, 2, None, "");
+        assert_eq!(segment(&tmp.recordings(), 2, None, "victory"), id);
+        for all in [false, true] {
+            let runs = Index::new(all).scan(&tmp.0).unwrap();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].result, "Victory");
+            assert!(runs[0].file.starts_with(tmp.recordings()));
+        }
+    }
+
+    #[test]
     fn a_restored_save_stays_separate_and_explicit_defeat_wins() {
         let tmp = library::tests::Temp::new();
-        segment(&tmp.0, 0, None, "");
-        let second = segment(&tmp.0, 1, Some(""), "");
-        segment(&tmp.0, 2, Some(&second), "defeat");
+        let dir = tmp.recordings();
+        segment(&dir, 0, None, "");
+        let second = segment(&dir, 1, Some(""), "");
+        segment(&dir, 2, Some(&second), "defeat");
         let runs = Index::default().scan(&tmp.0).unwrap();
         assert_eq!(runs.len(), 2);
         assert!(

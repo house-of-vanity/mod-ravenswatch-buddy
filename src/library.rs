@@ -416,6 +416,13 @@ pub(crate) mod tests {
     use super::*;
     pub struct Temp(pub PathBuf);
     impl Temp {
+        #[cfg(feature = "desktop")]
+        pub fn recordings(&self) -> PathBuf {
+            let path = self.0.join("recordings");
+            fs::create_dir_all(&path).unwrap();
+            path
+        }
+
         pub fn new() -> Self {
             static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let dir = std::env::temp_dir().join(format!(

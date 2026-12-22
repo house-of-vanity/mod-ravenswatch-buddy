@@ -40,6 +40,7 @@ impl Controller {
             keys[2] = game.buttonX().isPressed();
             keys[3] = game.buttonY().isPressed();
             keys[4] = game.buttonOptions().is_some_and(|b| b.isPressed());
+            keys[6] = game.buttonMenu().isPressed();
             keys[9] = game.leftShoulder().isPressed();
             keys[10] = game.rightShoulder().isPressed();
             keys[11] = dpad.up().isPressed();

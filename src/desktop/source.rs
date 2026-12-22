@@ -8,6 +8,7 @@ use std::{
 };
 
 pub const ALL_DEVICES: &str = "all://";
+const SYNC_INDEX: &str = ".synced-files";
 const MAX_SSH_METADATA_BYTES: u64 = 16 << 20;
 const MAX_SYNC_BYTES: u64 = 512 << 20;
 const MAX_SYNC_FILES: usize = 128;
@@ -134,12 +135,15 @@ fn valid_path(path: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
         })
-        && ((path.starts_with("recordings/")
-            && (path.ends_with(".jsonl")
-                || path.ends_with(".jsonl.zst")
-                || (path.starts_with("recordings/recovered-") && path.ends_with(".pauses.json"))))
-            || (path.starts_with("checkpoints/")
-                && (path.ends_with(".ob") || path.ends_with("/summary.json"))))
+        && match path.split('/').collect::<Vec<_>>().as_slice() {
+            ["recordings", name] => {
+                name.ends_with(".jsonl")
+                    || name.ends_with(".jsonl.zst")
+                    || (name.starts_with("recovered-") && name.ends_with(".pauses.json"))
+            }
+            ["checkpoints", _, file] => file.ends_with(".ob") || *file == "summary.json",
+            _ => false,
+        }
 }
 
 #[derive(Clone, Default)]
@@ -475,7 +479,13 @@ impl Source {
             )
         };
         let list = fetch(
-            r#"for d in recordings checkpoints; do if test -d "$d"; then find "$d" -maxdepth 3 -type f -printf '%T@ %s %p\n'; fi; done"#,
+            r#"for d in recordings checkpoints; do
+                depth=1
+                if test "$d" = checkpoints; then depth=2; fi
+                if test -d "$d"; then
+                    find "$d" -mindepth "$depth" -maxdepth "$depth" -type f -printf '%T@ %s %p\n' || exit 1
+                fi
+            done"#,
             MAX_SSH_METADATA_BYTES,
         )?;
         self.download(&list, fetch)
@@ -491,6 +501,7 @@ impl Source {
         let mut remaining = MAX_SYNC_BYTES;
         let mut cached = cached_bytes(&self.root.join("recordings"))?
             .saturating_add(cached_bytes(&self.root.join("checkpoints"))?);
+        let mut listed = Vec::new();
         for line in std::str::from_utf8(list)?.lines() {
             let mut fields = line.splitn(3, ' ');
             let (Some(t), Some(size), Some(rel)) = (fields.next(), fields.next(), fields.next())
@@ -500,6 +511,7 @@ impl Source {
             if !valid_path(rel) {
                 continue;
             }
+            listed.push(rel);
             let size = size.parse::<u64>()?;
             let modified = SystemTime::UNIX_EPOCH
                 .checked_add(Duration::try_from_secs_f64(t.parse()?)?)
@@ -546,6 +558,13 @@ impl Source {
                 .set_modified(modified)?;
             report.updated += 1;
             cached = projected;
+        }
+        // A moved file may still be cached. Keep the last host listing for offline scans.
+        listed.sort_unstable();
+        let names = listed.join("\n");
+        let index = self.root.join(SYNC_INDEX);
+        if fs::read_to_string(&index).as_ref().ok() != Some(&names) {
+            library::atomic(&index, names.as_bytes())?;
         }
         Ok(report)
     }
@@ -600,45 +619,68 @@ pub fn caches(root: &Path) -> Vec<PathBuf> {
     caches
 }
 
-pub fn review_files(root: &Path, files: &mut Vec<PathBuf>) {
-    for device in std::iter::once(root.to_owned()).chain(caches(root)) {
-        for name in ["recordings", "checkpoints"] {
-            let dir = device.join(name);
-            if dir.is_symlink() {
-                continue;
+pub fn review_files(root: &Path, all_devices: bool) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    collect_library(root, &mut files)?;
+    if all_devices {
+        for device in caches(root) {
+            if let Err(e) = collect_library(&device, &mut files) {
+                eprintln!("Library in {}: {e}", device.display());
             }
-            let mut found = Vec::new();
-            if let Err(e) = collect(&dir, 3, &mut found) {
-                eprintln!("Library in {}: {e}", dir.display());
-            }
-            files.extend(found.into_iter().filter(|p| {
-                (name == "checkpoints") == p.extension().is_some_and(|ext| ext == "ob")
-            }));
         }
     }
+    Ok(files)
 }
 
-pub fn collect(dir: &Path, depth: u8, files: &mut Vec<PathBuf>) -> Result<()> {
-    if depth == 0 || !dir.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir)? {
-        let e = entry?;
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || matches!(name.as_ref(), "remote" | "target" | "screenshots") {
+fn collect_library(root: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let listing = match fs::read_to_string(root.join(SYNC_INDEX)) {
+        Ok(s) => Some(s),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let listed = listing
+        .as_ref()
+        .map(|s| s.lines().collect::<std::collections::HashSet<_>>());
+    let mut add = |dir: &str, file: fs::DirEntry| -> Result<()> {
+        let name = file.file_name();
+        let Some(name) = name.to_str() else {
+            return Ok(());
+        };
+        let rel = format!("{dir}/{name}");
+        if valid_path(&rel)
+            && !name.ends_with(".json")
+            && !name.ends_with("_Temp.ob")
+            && listed
+                .as_ref()
+                .is_none_or(|names| names.contains(rel.as_str()))
+            && file.file_type()?.is_file()
+        {
+            files.push(file.path());
+        }
+        Ok(())
+    };
+    for name in ["recordings", "checkpoints"] {
+        let dir = root.join(name);
+        if dir.is_symlink() || !dir.is_dir() {
             continue;
         }
-        let ty = e.file_type()?;
-        if ty.is_dir() {
-            collect(&e.path(), depth - 1, files)?;
-        }
-        if ty.is_file()
-            && (name.ends_with(".jsonl")
-                || name.ends_with(".jsonl.zst")
-                || (name.ends_with(".ob") && !name.ends_with("_Temp.ob")))
-        {
-            files.push(e.path());
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if name == "recordings" {
+                add(name, entry)?;
+            } else if entry.file_type()?.is_dir() {
+                let folder = entry.file_name();
+                let Some(folder) = folder.to_str() else {
+                    continue;
+                };
+                if folder.starts_with(['.', '-']) {
+                    continue;
+                }
+                let prefix = format!("{name}/{folder}");
+                for profile in fs::read_dir(entry.path())? {
+                    add(&prefix, profile?)?;
+                }
+            }
         }
     }
     Ok(())
@@ -780,6 +822,93 @@ mod tests {
             assert!(servers.forget(root, "old", &active).is_err());
             assert!(remote.join("other/favorites").is_file());
         }
+    }
+
+    #[test]
+    fn local_remote_and_all_devices_only_list_active_library_files() {
+        let local = library::tests::Temp::new();
+        let viewer = library::tests::Temp::new();
+        let remote = Source {
+            root: viewer.0.join("remote/host"),
+            host: Some("host".into()),
+            local: false,
+            all_devices: false,
+        };
+        let mut list = String::new();
+        for rel in [
+            "recordings/run.jsonl.zst",
+            "recordings/recovered-test.jsonl",
+            "recordings/recovered-test.pauses.json",
+            "checkpoints/save/Profile_1.ob",
+            "checkpoints/save/Profile_1_Temp.ob",
+            "checkpoints/save/summary.json",
+            "preserved/originals/run.jsonl.zst",
+            "recordings/archive/run.jsonl.zst",
+            "recordings/.hidden.jsonl",
+            "checkpoints/save/archive/Profile_1.ob",
+            "checkpoints/save/run.jsonl",
+            "recordings/Profile_1.ob",
+            "run.jsonl",
+        ] {
+            let path = local.0.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"x").unwrap();
+            list.push_str(&format!("1 1 {rel}\n"));
+        }
+        let report = remote
+            .download(list.as_bytes(), |_, _| Ok(vec![b'x']))
+            .unwrap();
+        assert_eq!(report.updated, 6);
+        let mut expected = vec![
+            "checkpoints/save/Profile_1.ob",
+            "recordings/recovered-test.jsonl",
+            "recordings/run.jsonl.zst",
+        ];
+        let check = |names: &[&str]| {
+            for (root, all, device) in [
+                (&local.0, false, &local.0),
+                (&local.0, true, &local.0),
+                (&remote.root, false, &remote.root),
+                (&viewer.0, true, &remote.root),
+            ] {
+                let mut files = review_files(root, all).unwrap();
+                files.sort();
+                assert_eq!(
+                    files,
+                    names.iter().map(|n| device.join(n)).collect::<Vec<_>>()
+                );
+            }
+        };
+        check(&expected);
+        // Failed refreshes keep the last listing. A completed refresh retires moved copies.
+        assert!(
+            remote
+                .download(b"2 1 recordings/new.jsonl", |_, _| Err("offline".into()))
+                .is_err()
+        );
+        check(&expected);
+        let moved = expected.pop().unwrap();
+        fs::rename(local.0.join(moved), local.0.join("preserved/run.jsonl.zst")).unwrap();
+        let list = list.replace(&format!("1 1 {moved}\n"), "");
+        remote.download(list.as_bytes(), |_, _| panic!()).unwrap();
+        check(&expected);
+        assert!(remote.root.join(moved).is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_never_follows_archive_links() {
+        use std::os::unix::fs::symlink;
+        let temp = library::tests::Temp::new();
+        let archive = temp.0.join("archive");
+        fs::create_dir(&archive).unwrap();
+        fs::write(archive.join("old.jsonl"), b"old").unwrap();
+        fs::write(archive.join("Profile_1.ob"), b"old").unwrap();
+        symlink(&archive, temp.0.join("recordings")).unwrap();
+        let checkpoints = temp.0.join("checkpoints");
+        fs::create_dir(&checkpoints).unwrap();
+        symlink(&archive, checkpoints.join("save")).unwrap();
+        assert!(review_files(&temp.0, false).unwrap().is_empty());
     }
 
     #[test]

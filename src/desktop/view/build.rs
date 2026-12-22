@@ -38,7 +38,7 @@ impl App {
                 } else {
                     "Damage"
                 };
-                ui.label(title(label, 20.).color(GOLD));
+                ui.label(title(label, SECTION_SIZE).color(GOLD));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(title(number(reported), 22.));
                 });

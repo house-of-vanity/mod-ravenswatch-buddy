@@ -13,6 +13,8 @@
 
 ### Changed
 
+- **Desktop** — Dock offers below the build so stepping through choices keeps damage and inventory in place. Match the panel headings, align the offered choices and separate the advice below them. Place the tabs directly beside the crest at every window size. Show the time source on hover instead of marking estimated durations in the run list.
+- **Desktop** — Move the device picker and settings into the header. Replace the shortcut footer with page-specific help under **?** and click the end of the timeline to follow the latest event.
 - **In-game** — Highlight Hourglass of Dreams reminders and reroll advice in Rare blue. Show the game’s hourglass illustration when available and keep the action visible without artwork. Shorten room hints and show a single unlocked ultimate by name.
 - **In-game** — Label the overlay breakdown “Damage” throughout a run, including after a checkpoint.
 - **Desktop** — Run History shows the difficulty and all recorded modifiers in one tooltip with game icons and full descriptions. Hover over the badges or select a run with the D-pad.
@@ -20,10 +22,11 @@
 - **Desktop** — Resume parsing growing recordings after checking the previous bytes. Keep long solo timelines in compressed blocks and reduce idle redraws when no controller is connected.
 - **Desktop + In-game** — Limit repeated talent matches, weigh rarity and specific interactions against competing offers, and account for nearby allies when ranking healing and shields.
 - **Desktop + In-game** — Scale defensive item scores with missing health and feather reserves while retaining damage evidence. Shared feathers carry less weight in co-op.
-- **Desktop** — Run History keeps Events and Latest in the footer and removes the duplicate buttons above the timeline.
 
 ### Fixed
 
+- **Desktop** — Use the same folders for local, remote and All Devices history. Archived copies stay out of the list, and moving a recording out of the active folder hides it after the next successful sync.
+- **Desktop** — Show library and sync notices beside the device selector, with details in Settings. Profile backups without a playable chapter are listed separately from unreadable files.
 - **CLI** — Recognize a Magic Mirror purchase after a solo transformation when a single matching grant and verified shard spend agree despite missing registration counters.
 - **In-game** — Preserve solo Sun Wukong’s inventory, talent roster and verified shard balance when Transfiguration leaves the game tracking a temporary hero.
 - **Desktop + In-game** — Keep a resumed run together when loading briefly shows level 32 or the player spends several minutes on the chapter results screen. Include checkpoint damage when the final score confirms it.

@@ -1,6 +1,8 @@
 mod build;
 mod challenges;
 mod commands;
+mod header;
+pub(super) use header::Help;
 mod stats;
 use super::{
     App, Connection, Request, Tab,
@@ -13,6 +15,7 @@ use eframe::egui::{Frame, *};
 use serde_json::Value;
 use std::{sync::Arc, time::Instant};
 
+const SECTION_SIZE: f32 = 20.;
 const BG: Color32 = Color32::from_rgb(19, 19, 25);
 const INK: Color32 = Color32::from_rgb(29, 28, 34);
 const PANEL: Color32 = Color32::from_rgb(37, 34, 37);
@@ -118,7 +121,7 @@ fn crest(ui: &mut Ui) {
 }
 fn section(ui: &mut Ui, name: &str, count: Option<usize>) {
     ui.horizontal(|ui| {
-        ui.label(title(name, 20.).color(GOLD));
+        ui.label(title(name, SECTION_SIZE).color(GOLD));
         if let Some(n) = count {
             ui.label(small(n.to_string()));
         }
@@ -231,146 +234,6 @@ impl App {
         }
         self.request(Request::Favorites(self.settings.clone()));
     }
-    fn header(&mut self, ctx: &Context) {
-        TopBottomPanel::top("crown")
-            .frame(
-                Frame::new()
-                    .fill(INK)
-                    .inner_margin(Margin::symmetric(19, if compact(ctx) { 4 } else { 10 })),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    crest(ui);
-                    if ui.available_width() > 850. {
-                        ui.label(title("Ravenswatch Buddy", 25.));
-                        ui.add_space(20.);
-                    }
-                    for (tab, name) in [
-                        (Tab::Runs, "Run History"),
-                        (Tab::Saves, "Saved Games"),
-                        (Tab::Options, "Settings"),
-                    ] {
-                        if tab != Tab::Runs {
-                            ui.add_space(16.);
-                        }
-                        let active = self.tab == tab;
-                        let response = ui.add(
-                            Button::new(title(name, 18.).color(if active { GOLD } else { DUST }))
-                                .frame(false),
-                        );
-                        if active {
-                            ui.painter().hline(
-                                response.rect.x_range(),
-                                response.rect.bottom() + 6.,
-                                Stroke::new(2_f32, GOLD),
-                            );
-                        }
-                        if response.clicked() {
-                            self.tab(tab);
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let offline = self.connection.error().is_some();
-                        if ui
-                            .add_enabled(self.pending == 0, Button::new("Refresh"))
-                            .clicked()
-                        {
-                            self.request(Request::Scan(true));
-                        }
-                        if ui.available_width() > 200. {
-                            let updating = self.pending != 0 && !offline;
-                            let label = if updating {
-                                "Updating…".to_owned()
-                            } else if self.src.all_devices {
-                                "Local + cached".into()
-                            } else {
-                                self.connection.label()
-                            };
-                            let response = ui.label(small(label));
-                            if offline {
-                                response.on_hover_text(
-                                    "Retrying every minute. Use Refresh to try now.",
-                                );
-                            }
-                            ui.painter().circle_filled(
-                                ui.cursor().right_center() - vec2(3., 0.),
-                                3.,
-                                if updating {
-                                    GOLD
-                                } else if offline {
-                                    RED
-                                } else {
-                                    MINT
-                                },
-                            );
-                        }
-                    });
-                });
-            });
-    }
-    fn server_picker(&mut self, ui: &mut Ui) {
-        let current = self.src.host.as_deref().unwrap_or(if self.src.all_devices {
-            "All Devices"
-        } else if self.src.local {
-            "Remote Hosts"
-        } else {
-            "Local folder"
-        });
-        let mut selected = None;
-        let mut add = false;
-        ComboBox::from_id_salt("library-picker")
-            .selected_text(RichText::new(current).color(GOLD))
-            .width(148.)
-            .truncate()
-            .show_ui(ui, |ui| {
-                ui.set_min_width(170.);
-                if ui
-                    .selectable_label(self.src.all_devices, "All Devices")
-                    .on_hover_text("Local and cached recordings. Open a server to sync it.")
-                    .clicked()
-                {
-                    selected = Some(ALL_DEVICES.to_owned());
-                }
-                ui.separator();
-                ui.label(RichText::new("Remote Hosts").color(GOLD));
-                for host in &self.servers.0 {
-                    if ui
-                        .selectable_label(self.src.host.as_ref() == Some(host), host)
-                        .clicked()
-                    {
-                        selected = Some(format!("ssh://{host}"));
-                    }
-                }
-                ui.separator();
-                if ui.button("+ Add server").clicked() {
-                    add = true;
-                    ui.close();
-                }
-                ui.separator();
-                let local = if cfg!(target_os = "macos") {
-                    "This Mac"
-                } else {
-                    "This device"
-                };
-                if ui.selectable_label(self.src.local, local).clicked() {
-                    selected = Some(String::new());
-                }
-            })
-            .response
-            .on_hover_text(self.connection.error().unwrap_or(current));
-        if add {
-            self.tab(Tab::Options);
-            self.setting = 0;
-            self.address.clear();
-            self.focus_address = true;
-        } else if let Some(value) = selected {
-            match Source::new(Some(&value)) {
-                Ok(src) => self.switch(src),
-                Err(e) => self.tell(e.to_string()),
-            }
-        }
-    }
-
     fn list(&mut self, ctx: &Context, input: &Input) -> Option<Arc<Run>> {
         let mut pick = None;
         let w = if compact(ctx) {
@@ -513,16 +376,7 @@ impl App {
                                 );
                             }
                             let label = if r.save.is_none() {
-                                format!(
-                                    "{}   ·   {}{}",
-                                    r.result,
-                                    if r.timing == review::Timing::Estimated {
-                                        "~"
-                                    } else {
-                                        ""
-                                    },
-                                    clock(r.end())
-                                )
+                                format!("{}   ·   {}", r.result, clock(r.end()))
                             } else if r.result == "Recovery"
                                 && let Some(ch) = num(r.last(), "chapter")
                             {
@@ -553,7 +407,8 @@ impl App {
             });
         pick
     }
-    fn timeline(&mut self, ui: &mut Ui, r: &Run, input: &Input) {
+    fn timeline(&mut self, ui: &mut Ui, r: &Run, input: &Input) -> bool {
+        let mut jump = input.accept;
         let end = r.end().max(1);
         if input.accept {
             self.follow = true;
@@ -579,17 +434,14 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.label(title(clock(self.cursor), 22.).color(GOLD));
-            let (label, reason) = match r.timing {
-                review::Timing::Game => ("Game", "Based on game clock samples."),
-                review::Timing::Estimated => (
-                    "Est.",
-                    "Estimated from recorded pauses and chapter transitions.",
-                ),
-                review::Timing::Recorded => {
-                    ("Recorded", "Game time unavailable. Includes idle time.")
+            let reason = match r.timing {
+                review::Timing::Game => "Based on game clock samples.",
+                review::Timing::Estimated => {
+                    "Estimated from recorded pauses and chapter transitions."
                 }
+                review::Timing::Recorded => "Game time unavailable. Includes idle time.",
             };
-            ui.label(small(format!("/  {}   {label}", clock(r.end()))))
+            ui.label(small(format!("/  {}", clock(r.end()))))
                 .on_hover_text(format!("{reason} Recording length {}", clock(r.wall_ms)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.available_width() > 130. {
@@ -654,7 +506,12 @@ impl App {
                     .min_by_key(|m| m.ms.abs_diff(ms))
                     .filter(|m| (x(m.ms) - pos.x).abs() < 6.)
             });
-            if resp.clicked() || resp.dragged() {
+            let latest = pos.distance(pos2(bar.right(), y)) <= 10.;
+            if resp.clicked() && latest {
+                jump = true;
+                self.follow = true;
+                self.cursor = r.end();
+            } else if resp.clicked() || resp.dragged() {
                 self.cursor = if resp.clicked() {
                     nearby.map_or(ms, |m| m.ms)
                 } else {
@@ -662,12 +519,24 @@ impl App {
                 };
                 self.follow = false;
             }
-            resp.on_hover_text_at_pointer(
-                nearby.map_or_else(|| clock(ms), |m| format!("{}   {}", clock(m.ms), m.label)),
-            );
+            if latest {
+                resp.on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Jump to latest event");
+            } else {
+                resp.on_hover_text_at_pointer(
+                    nearby.map_or_else(|| clock(ms), |m| format!("{}   {}", clock(m.ms), m.label)),
+                );
+            }
         }
+        p.circle(
+            pos2(bar.right(), y),
+            6.,
+            if self.follow { GOLD } else { INK },
+            Stroke::new(2_f32, GOLD),
+        );
         p.vline(x(self.cursor), bar.y_range(), Stroke::new(1.5_f32, PAPER));
         diamond(p, pos2(x(self.cursor), y), 7., GOLD, PAPER);
+        jump
     }
 }
 
@@ -756,9 +625,10 @@ impl App {
             self.confirm = Some(r.clone());
         }
         ui.add_space(5.);
-        if !saved {
-            paper(ui.ctx()).show(ui, |ui| self.timeline(ui, r, input));
-        }
+        let jump = !saved
+            && paper(ui.ctx())
+                .show(ui, |ui| self.timeline(ui, r, input))
+                .inner;
         let frame = r.at(self.cursor);
         let local = &frame.party[0];
         let mut selected = frame.selected(self.player.as_ref());
@@ -779,14 +649,7 @@ impl App {
                         };
                         ui.selectable_value(&mut selected, i, title(label, 16.));
                     }
-                    ui.label(small(match self.controls.device {
-                        super::input::Device::PlayStation | super::input::Device::DualSense => {
-                            "Share · switch"
-                        }
-                        super::input::Device::Switch => "− · switch",
-                        super::input::Device::Xbox => "View · switch",
-                        _ => "P · switch",
-                    }));
+                    ui.label(small(format!("{} · switch", self.controls.device.select())));
                 }
                 if let Some(picks) = crate::party::picks(local)
                     && (1..size).any(|i| crate::party::matched_pick(local, i).is_none())
@@ -808,15 +671,24 @@ impl App {
         if let Some(right) = sidebar {
             left.max.x = right.left() - 10.;
             ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
-                self.events(ui, r, input, true)
+                self.events(ui, r, input, true, jump)
             });
         }
-        ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
+        let mut offer = (selected == 0 && !saved && !frame.offers.is_empty())
+            .then(|| OfferCard::new(ui, left.width(), &frame.offers, &frame.advice));
+        if let Some(card) = &offer
+            && let Some(dock) = offer_rect(left, card.height(ui))
+        {
+            left.max.y = dock.top() - ui.spacing().item_spacing.y.max(8.);
+            ui.scope_builder(UiBuilder::new().max_rect(dock), |ui| card.show(ui));
+            offer = None;
+        }
+        ui.scope_builder(UiBuilder::new().id_salt("build").max_rect(left), |ui| {
             let details = |ui: &mut Ui| {
                     if !side && input.scroll != 0. {
                         ui.scroll_with_delta(vec2(0., input.scroll));
                     }
-                    if input.back || input.accept || (side && input.step != 0) {
+                    if input.back || input.accept || jump || (side && input.step != 0) {
                         ui.scroll_to_cursor(Some(Align::TOP));
                     }
                     if r.result == "Recovered" {
@@ -834,21 +706,7 @@ impl App {
                         ui.label("Safety copy of your profile before a restore. No saved chapter.");
                         return;
                     }
-                    if selected == 0 {
-                        stats::show(ui, row);
-                        if !frame.offers.is_empty() {
-                            paper(ui.ctx()).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(title("Offered", 17.).color(GOLD));
-                                    ui.label(&frame.offers);
-                                });
-                                if !frame.advice.is_empty() {
-                                    ui.label(small(format!("Current advice   ·   {}", frame.advice)));
-                                }
-                            });
-                        }
-                    } else if row.contains_key("peer_partial") {
+                    if selected != 0 && row.contains_key("peer_partial") {
                         ui.horizontal_wrapped(|ui|{
                             ui.label(small("Observed on this device"));
                             if let Some(hits) = num(row,"enemy_hits") {
@@ -868,7 +726,10 @@ impl App {
                     if !row.contains_key("peer_partial") {
                         self.build(ui, row, input);
                     }
-                    if !side && !saved { self.events(ui, r, input, false); }
+                    if let Some(card) = offer {
+                        card.show(ui);
+                    }
+                    if !side && !saved { self.events(ui, r, input, false, false); }
             };
             ScrollArea::vertical()
                 .id_salt(scroll_id)
@@ -877,7 +738,7 @@ impl App {
         });
     }
 
-    fn events(&mut self, ui: &mut Ui, r: &Run, input: &Input, sidebar: bool) {
+    fn events(&mut self, ui: &mut Ui, r: &Run, input: &Input, sidebar: bool, jump: bool) {
         paper(ui.ctx()).show(ui, |ui| {
             section(
                 ui,
@@ -896,7 +757,11 @@ impl App {
                 d.insert_temp(id, selection);
                 old != Some(selection)
             });
-            let follow = if sidebar { changed } else { input.step != 0 };
+            let follow = if sidebar {
+                changed || jump
+            } else {
+                input.step != 0
+            };
             let mut rows = |ui: &mut Ui| {
                 if sidebar && input.scroll != 0. {
                     ui.scroll_with_delta(vec2(0., input.scroll));
@@ -956,6 +821,78 @@ impl App {
         });
     }
 }
+
+struct OfferCard {
+    choices: Arc<Galley>,
+    advice: Option<Arc<Galley>>,
+}
+
+impl OfferCard {
+    const GAP: f32 = 4.;
+
+    fn new(ui: &Ui, width: f32, offers: &str, advice: &str) -> Self {
+        let width = width - paper(ui.ctx()).total_margin().sum().x;
+        let mut job = text::LayoutJob::default();
+        job.wrap.max_width = width;
+        job.append("Offered", 0., TextFormat::simple(face(SECTION_SIZE), GOLD));
+        let mut body = TextFormat::simple(TextStyle::Body.resolve(ui.style()), PAPER);
+        body.valign = Align::Center;
+        job.append(offers, 10., body);
+        let choices = ui.painter().layout_job(job);
+        let advice = (!advice.is_empty()).then(|| {
+            ui.painter().layout(
+                format!("Current advice · {advice}"),
+                FontId::proportional(12.),
+                DUST,
+                width,
+            )
+        });
+        Self { choices, advice }
+    }
+
+    fn height(&self, ui: &Ui) -> f32 {
+        paper(ui.ctx()).total_margin().sum().y
+            + self.choices.size().y
+            + self
+                .advice
+                .as_ref()
+                .map_or(0., |text| Self::GAP + text.size().y)
+    }
+
+    fn show(&self, ui: &mut Ui) {
+        paper(ui.ctx()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = Self::GAP;
+            ui.label(self.choices.clone());
+            if let Some(advice) = &self.advice {
+                ui.label(advice.clone());
+            }
+        });
+    }
+}
+
+fn offer_rect(area: Rect, height: f32) -> Option<Rect> {
+    // Let unusually long offers scroll with the build on short screens.
+    (height <= area.height() / 2.).then(|| {
+        Rect::from_min_max(
+            pos2(area.left(), area.bottom() - height),
+            area.right_bottom(),
+        )
+    })
+}
+
+#[test]
+fn docked_offers_leave_the_build_origin_and_width_unchanged() {
+    let area = Rect::from_min_size(pos2(24., 100.), vec2(475., 300.));
+    for height in [50., 85., 140.] {
+        let dock = offer_rect(area, height).unwrap();
+        assert_eq!(dock.x_range(), area.x_range());
+        assert_eq!(dock.bottom(), area.bottom());
+        assert_eq!(dock.height(), height);
+    }
+    assert!(offer_rect(area, 160.).is_none());
+}
+
 fn chronicle_rect(area: Rect, saved: bool) -> Option<Rect> {
     if saved || area.width() < 675. {
         return None;
@@ -1088,6 +1025,10 @@ fn settings_move_between_the_address_and_all_libraries() {
 }
 
 impl App {
+    fn library_notice(&self) -> bool {
+        self.library_warning.is_some() || matches!(self.connection, Connection::Partial(_))
+    }
+
     fn options(&mut self, ui: &mut Ui, input: &Input) {
         let local = if cfg!(target_os = "macos") {
             "This Mac"
@@ -1103,6 +1044,18 @@ impl App {
         self.setting = setting_index(self.setting, last, input);
         ui.label(title("Library settings", 32.));
         ui.add_space(10.);
+        if self.library_notice() {
+            paper(ui.ctx()).show(ui, |ui| {
+                section(ui, "Library details", None);
+                if let Connection::Partial(reason) = &self.connection {
+                    ui.add(Label::new(format!("Partial sync · {reason}")).wrap());
+                }
+                if let Some(warning) = &self.library_warning {
+                    ui.add(Label::new(warning).wrap().selectable(true));
+                }
+            });
+            ui.add_space(10.);
+        }
         let mut connect = false;
         paper(ui.ctx()).show(ui, |ui| {
             section(ui, "Data source", None);
@@ -1215,20 +1168,22 @@ impl App {
         let mut accept = false;
         let mut cancel = input.back;
         let device = self.controls.device;
-        let sheet = device.sheet();
-        let texture = self.textures.get(&format!("/{sheet}")).map(|t| t.id());
-        let Some(r) = &self.confirm else { return };
+        let Some(r) = self.confirm.clone() else {
+            return;
+        };
         Modal::new(Id::new("confirm")).frame(paper(ctx).inner_margin(26)).show(ctx, |ui| {
             ui.set_width(430.);
             ui.spacing_mut().item_spacing.y=10.;
             ui.label(title("Restore this profile?", 26.));
             let chapter=num(r.last(),"chapter").map(|n|format!("   ·   {}",chapter_label(n))).unwrap_or_default();
-            ui.label(format!("{}{chapter}   ·   {}", outcome(r), r.when.format("%d %b %Y  %H:%M")));
+            ui.label(format!("{}{chapter}   ·   {}", outcome(&r), r.when.format("%d %b %Y  %H:%M")));
             ui.label(title("Your current profile will be backed up",19.).color(GOLD));
             ui.label("Buddy verifies a recovery copy before switching profiles. If the backup fails, nothing changes.");
             ui.label("You’ll play with the ranks and unlocks from this save. To switch back, restore Previous profile in Saved Games. Progress from the two profiles stays separate.");
             ui.label(small("Keep the game closed until restoration completes."));
             ui.add_space(6.);
+            let sheet=self.texture(ui,"",device.sheet());
+            let texture=self.textures.get(&sheet).map(|t|t.id());
             let [back, ok] = commands::restore_buttons(ui, device, texture);
             cancel |= back;
             accept = ok || input.accept;
@@ -1248,9 +1203,9 @@ impl App {
         if self.confirm.is_some() {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
-        self.header(ctx);
-        self.command_bar(ctx, &mut raw);
         let modal = self.confirm.is_some();
+        let help_button = self.header(ctx);
+        let visible = self.help.update(&help_button, &mut raw, modal);
         if raw.tab != 0 {
             ctx.memory_mut(|m| m.stop_text_input());
         }
@@ -1275,13 +1230,6 @@ impl App {
                 if compact(ctx) {
                     ui.spacing_mut().item_spacing.y = 4.;
                 }
-                if let Connection::Partial(reason) = &self.connection {
-                    ui.label(RichText::new(format!("Partial sync · {reason}")).color(GOLD));
-                }
-                if let Some(warning) = &self.library_warning {
-                    ui.label(RichText::new("Some library files could not be read").color(GOLD))
-                        .on_hover_text(warning);
-                }
                 if self.tab == Tab::Options {
                     ScrollArea::vertical().show(ui, |ui| {
                         if input.scroll != 0. {
@@ -1289,8 +1237,8 @@ impl App {
                         }
                         self.options(ui, input)
                     });
-                } else if let Some(r) = pick {
-                    self.detail(ui, &r, input);
+                } else if let Some(r) = &pick {
+                    self.detail(ui, r, input);
                 } else {
                     ui.vertical_centered(|ui| {
                         ui.add_space(ui.available_height() * 0.32);
@@ -1324,6 +1272,11 @@ impl App {
             });
         if modal {
             self.modal(ctx, &raw);
+        } else if visible && self.confirm.is_none() {
+            let party = pick
+                .as_ref()
+                .is_some_and(|r| r.at(self.cursor).party.len() > 1);
+            self.help_panel(ctx, &help_button, party);
         }
         if let Some((note, until)) = &self.toast
             && Instant::now() < *until
