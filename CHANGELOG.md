@@ -13,6 +13,7 @@
 
 ### Changed
 
+- **Desktop** — Dock offers below the build so stepping through choices keeps damage and inventory in place. Show the time source on hover instead of marking estimated durations in the run list.
 - **Desktop** — Move the device picker and settings into the header. Replace the shortcut footer with page-specific help under **?** and click the end of the timeline to follow the latest event.
 - **In-game** — Highlight Hourglass of Dreams reminders and reroll advice in Rare blue. Show the game’s hourglass illustration when available and keep the action visible without artwork. Shorten room hints and show a single unlocked ultimate by name.
 - **In-game** — Label the overlay breakdown “Damage” throughout a run, including after a checkpoint.

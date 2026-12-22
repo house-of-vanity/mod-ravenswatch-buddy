@@ -375,16 +375,7 @@ impl App {
                                 );
                             }
                             let label = if r.save.is_none() {
-                                format!(
-                                    "{}   ·   {}{}",
-                                    r.result,
-                                    if r.timing == review::Timing::Estimated {
-                                        "~"
-                                    } else {
-                                        ""
-                                    },
-                                    clock(r.end())
-                                )
+                                format!("{}   ·   {}", r.result, clock(r.end()))
                             } else if r.result == "Recovery"
                                 && let Some(ch) = num(r.last(), "chapter")
                             {
@@ -442,17 +433,14 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.label(title(clock(self.cursor), 22.).color(GOLD));
-            let (label, reason) = match r.timing {
-                review::Timing::Game => ("Game", "Based on game clock samples."),
-                review::Timing::Estimated => (
-                    "Est.",
-                    "Estimated from recorded pauses and chapter transitions.",
-                ),
-                review::Timing::Recorded => {
-                    ("Recorded", "Game time unavailable. Includes idle time.")
+            let reason = match r.timing {
+                review::Timing::Game => "Based on game clock samples.",
+                review::Timing::Estimated => {
+                    "Estimated from recorded pauses and chapter transitions."
                 }
+                review::Timing::Recorded => "Game time unavailable. Includes idle time.",
             };
-            ui.label(small(format!("/  {}   {label}", clock(r.end()))))
+            ui.label(small(format!("/  {}", clock(r.end()))))
                 .on_hover_text(format!("{reason} Recording length {}", clock(r.wall_ms)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.available_width() > 130. {
@@ -685,7 +673,19 @@ impl App {
                 self.events(ui, r, input, true, jump)
             });
         }
-        ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
+        let mut offer = (selected == 0 && !saved && !frame.offers.is_empty())
+            .then(|| offer_text(ui, left.width(), &frame.offers, &frame.advice));
+        if let Some(text) = &offer {
+            let height = text.size().y + paper(ui.ctx()).total_margin().sum().y;
+            if let Some(dock) = offer_rect(left, height) {
+                left.max.y = dock.top() - ui.spacing().item_spacing.y.max(8.);
+                ui.scope_builder(UiBuilder::new().max_rect(dock), |ui| {
+                    show_offer(ui, text.clone())
+                });
+                offer = None;
+            }
+        }
+        ui.scope_builder(UiBuilder::new().id_salt("build").max_rect(left), |ui| {
             let details = |ui: &mut Ui| {
                     if !side && input.scroll != 0. {
                         ui.scroll_with_delta(vec2(0., input.scroll));
@@ -708,21 +708,7 @@ impl App {
                         ui.label("Safety copy of your profile before a restore. No saved chapter.");
                         return;
                     }
-                    if selected == 0 {
-                        stats::show(ui, row);
-                        if !frame.offers.is_empty() {
-                            paper(ui.ctx()).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(title("Offered", 17.).color(GOLD));
-                                    ui.label(&frame.offers);
-                                });
-                                if !frame.advice.is_empty() {
-                                    ui.label(small(format!("Current advice   ·   {}", frame.advice)));
-                                }
-                            });
-                        }
-                    } else if row.contains_key("peer_partial") {
+                    if selected != 0 && row.contains_key("peer_partial") {
                         ui.horizontal_wrapped(|ui|{
                             ui.label(small("Observed on this device"));
                             if let Some(hits) = num(row,"enemy_hits") {
@@ -741,6 +727,9 @@ impl App {
                     self.damage(ui, row);
                     if !row.contains_key("peer_partial") {
                         self.build(ui, row, input);
+                    }
+                    if let Some(text) = offer {
+                        show_offer(ui, text);
                     }
                     if !side && !saved { self.events(ui, r, input, false, false); }
             };
@@ -834,6 +823,55 @@ impl App {
         });
     }
 }
+
+fn offer_text(ui: &Ui, width: f32, offers: &str, advice: &str) -> Arc<Galley> {
+    let mut job = text::LayoutJob::default();
+    job.wrap.max_width = width - paper(ui.ctx()).total_margin().sum().x;
+    job.append("Offered", 0., TextFormat::simple(face(17.), GOLD));
+    job.append(
+        offers,
+        8.,
+        TextFormat::simple(TextStyle::Body.resolve(ui.style()), PAPER),
+    );
+    if !advice.is_empty() {
+        job.append(
+            &format!("\nCurrent advice   ·   {advice}"),
+            0.,
+            TextFormat::simple(FontId::proportional(12.), DUST),
+        );
+    }
+    ui.painter().layout_job(job)
+}
+
+fn show_offer(ui: &mut Ui, text: Arc<Galley>) {
+    paper(ui.ctx()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(text);
+    });
+}
+
+fn offer_rect(area: Rect, height: f32) -> Option<Rect> {
+    // Let unusually long offers scroll with the build on short screens.
+    (height <= area.height() / 2.).then(|| {
+        Rect::from_min_max(
+            pos2(area.left(), area.bottom() - height),
+            area.right_bottom(),
+        )
+    })
+}
+
+#[test]
+fn docked_offers_leave_the_build_origin_and_width_unchanged() {
+    let area = Rect::from_min_size(pos2(24., 100.), vec2(475., 300.));
+    for height in [50., 85., 140.] {
+        let dock = offer_rect(area, height).unwrap();
+        assert_eq!(dock.x_range(), area.x_range());
+        assert_eq!(dock.bottom(), area.bottom());
+        assert_eq!(dock.height(), height);
+    }
+    assert!(offer_rect(area, 160.).is_none());
+}
+
 fn chronicle_rect(area: Rect, saved: bool) -> Option<Rect> {
     if saved || area.width() < 675. {
         return None;
