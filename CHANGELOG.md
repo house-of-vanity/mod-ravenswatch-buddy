@@ -13,6 +13,7 @@
 
 ### Changed
 
+- **Desktop** — Move the device picker and settings into the header. Replace the shortcut footer with page-specific help under **?** and click the end of the timeline to follow the latest event.
 - **In-game** — Highlight Hourglass of Dreams reminders and reroll advice in Rare blue. Show the game’s hourglass illustration when available and keep the action visible without artwork. Shorten room hints and show a single unlocked ultimate by name.
 - **In-game** — Label the overlay breakdown “Damage” throughout a run, including after a checkpoint.
 - **Desktop** — Run History shows the difficulty and all recorded modifiers in one tooltip with game icons and full descriptions. Hover over the badges or select a run with the D-pad.
@@ -20,7 +21,6 @@
 - **Desktop** — Resume parsing growing recordings after checking the previous bytes. Keep long solo timelines in compressed blocks and reduce idle redraws when no controller is connected.
 - **Desktop + In-game** — Limit repeated talent matches, weigh rarity and specific interactions against competing offers, and account for nearby allies when ranking healing and shields.
 - **Desktop + In-game** — Scale defensive item scores with missing health and feather reserves while retaining damage evidence. Shared feathers carry less weight in co-op.
-- **Desktop** — Run History keeps Events and Latest in the footer and removes the duplicate buttons above the timeline.
 
 ### Fixed
 

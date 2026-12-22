@@ -55,7 +55,7 @@ Start a private lobby. Each player who wants suggestions or a recording runs Bud
 
 - Open the map to see ally damage from enemy hits observed on this device during the current chapter. Death’s Door alerts also appear during combat.
 - Co-op telemetry and recordings automatically include available lobby display names, even for teammates without Buddy. This also applies to synced copies. The overlay, Run History and comparison report keep names hidden.
-- In Run History, select an observed ally or press **P** (controller **View**, **Share** or **−**). The Chronicle and recommendations belong to the recording player. A lobby pick alone cannot identify a damage slot.
+- In Run History, select an observed ally or press **P** (controller **View**, **Share**/**Create** or **−**). The Chronicle and recommendations belong to the recording player. A lobby pick alone cannot identify a damage slot.
 - To compare clients, run `ravenswatch-buddy party <recording>` on each machine. The summary omits player names and account IDs. Keep raw recordings and saves private.
 
 ## Browse runs
@@ -67,6 +67,7 @@ Start a private lobby. Each player who wants suggestions or a recording runs Bud
 The viewer can open existing libraries without the game or mod. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
 
 - In **Run History**, select a run and scrub the timeline or select a Chronicle event. Hover over a talent or item for details. A tilde marks an estimated duration.
+- Hover over **?** for page shortcuts or click to pin them. Toggle help with **F1** or **?**, **Menu** on Xbox or Steam Deck, **Options** on PlayStation, or **+** on Switch. Click the end of the timeline to follow the latest event.
 - With a controller, change tabs with the triggers, browse runs and events with the D-pad, inspect items with the left stick, and scroll the Chronicle with the right stick.
 - On Windows, the viewer supports Xbox and other XInput-compatible controllers.
 - To browse another device, select **Add server** and enter an SSH alias or `user@host` with working key authentication. Remote access is read-only. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer. To remove a server, switch to another library and choose **Forget**. This deletes its cached runs, saves, artwork and server-specific favorites on this device. Remote files stay intact.
