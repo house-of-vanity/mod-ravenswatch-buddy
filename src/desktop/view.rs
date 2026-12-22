@@ -15,6 +15,7 @@ use eframe::egui::{Frame, *};
 use serde_json::Value;
 use std::{sync::Arc, time::Instant};
 
+const SECTION_SIZE: f32 = 20.;
 const BG: Color32 = Color32::from_rgb(19, 19, 25);
 const INK: Color32 = Color32::from_rgb(29, 28, 34);
 const PANEL: Color32 = Color32::from_rgb(37, 34, 37);
@@ -120,7 +121,7 @@ fn crest(ui: &mut Ui) {
 }
 fn section(ui: &mut Ui, name: &str, count: Option<usize>) {
     ui.horizontal(|ui| {
-        ui.label(title(name, 20.).color(GOLD));
+        ui.label(title(name, SECTION_SIZE).color(GOLD));
         if let Some(n) = count {
             ui.label(small(n.to_string()));
         }
@@ -827,7 +828,7 @@ impl App {
 fn offer_text(ui: &Ui, width: f32, offers: &str, advice: &str) -> Arc<Galley> {
     let mut job = text::LayoutJob::default();
     job.wrap.max_width = width - paper(ui.ctx()).total_margin().sum().x;
-    job.append("Offered", 0., TextFormat::simple(face(17.), GOLD));
+    job.append("Offered", 0., TextFormat::simple(face(SECTION_SIZE), GOLD));
     job.append(
         offers,
         8.,
