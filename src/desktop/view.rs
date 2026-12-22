@@ -675,16 +675,13 @@ impl App {
             });
         }
         let mut offer = (selected == 0 && !saved && !frame.offers.is_empty())
-            .then(|| offer_text(ui, left.width(), &frame.offers, &frame.advice));
-        if let Some(text) = &offer {
-            let height = text.size().y + paper(ui.ctx()).total_margin().sum().y;
-            if let Some(dock) = offer_rect(left, height) {
-                left.max.y = dock.top() - ui.spacing().item_spacing.y.max(8.);
-                ui.scope_builder(UiBuilder::new().max_rect(dock), |ui| {
-                    show_offer(ui, text.clone())
-                });
-                offer = None;
-            }
+            .then(|| OfferCard::new(ui, left.width(), &frame.offers, &frame.advice));
+        if let Some(card) = &offer
+            && let Some(dock) = offer_rect(left, card.height(ui))
+        {
+            left.max.y = dock.top() - ui.spacing().item_spacing.y.max(8.);
+            ui.scope_builder(UiBuilder::new().max_rect(dock), |ui| card.show(ui));
+            offer = None;
         }
         ui.scope_builder(UiBuilder::new().id_salt("build").max_rect(left), |ui| {
             let details = |ui: &mut Ui| {
@@ -729,8 +726,8 @@ impl App {
                     if !row.contains_key("peer_partial") {
                         self.build(ui, row, input);
                     }
-                    if let Some(text) = offer {
-                        show_offer(ui, text);
+                    if let Some(card) = offer {
+                        card.show(ui);
                     }
                     if !side && !saved { self.events(ui, r, input, false, false); }
             };
@@ -825,30 +822,53 @@ impl App {
     }
 }
 
-fn offer_text(ui: &Ui, width: f32, offers: &str, advice: &str) -> Arc<Galley> {
-    let mut job = text::LayoutJob::default();
-    job.wrap.max_width = width - paper(ui.ctx()).total_margin().sum().x;
-    job.append("Offered", 0., TextFormat::simple(face(SECTION_SIZE), GOLD));
-    job.append(
-        offers,
-        8.,
-        TextFormat::simple(TextStyle::Body.resolve(ui.style()), PAPER),
-    );
-    if !advice.is_empty() {
-        job.append(
-            &format!("\nCurrent advice   ·   {advice}"),
-            0.,
-            TextFormat::simple(FontId::proportional(12.), DUST),
-        );
-    }
-    ui.painter().layout_job(job)
+struct OfferCard {
+    choices: Arc<Galley>,
+    advice: Option<Arc<Galley>>,
 }
 
-fn show_offer(ui: &mut Ui, text: Arc<Galley>) {
-    paper(ui.ctx()).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(text);
-    });
+impl OfferCard {
+    const GAP: f32 = 4.;
+
+    fn new(ui: &Ui, width: f32, offers: &str, advice: &str) -> Self {
+        let width = width - paper(ui.ctx()).total_margin().sum().x;
+        let mut job = text::LayoutJob::default();
+        job.wrap.max_width = width;
+        job.append("Offered", 0., TextFormat::simple(face(SECTION_SIZE), GOLD));
+        let mut body = TextFormat::simple(TextStyle::Body.resolve(ui.style()), PAPER);
+        body.valign = Align::Center;
+        job.append(offers, 10., body);
+        let choices = ui.painter().layout_job(job);
+        let advice = (!advice.is_empty()).then(|| {
+            ui.painter().layout(
+                format!("Current advice · {advice}"),
+                FontId::proportional(12.),
+                DUST,
+                width,
+            )
+        });
+        Self { choices, advice }
+    }
+
+    fn height(&self, ui: &Ui) -> f32 {
+        paper(ui.ctx()).total_margin().sum().y
+            + self.choices.size().y
+            + self
+                .advice
+                .as_ref()
+                .map_or(0., |text| Self::GAP + text.size().y)
+    }
+
+    fn show(&self, ui: &mut Ui) {
+        paper(ui.ctx()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = Self::GAP;
+            ui.label(self.choices.clone());
+            if let Some(advice) = &self.advice {
+                ui.label(advice.clone());
+            }
+        });
+    }
 }
 
 fn offer_rect(area: Rect, height: f32) -> Option<Rect> {

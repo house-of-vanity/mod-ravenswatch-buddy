@@ -391,7 +391,13 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
         String::new()
     } else {
         crate::hud::advice(&Snapshot::Fresh(row.clone()))
-            .map(|(name, detail)| format!("{name}   {detail}"))
+            .map(
+                |(name, detail)| match (name.is_empty(), detail.is_empty()) {
+                    (true, _) => detail,
+                    (_, true) => name,
+                    _ => format!("{name} · {detail}"),
+                },
+            )
             .unwrap_or_default()
     };
     recovery.update(&mut row);
