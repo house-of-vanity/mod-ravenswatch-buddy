@@ -358,6 +358,7 @@ struct App {
     confirm: Option<Arc<Run>>,
     toast: Option<(String, Instant)>,
     controls: input::Controls,
+    help: view::Help,
     icons: crate::hud::icons::Icons,
     textures: std::collections::HashMap<String, egui::TextureHandle>,
 }
@@ -412,6 +413,7 @@ impl App {
             confirm: None,
             toast: None,
             controls,
+            help: Default::default(),
             icons: Default::default(),
             textures: Default::default(),
         }
@@ -643,7 +645,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn initial_window_leaves_room_for_the_footer_and_desktop() {
+    fn initial_window_fits_the_desktop() {
         let large = fit_window(INITIAL_SIZE, egui::vec2(1512., 982.));
         assert_eq!(large, INITIAL_SIZE);
         let zoom = if cfg!(target_os = "linux") {
@@ -663,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_windows_keep_room_for_the_footer_and_sidebar() {
+    fn compact_windows_keep_room_for_the_header_and_sidebar() {
         for w in [480., 640., 760., 960., 1280., 1920., 3840.] {
             for h in [320., 400., 520., 675., 800., 1080., 2160.] {
                 let size = egui::vec2(w, h);

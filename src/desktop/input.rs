@@ -59,6 +59,7 @@ pub struct Input {
     pub action: bool,
     pub star: bool,
     pub player: bool,
+    pub help: bool,
 }
 
 impl Input {
@@ -175,6 +176,7 @@ impl Pad {
         input.action = edge(2);
         input.star = edge(3);
         input.player = edge(4);
+        input.help = edge(6);
     }
 }
 #[derive(Default)]
@@ -226,9 +228,27 @@ impl Controls {
         let typing = ctx.wants_keyboard_input();
         ctx.input(|i| {
             let p = |k| i.key_pressed(k);
+            let help = i.focused
+                && i.events.iter().any(|e| match e {
+                    Event::Key {
+                        key: Key::F1,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    } => true,
+                    Event::Key {
+                        key: Key::Questionmark,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    } => !typing,
+                    Event::Text(text) => !typing && text == "?",
+                    _ => false,
+                });
             if typing || !i.focused {
                 return Input {
                     back: p(Key::Escape),
+                    help,
                     ..Default::default()
                 };
             }
@@ -252,6 +272,7 @@ impl Controls {
                 action: p(Key::R),
                 star: p(Key::F),
                 player: p(Key::P),
+                help,
             }
         })
     }
@@ -317,4 +338,39 @@ fn left_stick_selects_one_grid_direction_and_ignores_drift() {
     assert_eq!(stick_direction(i16::MIN, 1000), [-1, 0]);
     assert_eq!(stick_direction(19000, 0), [1, 0]);
     assert_eq!(stick_direction(0, -19000), [0, -1]);
+}
+
+#[test]
+fn help_respects_typing_and_key_repeats() {
+    let ctx = egui::Context::default();
+    let mut controls = Controls::default();
+    let f1 = |repeat| egui::Event::Key {
+        key: Key::F1,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut frame = |event, typing| {
+        let mut help = false;
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if typing {
+                        ui.text_edit_singleline(&mut String::new()).request_focus();
+                    }
+                    help = controls.read(ctx, false).help;
+                });
+            },
+        );
+        help
+    };
+    assert!(frame(egui::Event::Text("?".into()), false));
+    assert!(!frame(egui::Event::Text("?".into()), true));
+    assert!(frame(f1(false), true));
+    assert!(!frame(f1(true), true));
 }
