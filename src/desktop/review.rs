@@ -1109,6 +1109,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn scarlet_primary_bleed_uses_evisceration_art_in_recorded_builds() {
+        let row = json!({"hero_name":"Scarlet","held_talents":"Skill Controller Primary Bleed",
+            "talent_tiers":"Skill Controller Primary Bleed=0"});
+        let build = talents(row.as_object().unwrap());
+        assert_eq!(build[0].0, "Evisceration");
+        assert!(crate::hud::icons::catalog().contains_key(&format!("Scarlet/{}", build[0].0)));
+    }
+
+    #[test]
     fn recording_line_reads_are_bounded_before_allocation() {
         let mut input = std::io::Cursor::new(b"1234567890\n");
         let mut line = String::new();

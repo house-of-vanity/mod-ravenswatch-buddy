@@ -29,6 +29,9 @@
 
 ### Fixed
 
+- **In-game** — Keep local ability icons on results when Gamescope changes resolution. Accept Steam screenshots with up to two extra scanlines when creating Buddy copies.
+- **Desktop** — Center party labels and the switch hint alongside the player buttons.
+
 - **Desktop + In-game** — Recognize Scarlet’s Evisceration in Run History and restore talent suggestions when it appears in a choice.
 - **Desktop + In-game** — Keep the saved inventory, damage and run link when a solo hero gains a level as the next chapter loads. Sandman can suggest purchases again without hiding the new level.
 - **Desktop + In-game** — Recognize Kintarō’s Berserk in live choices and recorded runs. Buddy can rank both offers again and describes Berserk as an internal damage talent instead of a heal.
