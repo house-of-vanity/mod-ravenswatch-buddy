@@ -28,6 +28,12 @@ with tempfile.TemporaryDirectory(prefix="Buddy portable ") as tmp:
             raise RuntimeError("Unexpected portable ZIP contents")
         payload.extractall(folder)
 
+    # PE32+ Subsystem field at optional header + 68. Windows GUI is 2.
+    image = (folder / "ravenswatch-buddy.exe").read_bytes()
+    subsystem = int.from_bytes(image[60:64], "little") + 24 + 68
+    if image[subsystem:subsystem + 2] != b"\x02\x00":
+        raise RuntimeError("Portable viewer would open a console")
+
     installed = Path(tmp) / "installed"
     env = dict(os.environ, RW_BUDDY_HOME=str(installed), XDG_STATE_HOME=str(installed), LOCALAPPDATA=str(installed))
 

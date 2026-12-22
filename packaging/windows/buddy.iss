@@ -33,6 +33,7 @@ Name: "overlay"; Description: "Overlay - get suggestions and record runs (requir
 Source: "..\..\target\python-3.14.4\*"; DestDir: "{app}\overlay"; Components: overlay; Flags: ignoreversion; Excludes: "*.cat"
 Source: "..\linux\rsmm_setup.py"; DestDir: "{app}\overlay"; Components: overlay; Flags: ignoreversion
 Source: "overlay.py"; DestDir: "{app}\overlay"; Components: overlay; Flags: ignoreversion
+Source: "{#SourceDir}\BuddyViewer.exe"; DestDir: "{app}"; Components: viewer; Flags: ignoreversion
 Source: "{#SourceDir}\ravenswatch-buddy.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\target\ThirdPartyNotices.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\..\data\germania-one\OFL.txt"; DestDir: "{app}\licenses"; DestName: "GermaniaOne-OFL.txt"; Flags: ignoreversion
@@ -40,11 +41,12 @@ Source: "..\..\target\RavenswatchOverlay.zip"; DestDir: "{app}\overlay"; Compone
 Source: "{tmp}\install.json"; DestDir: "{app}\overlay"; Components: overlay; Flags: external ignoreversion
 
 [Icons]
-Name: "{group}\Ravenswatch Buddy"; Filename: "{app}\ravenswatch-buddy.exe"; Components: viewer
-Name: "{group}\Ravenswatch with Buddy"; Filename: "{app}\overlay\pythonw.exe"; Parameters: "-B overlay.py launch"; WorkingDir: "{app}\overlay"; IconFilename: "{app}\ravenswatch-buddy.exe"; Components: overlay
+Name: "{group}\Ravenswatch Buddy"; Filename: "{app}\BuddyViewer.exe"; Components: viewer; Comment: "Browse recorded runs and saves"
+Name: "{group}\Ravenswatch with Buddy"; Filename: "{app}\overlay\pythonw.exe"; Comment: "Play Ravenswatch with the overlay and automatic run recording"; Parameters: "-B overlay.py launch"; WorkingDir: "{app}\overlay"; IconFilename: "{app}\ravenswatch-buddy.exe"; Components: overlay
 
 [Run]
-Filename: "{app}\ravenswatch-buddy.exe"; Description: "Open Ravenswatch Buddy"; Components: viewer; Flags: nowait postinstall skipifsilent
+Filename: "{app}\overlay\pythonw.exe"; Parameters: "-B overlay.py launch"; WorkingDir: "{app}\overlay"; Description: "Play Ravenswatch with Buddy and record runs"; Components: overlay; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\BuddyViewer.exe"; Description: "Open Desktop Buddy to browse recordings"; Components: viewer; Flags: nowait postinstall skipifsilent
 
 [Code]
 var
@@ -62,7 +64,7 @@ begin
   Result := '';
   ErrorFile := ExpandConstant('{tmp}\buddy-error.txt');
   DeleteFile(ErrorFile);
-  Ran := Exec(Dir + '\python.exe', '-B overlay.py ' + Args + ' "' + ErrorFile + '"',
+  Ran := Exec(Dir + '\pythonw.exe', '-B overlay.py ' + Args + ' "' + ErrorFile + '"',
               Dir, SW_HIDE, ewWaitUntilTerminated, Code);
   if Ran and (Code = 0) then exit;
   Result := 'Buddy could not run the overlay helper. Check RSMM and the selected folders.';

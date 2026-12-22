@@ -65,14 +65,17 @@ elif [[ ${1:-} == --windows ]]; then
         echo 'Build Windows Setup with x64 MSVC Rust on Windows' >&2
         exit 1
     }
+    binaries="${CARGO_TARGET_DIR:-target}/$target/release"
+    # Preserve console I/O for scripts and the recorder. Launch the viewer as a GUI.
+    cargo build --locked --release --features windows-gui --target "$target"
+    cp "$binaries/ravenswatch-buddy.exe" "$binaries/BuddyViewer.exe"
     cargo build --locked --release --features desktop --target "$target"
     python -X utf8 packaging/notices.py "$target" target/ThirdPartyNotices.txt
     python -X utf8 packaging/mod.py --standard
     archive="ravenswatch-buddy-setup-$version-windows-x86_64.exe"
     portable="ravenswatch-buddy-desktop-$version-windows-x86_64.zip"
-    binaries="${CARGO_TARGET_DIR:-target}/$target/release"
     pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "$binaries" "${archive%.exe}"
-    python -X utf8 packaging/windows/portable.py "$binaries/ravenswatch-buddy.exe" "target/$portable"
+    python -X utf8 packaging/windows/portable.py "$binaries/BuddyViewer.exe" "target/$portable"
 elif [[ $# == 0 ]]; then
     target=x86_64-unknown-linux-gnu
     cargo build --locked --release --features desktop --target "$target"

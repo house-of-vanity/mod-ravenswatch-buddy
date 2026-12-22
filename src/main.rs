@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(windows, feature = "windows-gui", not(test)),
+    windows_subsystem = "windows"
+)]
+
 mod advisor;
 mod audit;
 mod choices;
@@ -383,6 +388,25 @@ fn main() -> Result<()> {
                 .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe) =>
         {
             Ok(())
+        }
+        #[cfg(all(windows, feature = "windows-gui", not(test)))]
+        Err(err) if std::env::args_os().len() == 1 => {
+            use windows_sys::{
+                Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
+                core::w,
+            };
+            let text: Vec<u16> = format!("Could not open Desktop Buddy.\n\n{err}\0")
+                .encode_utf16()
+                .collect();
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    text.as_ptr(),
+                    w!("Ravenswatch Buddy"),
+                    MB_ICONERROR,
+                )
+            };
+            Err(err)
         }
         result => result,
     }

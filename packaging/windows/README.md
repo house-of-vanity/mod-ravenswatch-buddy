@@ -16,7 +16,7 @@ bash package.sh --windows
 
 The build uses the `desktop` feature and embeds the Buddy icon. `build-setup.ps1` downloads portable Inno Setup 7.1.1 and the [Python 3.14.4 embeddable distribution](https://www.python.org/downloads/release/python-3144/) and verifies both SHA-256 digests. The overlay component installs Python privately for setup, launch and removal. The viewer works without Python or RSMM.
 
-Find the unsigned installer and portable Desktop Buddy ZIP in `target/`. Both use the same Rust build. The ZIP includes only the executable, the `Buddy.portable.txt` marker with instructions, and licenses. The marker selects the desktop interface and puts Buddy's library in `Data` beside the executable, even when `RW_BUDDY_HOME` is set. Extract it separately from an installed copy.
+Find the unsigned installer and portable Desktop Buddy ZIP in `target/`. Both use the same Windows GUI build. Setup installs the viewer as `BuddyViewer.exe` and keeps `ravenswatch-buddy.exe` as a console program for scripts, diagnostics and the recorder. The ZIP includes only the executable, the `Buddy.portable.txt` marker with instructions, and licenses. The marker selects the desktop interface and puts Buddy's library in `Data` beside the executable, even when `RW_BUDDY_HOME` is set. Extract it separately from an installed copy.
 
 If a locally running Buddy locks its EXE, use a separate Cargo output directory, for example `CARGO_TARGET_DIR=target/verify bash package.sh --windows`. The final packages and their test checksums still go to `target/`.
 
@@ -54,6 +54,10 @@ The [desktop app](https://github.com/Ravenswatch-Modding/RavenswatchModManager/r
 If the original game, RSMM profile or CLI is missing, the uninstaller offers to remove only Buddy’s application files and shortcuts. The mod can remain active. Remove it in RSMM when the profile is available again, then reinstall Buddy with the new paths if needed.
 
 Unattended removal stops by default when a dependency is missing. Pass `/LOCALONLY=1` to the uninstaller to accept this fallback. A running game or failed RSMM apply still blocks removal.
+
+## Pre-release playtests
+
+Use the Setup EXE and portable ZIP from `bash package.sh --windows` on native Windows x64, with the same checks as the tag workflow. Record the commit, checksums, game version, RSMM version and selected components. If a native builder is unavailable, wait for the tagged packages. Keep private debug launchers out of the installation test.
 
 ## Verify a live game
 
