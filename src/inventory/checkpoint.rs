@@ -12,7 +12,8 @@ pub struct Checkpoint {
     damage: Option<Value>,
     play_ms: Option<u64>,
     unknown_melody: bool,
-    corrected_run: std::cell::Cell<Option<u64>>,
+    // Combat run and the opening level repeated by the collector.
+    corrected_run: std::cell::Cell<Option<(u64, u64)>>,
 }
 
 // Object indices vary across saves. Ambiguous records can belong to other players.
@@ -216,28 +217,60 @@ impl Checkpoint {
         row.insert("resume_shards".into(), self.shards.into());
     }
 
-    // Loading can report 32 in any chapter. The collector repeats that
-    // opening level even after the player levels up or switches maps.
+    // A level-up can precede the first sample in the next chapter.
+    fn opening_level_up(&self, row: &Row, level: u64) -> bool {
+        let n = |k| row.get(k).and_then(Value::as_u64);
+        let Some(saved) = self.damage.as_ref().and_then(|d| d.get("total")?.as_f64()) else {
+            return false;
+        };
+        if n("hero_count") != Some(1)
+            || n("game_session_size") != Some(1)
+            || n("play_ms") != Some(0)
+            || !row.contains_key("hero_name")
+            || row.contains_key("hero_binding_lost")
+            || row.contains_key("transformed_hero")
+            || row
+                .get("damage")
+                .and_then(Value::as_f64)
+                .and_then(|raw| crate::combat::game_total(raw, saved))
+                != Some(saved)
+        {
+            return false;
+        }
+        // The level-up can leave the event window before a shop opens.
+        if let Some(sample @ super::probe::Probe::Sample(_)) = super::probe::read(row) {
+            return crate::grants::parse_with_checkpoint(row, Some(&self.items))
+                .is_ok_and(|grants| sample.agrees(&grants.stacks));
+        }
+        crate::telemetry::choices(row).any(|event| {
+            event.event == "levelup_run" && event.fields.number("level_up_reach") == Some(level)
+        })
+    }
+
     fn reconcile_level(&self, row: &mut Row) {
         let run = row
             .get("combat_run")
             .and_then(Value::as_u64)
             .filter(|&id| id > 0);
-        if run != self.corrected_run.get() {
+        if run != self.corrected_run.get().map(|(id, _)| id) {
             self.corrected_run.set(None);
         }
-        if row.get("resume_level").and_then(Value::as_u64) != Some(32)
-            || self.level >= 32
-            || !self.matches_identity(row)
-        {
+        let Some(reported) = row.get("resume_level").and_then(Value::as_u64) else {
+            return;
+        };
+        let saved_level = u64::from(self.level);
+        let loading = reported == 32 && saved_level < 32;
+        if (!loading && reported != saved_level + 1) || !self.matches_identity(row) {
             return;
         }
+        let correction = run.map(|id| (id, reported));
         let level = row.get("level").and_then(Value::as_u64);
         let chapter = row.get("chapter").and_then(Value::as_u64);
-        if run.is_some()
-            && self.corrected_run.get() == run
+        let minimum = if loading { saved_level } else { reported };
+        if correction.is_some()
+            && self.corrected_run.get() == correction
             && chapter.is_some_and(|c| c >= u64::from(self.chapter))
-            && level.is_some_and(|l| l >= u64::from(self.level) && l != 32)
+            && level.is_some_and(|l| l >= minimum && l != 32)
         {
             row.insert("resume_level".into(), self.level.into());
             return;
@@ -245,7 +278,11 @@ impl Checkpoint {
         if chapter != Some(self.chapter.into()) {
             return;
         }
-        if level == Some(32) {
+        if !loading {
+            if run.is_none() || level != Some(reported) || !self.opening_level_up(row, reported) {
+                return;
+            }
+        } else if level == Some(32) {
             // Hero binding can lag the opening sample. Verify the combat
             // counter against saved damage plus hits in this chapter.
             let Some(saved) = self.damage.as_ref().and_then(|d| d.get("total")?.as_f64()) else {
@@ -265,7 +302,7 @@ impl Checkpoint {
         } else if level != Some(self.level.into()) || !row.contains_key("hero_name") {
             return;
         }
-        self.corrected_run.set(run);
+        self.corrected_run.set(correction);
         row.insert("resume_level".into(), self.level.into());
     }
 
@@ -285,6 +322,12 @@ impl Checkpoint {
     }
 
     pub fn attach(&self, row: &mut Row) -> bool {
+        if row
+            .get("checkpoint_items")
+            .is_some_and(|items| items != &self.items)
+        {
+            return false;
+        }
         self.reconcile_level(row);
         let Some(hero) = crate::heroes::identify(row) else {
             return false;
@@ -292,13 +335,8 @@ impl Checkpoint {
         if hero_key(&hero.name) != self.hero || !self.matches_resume(row) {
             return false;
         }
-        if let Some(recorded) = row.get("checkpoint_items") {
-            if recorded != &self.items {
-                return false;
-            }
-        } else {
-            row.insert("checkpoint_items".into(), self.items.clone());
-        }
+        row.entry("checkpoint_items")
+            .or_insert_with(|| self.items.clone());
         if let Some(damage) = &self.damage {
             row.entry("checkpoint_damage")
                 .or_insert_with(|| damage.clone());
@@ -442,6 +480,102 @@ pub(crate) mod tests {
         .as_object()
         .unwrap()
         .clone()
+    }
+
+    fn level_up_at_resume() -> (Checkpoint, Row) {
+        let mut cp = Checkpoint::parse(&chapter_profile(286., 2, 8)).unwrap();
+        cp.hero = "kintaro".into();
+        cp.items = json!({"Damage_Attack":4,"Reroll_To_Dream_Shards":5});
+        cp.damage = Some(json!({"total":123311.0703125}));
+        let opening = json!({"hero_name":"Kintaro","hero_count":1,"game_session_size":1,
+            "combat_run":3,"chapter":2,"level":9,"play_ms":0,"shards":286,"damage":1206966153,
+            "resume_chapter":2,"resume_level":9,"resume_shards":286,
+            "grant_history":"resumed","grant_observer":true,"grant_totals":"",
+            "choice_1_event":"levelup_run","choice_1_level_up_reach":9,"choice_1_serial":483})
+        .as_object()
+        .unwrap()
+        .clone();
+        (cp, opening)
+    }
+
+    #[test]
+    fn opening_level_up_requires_matching_solo_evidence() {
+        let (cp, opening) = level_up_at_resume();
+        for (key, value) in [
+            ("damage", json!(1206966154)),
+            ("resume_shards", json!(285)),
+            ("hero_name", json!("Scarlet")),
+            ("game_session_size", json!(2)),
+            ("combat_run", json!(0)),
+            ("play_ms", json!(5000)),
+            ("choice_1_level_up_reach", json!(8)),
+            ("resume_level", json!(10)),
+        ] {
+            let mut other = opening.clone();
+            other.insert(key.into(), value);
+            assert!(!cp.attach(&mut other), "{key}");
+            assert!(!other.contains_key("checkpoint_items"));
+        }
+    }
+
+    #[test]
+    fn late_shop_sample_requires_exact_stacks_when_level_up_has_scrolled_out() {
+        let (cp, mut row) = level_up_at_resume();
+        row.retain(|key, _| !key.starts_with("choice_"));
+        row.insert("grant_totals".into(), "Damage_Special=1".into());
+        row.insert("inventory_probe_status".into(), "sampled".into());
+        row.insert(
+            "inventory_probe".into(),
+            "Damage_Attack=4|Reroll_To_Dream_Shards=5".into(),
+        );
+        assert!(!cp.attach(&mut row));
+        row.insert(
+            "inventory_probe".into(),
+            "Damage_Attack=4|Reroll_To_Dream_Shards=5|Damage_Special=1".into(),
+        );
+        assert!(cp.attach(&mut row));
+        assert_eq!(row["level"], 9);
+    }
+
+    #[test]
+    fn opening_level_up_keeps_the_live_level_and_restores_sandman_advice() {
+        let (cp, mut opening) = level_up_at_resume();
+        let mut shop = opening.clone();
+        assert!(cp.attach(&mut opening));
+        assert!(cp.matches_resume(&opening));
+        assert_eq!(opening["level"], 9);
+        assert_eq!(opening["resume_level"], 8);
+
+        shop.retain(|key, _| !key.starts_with("choice_"));
+        shop.extend(json!({"shop":1,"selection_screen":"SandmanMenu","selection_kind":"shop",
+            "shop_slots_status":"sampled","shop_slots_matched":6,"hp":610,"max_hp":610,
+            "talent_count":2,"talent_tiers":"DashAttack=1 | TraitHeal=1",
+            "shards":518,"grant_totals":"Damage_Special=1|Reduce_All_DS_Price=1","item_registrations":2,
+            "dream_shard_costs_modifier":1,"reduce_all_dream_shard_prices":0.9,
+            "reduce_sandman_dream_shard_prices":1,
+            "shop_slots":concat!("Power_Up_Sandman_Minor_Strength=0|Power_Up_Sandman_Minor_Shield=0|",
+                "Power_Up_Sandman_Medium_Upgrade_2_Talent=0|Power_Up_Sandman_Medium_Duplicate_Rare_Object=0|",
+                "Kill_Low_Life_Enemies=0|Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary=0")})
+            .as_object().unwrap().clone());
+        let mut later = shop.clone();
+        assert!(cp.attach(&mut shop));
+        grants::annotate(&mut shop);
+        assert_eq!(
+            shop["item_stacks"],
+            json!({"Damage_Attack":4,"Reroll_To_Dream_Shards":5,"Damage_Special":1,"Reduce_All_DS_Price":1})
+        );
+        let pick = crate::items::sandman(&shop).unwrap();
+        assert_eq!(pick.title, "Sandman · Sand of Knowledge");
+        assert!(pick.detail.starts_with("~180 shards · 338 left"));
+
+        later.insert("level".into(), 10.into());
+        later.insert("play_ms".into(), 30000.into());
+        assert!(cp.attach(&mut later));
+        assert_eq!(later["level"], 10);
+        later.insert("combat_run".into(), 4.into());
+        later.insert("resume_level".into(), 9.into());
+        later.remove("checkpoint_items");
+        assert!(!cp.attach(&mut later));
     }
 
     #[test]

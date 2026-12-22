@@ -41,6 +41,13 @@ pub(crate) struct Grants {
 }
 
 pub(crate) fn parse(row: &Row) -> Result<Grants, &'static str> {
+    parse_with_checkpoint(row, row.get("checkpoint_items"))
+}
+
+pub(crate) fn parse_with_checkpoint(
+    row: &Row,
+    checkpoint: Option<&Value>,
+) -> Result<Grants, &'static str> {
     if row.get("catalog_miss") == Some(&Value::Bool(true)) {
         return Err(UNKNOWN_CATALOG_ITEM);
     }
@@ -71,8 +78,7 @@ pub(crate) fn parse(row: &Row) -> Result<Grants, &'static str> {
         if crate::coach::party(row) {
             return Err("partial");
         }
-        let saved = row
-            .get("checkpoint_items")
+        let saved = checkpoint
             .and_then(Value::as_object)
             .filter(|m| !m.is_empty())
             .ok_or("partial")?;
