@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Keep the saved inventory, damage and run link when a solo hero gains a level as the next chapter loads. Sandman can suggest purchases again without hiding the new level.
 - **Desktop + In-game** — Recognize Kintarō’s Berserk in live choices and recorded runs. Buddy can rank both offers again and describes Berserk as an internal damage talent instead of a heal.
 - **Desktop** — Use the same folders for local, remote and All Devices history. Archived copies stay out of the list, and moving a recording out of the active folder hides it after the next successful sync.
 - **Desktop** — Show library and sync notices beside the device selector, with details in Settings. Profile backups without a playable chapter are listed separately from unreadable files.
