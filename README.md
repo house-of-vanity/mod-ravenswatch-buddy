@@ -64,7 +64,7 @@ Start a private lobby. Each player who wants suggestions or a recording runs Bud
 - **Mac with Apple silicon** — Open the DMG from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), drag **Ravenswatch Buddy** into **Applications**, then eject the disk image. The app is ad-hoc signed and has not been notarized.
 - **Windows x64** — Open **Ravenswatch Buddy** from Start after [installing the viewer](#install-on-windows-x64). The default library is `%LOCALAPPDATA%\ravenswatch-overlay`. With both components installed, the viewer reads icons from the game folder you selected.
 
-The viewer can open existing libraries without the game or mod. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
+The viewer can open existing libraries without the game or mod. Run History lists files directly in `recordings/`. Saved Games reads backups from `checkpoints/<backup>/`. Move copies outside those locations to keep them out of the viewer. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
 
 - In **Run History**, select a run and scrub the timeline or select a Chronicle event. Hover over a talent or item for details. A tilde marks an estimated duration.
 - Hover over **?** for page shortcuts or click to pin them. Toggle help with **F1** or **?**, **Menu** on Xbox or Steam Deck, **Options** on PlayStation, or **+** on Switch. Click the end of the timeline to follow the latest event.

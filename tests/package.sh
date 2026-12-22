@@ -11,7 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT
 export HOME="$tmp/home" XDG_STATE_HOME="$tmp/state"
-mkdir -p "$HOME" "$tmp/library" "$tmp/install"
+mkdir -p "$HOME" "$tmp/library/recordings" "$tmp/install"
 version=$(awk -F '"' '/^version = /{print $2; exit}' Cargo.toml)
 case $(uname -s) in
     MINGW*)
@@ -96,7 +96,7 @@ esac
 [[ -s "$notices/GermaniaOne-OFL.txt" && -s "$notices/ThirdPartyNotices.txt" ]]
 cd "$tmp"
 [[ $("$bin" --version) == "ravenswatch-buddy $version" ]]
-printf '%s\n' '{"version":1,"elapsed_ms":0,"snapshot":{"status":"fresh","data":{"hero_name":"Merlin","level":1,"chapter":0}}}' > library/sample.jsonl
+printf '%s\n' '{"version":1,"elapsed_ms":0,"snapshot":{"status":"fresh","data":{"hero_name":"Merlin","level":1,"chapter":0}}}' > library/recordings/sample.jsonl
 "$bin" desktop --source "$tmp/library" --check | grep -F 'sample Recorded Merlin'
 cd "$repo"
 bash tests/smoke.sh "$bin"

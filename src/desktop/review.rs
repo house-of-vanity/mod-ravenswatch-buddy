@@ -979,12 +979,9 @@ impl Index {
     }
 
     pub fn scan(&mut self, root: &Path) -> Result<Vec<Arc<Run>>> {
-        let mut paths = Vec::new();
+        let mut paths = super::source::review_files(root, self.all_devices)?;
         if self.all_devices {
-            super::source::review_files(root, &mut paths);
             self.aliases.prune(&mut paths);
-        } else {
-            super::source::collect(root, 4, &mut paths)?;
         }
         let count = self.files.len();
         let present: std::collections::HashSet<_> = paths.iter().collect();
@@ -1162,7 +1159,7 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        std::fs::write(tmp.0.join("clock.jsonl"), body).unwrap();
+        std::fs::write(tmp.recordings().join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
     }
 
@@ -2014,7 +2011,7 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        std::fs::write(tmp.0.join("menu.jsonl"), body).unwrap();
+        std::fs::write(tmp.recordings().join("menu.jsonl"), body).unwrap();
         let run = Index::default().scan(&tmp.0).unwrap().remove(0);
         assert_eq!(run.end(), 11002);
         assert!(
@@ -2061,7 +2058,7 @@ mod tests {
     fn recovered_time_uses_evidence_and_updates_after_sync() {
         let tmp = library::tests::Temp::new();
         let body=[(0,"Chapter opened"),(12000,"Chapter closed"),(72000,"Chapter opened"),(90000,"Result screen")].into_iter().map(|(ms,event)|json!({"version":1,"elapsed_ms":ms,"snapshot":{"status":"fresh","data":{"level":5,"recovered_event":event}}}).to_string()).collect::<Vec<_>>().join("\n");
-        let p = tmp.0.join("recovered-test.jsonl");
+        let p = tmp.recordings().join("recovered-test.jsonl");
         std::fs::write(&p, body).unwrap();
         let mut index = Index::default();
         let first = index.scan(&tmp.0).unwrap().remove(0);
@@ -2145,7 +2142,7 @@ mod tests {
     #[test]
     fn recovered_entries_preserve_events_without_inventing_pickups() {
         let tmp = library::tests::Temp::new();
-        let path = tmp.0.join("recovered.jsonl");
+        let path = tmp.recordings().join("recovered.jsonl");
         let body = ["Started", "Result screen"]
             .into_iter()
             .enumerate()
@@ -2168,7 +2165,7 @@ mod tests {
     #[test]
     fn timeline_never_shows_future_items_or_another_players_build() {
         let tmp = library::tests::Temp::new();
-        let path = tmp.0.join("test.jsonl");
+        let path = tmp.recordings().join("test.jsonl");
         let frames = [
             json!({"status":"fresh","data":{"hero_name":"Merlin","level":1,"chapter":0}}),
             json!({"status":"stale"}),
@@ -2206,11 +2203,11 @@ mod tests {
         let write = |name: &str, level: u8| {
             let frame = json!({"version":1,"elapsed_ms":0,"snapshot":{
                 "status":"fresh","data":{"level":level,"chapter":0}}});
-            std::fs::write(temp.0.join(name), frame.to_string()).unwrap();
+            std::fs::write(temp.recordings().join(name), frame.to_string()).unwrap();
         };
         write("first.jsonl", 1);
         write("next.jsonl", 2);
-        std::fs::write(temp.0.join("broken.jsonl.zst"), b"incomplete").unwrap();
+        std::fs::write(temp.recordings().join("broken.jsonl.zst"), b"incomplete").unwrap();
         let mut index = Index::default();
         let before = index.scan(&temp.0).unwrap();
         assert_eq!(before.len(), 2);
@@ -2231,7 +2228,7 @@ mod tests {
     fn growing_history_matches_a_clean_read_after_append_rewrite_and_truncation() {
         use std::{fs, io::Write};
         let tmp = library::tests::Temp::new();
-        let file = tmp.0.join("live.jsonl");
+        let file = tmp.recordings().join("live.jsonl");
         let line = |i, hp| {
             format!(
                 "{}\n",
@@ -2307,8 +2304,10 @@ mod tests {
     #[test]
     fn empty_profiles_are_distinct_from_damaged_files_and_never_restorable() {
         let temp = library::tests::Temp::new();
-        let profile = temp.0.join("Profile_1.ob");
-        let bad = temp.0.join("broken.ob");
+        let dir = temp.0.join("checkpoints/legacy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let profile = dir.join("Profile_1.ob");
+        let bad = dir.join("broken.ob");
         let start = 0xaabb1111u32;
         let end = 0xaabb2222u32;
         let mut bytes = vec![0; 16];
@@ -2346,7 +2345,7 @@ mod tests {
         assert!(mixed.contains("could not fully read (1)"));
         assert!(mixed.contains("broken.ob"));
         assert!(mixed.ends_with(&notice));
-        std::fs::write(temp.0.join("summary.json"), "{}").unwrap();
+        std::fs::write(dir.join("summary.json"), "{}").unwrap();
         index.scan(&temp.0).unwrap();
         assert!(
             index
@@ -2359,7 +2358,7 @@ mod tests {
     #[test]
     fn unreadable_archive_never_hides_a_healthy_raw_recording() {
         let tmp = library::tests::Temp::new();
-        let raw = tmp.0.join("game.jsonl");
+        let raw = tmp.recordings().join("game.jsonl");
         let archive = raw.with_extension("jsonl.zst");
         let frame =
             br#"{"version":1,"elapsed_ms":1,"snapshot":{"status":"fresh","data":{"level":2}}}"#;
@@ -2386,7 +2385,7 @@ mod tests {
     #[test]
     fn unreadable_recording_is_reported_and_retried_only_when_it_changes() {
         let temp = library::tests::Temp::new();
-        let path = temp.0.join("broken.jsonl.zst");
+        let path = temp.recordings().join("broken.jsonl.zst");
         std::fs::write(&path, "incomplete").unwrap();
         let mut index = Index::default();
         assert!(index.scan(&temp.0).unwrap().is_empty());

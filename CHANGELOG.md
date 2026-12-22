@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- **Desktop** — Use the same folders for local, remote and All Devices history. Archived copies stay out of the list, and moving a recording out of the active folder hides it after the next successful sync.
 - **Desktop** — Show library and sync notices beside the device selector, with details in Settings. Profile backups without a playable chapter are listed separately from unreadable files.
 - **CLI** — Recognize a Magic Mirror purchase after a solo transformation when a single matching grant and verified shard spend agree despite missing registration counters.
 - **In-game** — Preserve solo Sun Wukong’s inventory, talent roster and verified shard balance when Transfiguration leaves the game tracking a temporary hero.
