@@ -28,12 +28,19 @@ start_overlay() {
     exec "$@"
 }
 
-log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/ravenswatch-overlay"
+case "${XDG_STATE_HOME:-}" in
+    /*) state=$XDG_STATE_HOME ;;
+    *) state="$HOME/.local/state" ;;
+esac
+case "${RW_BUDDY_HOME:-}" in
+    /*) log_dir="$RW_BUDDY_HOME/logs" ;;
+    *) log_dir="$state/ravenswatch-buddy/logs" ;;
+esac
+log=/dev/null
 if mkdir -p "$log_dir" && : > "$log_dir/launch.log"; then
-    start_overlay >> "$log_dir/launch.log" 2>&1 &
-else
-    start_overlay &
+    log="$log_dir/launch.log"
 fi
+start_overlay >> "$log" 2>&1 &
 overlay_pid=$!
 recorder_pid=
 cleanup() {
@@ -46,7 +53,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [ -x "$binary" ] && mkdir -p "$log_dir/recordings"; then
+if [ -x "$binary" ]; then
     (
         unset LD_PRELOAD
         umask 077
@@ -55,7 +62,7 @@ if [ -x "$binary" ] && mkdir -p "$log_dir/recordings"; then
             set -- "$@" --state "$RW_BUDDY_STATE"
         fi
         exec "$binary" "$@"
-    ) >> "$log_dir/launch.log" 2>&1 &
+    ) >> "$log" 2>&1 &
     recorder_pid=$!
 fi
 WINEDLLOVERRIDES="winhttp=n,b${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}" "$@"

@@ -143,9 +143,11 @@ def setup(game, profile, state, output=None):
 
 def launch(game):
     binary = ROOT.parent / "ravenswatch-buddy.exe"
-    library = Path(os.getenv("XDG_STATE_HOME") or LOCAL) / "ravenswatch-overlay"
-    library.mkdir(parents=True, exist_ok=True)
-    with (library / "launch.log").open("w", encoding="utf-8") as log:
+    result = subprocess.run([binary, "paths"], check=True, stdout=subprocess.PIPE,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    logs = Path(json.loads(result.stdout)["logs"])
+    logs.mkdir(parents=True, exist_ok=True)
+    with (logs / "launch.log").open("w", encoding="utf-8") as log:
         running = game_open(game)
         if not running:
             # RSMM can restore the vanilla files when a managed session ends.

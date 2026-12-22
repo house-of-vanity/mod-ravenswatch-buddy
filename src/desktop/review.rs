@@ -1049,7 +1049,14 @@ impl Index {
                 && let Ok(records) = &mut records
             {
                 // Hosts can use the same filename for unrelated sessions.
-                let folder = p.strip_prefix(root)?.parent().unwrap().display();
+                // Keep the logical IDs used by existing All Devices favorites.
+                let folder = p.strip_prefix(root)?.parent().unwrap();
+                let folder = if let Ok(local) = folder.strip_prefix("library") {
+                    local.to_owned()
+                } else {
+                    PathBuf::from("remote").join(folder.strip_prefix("devices")?)
+                };
+                let folder = folder.display();
                 #[cfg(windows)]
                 let folder = folder.to_string().replace('\\', "/");
                 for run in records {

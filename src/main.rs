@@ -18,6 +18,7 @@ mod library;
 mod melodies;
 mod modifiers;
 mod party;
+mod paths;
 mod screens;
 mod steam;
 mod telemetry;
@@ -59,6 +60,8 @@ struct DesktopArgs {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print resolved per-user storage directories without modifying them.
+    Paths,
     /// Record every run in the current game session.
     Capture {
         #[arg(long)]
@@ -387,8 +390,9 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     #[cfg(all(feature = "desktop", windows))]
-    if library::init_portable()? {
+    if paths::portable()? {
         let args = DesktopArgs::parse();
+        paths::current()?.prepare()?;
         std::fs::create_dir_all(library::root()?.join("recordings"))?;
         return desktop::open(args.source, args.check);
     }
@@ -397,6 +401,7 @@ fn run() -> Result<()> {
         return desktop::open(None, false);
     }
     match Cli::parse().command {
+        Command::Paths => println!("{}", serde_json::to_string(paths::current()?)?),
         Command::Capture { state } => library::capture(&state_path(state)?)?,
         #[cfg(feature = "desktop")]
         Command::Desktop(args) => desktop::open(args.source, args.check)?,
@@ -405,7 +410,10 @@ fn run() -> Result<()> {
             state,
             font,
             gamescope,
-        } => hud::run(&state_path(state)?, font.as_deref(), gamescope)?,
+        } => {
+            paths::current()?.prepare()?;
+            hud::run(&state_path(state)?, font.as_deref(), gamescope)?;
+        }
         #[cfg(windows)]
         Command::Overlay {
             state,
@@ -413,6 +421,7 @@ fn run() -> Result<()> {
             game,
             record,
         } => {
+            paths::current()?.prepare()?;
             let state = state.unwrap_or_else(|| game.join("mods/RavenswatchOverlay/.rsmm_state"));
             hud::windows::run(&game, &state, font.as_deref(), record)?;
         }

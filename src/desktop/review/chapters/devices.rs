@@ -276,16 +276,19 @@ mod tests {
     fn epilogue_completes_the_same_run_unless_restored() {
         for fork in [false, true] {
             let tmp = Temp::new();
-            write(&tmp.0, 0, "", "a", false);
-            write(&tmp.0, 1, "a", "b", false);
-            write(&tmp.0, 2, "b", "c", false);
-            let last = write(&tmp.0, 3, "c", "", fork);
+            let local = tmp.0.join("library");
+            write(&local, 0, "", "a", false);
+            write(&local, 1, "a", "b", false);
+            write(&local, 2, "b", "c", false);
+            let last = write(&local, 3, "c", "", fork);
             let contents = fs::read_to_string(&last)
                 .unwrap()
                 .replace("\"ready\"", "\"victory\"");
             fs::write(last, contents).unwrap();
             for all in [false, true] {
-                let runs = Index::new(all).scan(&tmp.0).unwrap();
+                let runs = Index::new(all)
+                    .scan(if all { &tmp.0 } else { &local })
+                    .unwrap();
                 assert_eq!(runs.len(), if fork { 2 } else { 1 });
                 let win = runs.iter().find(|r| r.result == "Victory").unwrap();
                 assert_eq!(win.parts.len(), if fork { 1 } else { 4 });
@@ -308,8 +311,9 @@ mod tests {
             ("a", false, true, true, 2),
         ] {
             let tmp = Temp::new();
-            let first = write(&tmp.0, 0, "", "a", false);
-            let second = write(&tmp.0, 1, before, "", fork);
+            let local = tmp.0.join("library");
+            let first = write(&local, 0, "", "a", false);
+            let second = write(&local, 1, before, "", fork);
             let mut data = fs::read_to_string(&second).unwrap();
             if parent {
                 data = data.replace(
@@ -325,7 +329,13 @@ mod tests {
             }
             fs::write(&second, data).unwrap();
             for all in [false, true] {
-                assert_eq!(Index::new(all).scan(&tmp.0).unwrap().len(), expected);
+                assert_eq!(
+                    Index::new(all)
+                        .scan(if all { &tmp.0 } else { &local })
+                        .unwrap()
+                        .len(),
+                    expected
+                );
             }
         }
     }
@@ -347,13 +357,13 @@ mod tests {
     fn cached_round_trip_backfills_a_missing_chapter_once() {
         let tmp = Temp::new();
         let root = &tmp.0;
-        let host = root.join("remote/deck");
-        let third = write(root, 2, "second", "", false);
-        let first = write(root, 0, "", "first", false);
+        let host = root.join("devices/deck");
+        let third = write(&root.join("library"), 2, "second", "", false);
+        let first = write(&root.join("library"), 0, "", "first", false);
         let mut index = Index::new(true);
         assert_eq!(index.scan(root).unwrap().len(), 2);
         let second = write(&host, 1, "first", "second", false);
-        let alias = root.join("remote/user@deck/recordings");
+        let alias = root.join("devices/user@deck/recordings");
         fs::create_dir_all(&alias).unwrap();
         let data = fs::read(&second).unwrap();
         let path = alias.join(second.file_name().unwrap());
@@ -364,7 +374,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(Index::default().scan(root).unwrap().len(), 2);
+        assert_eq!(
+            Index::default().scan(&root.join("library")).unwrap().len(),
+            2
+        );
         let runs = index.scan(root).unwrap();
         assert_eq!(runs.len(), 1);
         let run = &runs[0];
@@ -406,8 +419,8 @@ mod tests {
         for explicit in [false, true] {
             let tmp = Temp::new();
             let root = &tmp.0;
-            let pc = root.join("remote/pc/recordings");
-            let deck = root.join("remote/deck/recordings");
+            let pc = root.join("devices/pc/recordings");
+            let deck = root.join("devices/deck/recordings");
             fs::create_dir_all(&pc).unwrap();
             fs::create_dir_all(&deck).unwrap();
             let a = segment(&pc, 0, explicit.then_some(""), "");
@@ -433,13 +446,15 @@ mod tests {
             })
             .join("\n");
         for device in ["a", "b"] {
-            let folder = tmp.0.join(format!("remote/{device}/recordings"));
+            let folder = tmp.0.join(format!("devices/{device}/recordings"));
             fs::create_dir_all(&folder).unwrap();
             fs::write(folder.join("recovered-test.jsonl"), &body).unwrap();
         }
         let mut index = Index::new(true);
         assert_eq!(index.scan(&tmp.0).unwrap()[0].end(), 90000);
-        let b = tmp.0.join("remote/b/recordings/recovered-test.pauses.json");
+        let b = tmp
+            .0
+            .join("devices/b/recordings/recovered-test.pauses.json");
         fs::write(&b, r#"{"wall_ms":90000,"pauses":[[1000,61000]]}"#).unwrap();
         let runs = index.scan(&tmp.0).unwrap();
         assert_eq!(runs.len(), 1);
@@ -449,7 +464,7 @@ mod tests {
         fs::write(&b, r#"{"wall_ms":90000,"pauses":[[1000,61000]]}"#).unwrap();
         let more = body.lines().last().unwrap().replace("90000", "95000");
         fs::write(
-            tmp.0.join("remote/a/recordings/recovered-test.jsonl"),
+            tmp.0.join("devices/a/recordings/recovered-test.jsonl"),
             format!("{body}\n{more}"),
         )
         .unwrap();
@@ -462,8 +477,8 @@ mod tests {
     fn alias_cache_falls_back_when_the_first_copy_disappears() {
         let tmp = Temp::new();
         let root = &tmp.0;
-        let first = write(root, 0, "", "a", false);
-        let second = write(&root.join("remote/pc"), 0, "", "a", false);
+        let first = write(&root.join("library"), 0, "", "a", false);
+        let second = write(&root.join("devices/pc"), 0, "", "a", false);
         let mut index = Index::new(true);
         assert_eq!(index.scan(root).unwrap()[0].file, first);
         assert_eq!(index.files.len(), 1);
@@ -477,18 +492,18 @@ mod tests {
         let tmp = Temp::new();
         let root = &tmp.0;
         let mut index = Index::new(true);
-        write(root, 0, "", "a", false);
-        write(&root.join("remote/deck"), 1, "a", "b", true);
-        write(&root.join("remote/pc"), 2, "b", "", false);
+        write(&root.join("library"), 0, "", "a", false);
+        write(&root.join("devices/deck"), 1, "a", "b", true);
+        write(&root.join("devices/pc"), 2, "b", "", false);
         let runs = index.scan(root).unwrap();
         assert_eq!(runs.len(), 2);
         assert!(
             runs.iter()
                 .any(|r| r.parts.len() == 2 && r.result == "Victory")
         );
-        write(&root.join("remote/mirror"), 1, "a", "c", false);
+        write(&root.join("devices/mirror"), 1, "a", "c", false);
         assert_eq!(index.scan(root).unwrap().len(), 2);
-        write(&root.join("remote/other"), 1, "a", "d", false);
+        write(&root.join("devices/other"), 1, "a", "d", false);
         let runs = index.scan(root).unwrap();
         assert_eq!(runs.len(), 4);
         assert_eq!(
@@ -505,12 +520,12 @@ mod tests {
         let tmp = Temp::new();
         let root = &tmp.0;
         let mut index = Index::new(true);
-        write(root, 0, "", "a", false);
-        write(&root.join("remote/other"), 2, "a", "", false);
+        write(&root.join("library"), 0, "", "a", false);
+        write(&root.join("devices/other"), 2, "a", "", false);
         assert_eq!(index.scan(root).unwrap().len(), 2);
-        write(&root.join("remote/other"), 2, "b", "", false);
-        write(&root.join("remote/b"), 1, "a", "b", false);
-        write(&root.join("remote/c"), 1, "a", "b", true);
+        write(&root.join("devices/other"), 2, "b", "", false);
+        write(&root.join("devices/b"), 1, "a", "b", false);
+        write(&root.join("devices/c"), 1, "a", "b", true);
         let runs = index.scan(root).unwrap();
         assert_eq!(runs.len(), 3);
         assert!(

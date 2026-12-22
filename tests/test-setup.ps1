@@ -53,7 +53,7 @@ $runtime = Join-Path $game 'mods/RavenswatchOverlay'
 $env:RSMM_CLI = Join-Path $sandbox 'rsmm.exe'
 $env:RW_BUDDY_GAME_DIR = $game
 $env:RSMM_MODS_DIR = $profileDir
-$env:XDG_STATE_HOME = Join-Path $sandbox 'state'
+$env:RW_BUDDY_HOME = Join-Path $sandbox 'Папка Buddy'
 $log = Join-Path $sandbox 'setup.log'
 function Invoke-BuddySetup([string]$Components, [bool]$ExpectFailure = $false) {
     $params = $options + (' /DIR="{0}" /COMPONENTS="{1}" /LOG="{2}"' -f $destination,$Components,$log)
@@ -91,16 +91,18 @@ try {
     $exe = Join-Path $game 'Ravenswatch.exe'
     & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll "/out:$exe" $gameSource
     if ($LASTEXITCODE) { throw 'Cannot build test game window' }
-    $library = Join-Path $env:XDG_STATE_HOME 'ravenswatch-overlay'
+    $launchLog = Join-Path $env:RW_BUDDY_HOME 'logs/launch.log'
     & "$destination/overlay/python.exe" -B "$destination/overlay/overlay.py" launch
-    if ($LASTEXITCODE -or !(Select-String -Quiet -SimpleMatch 'HUD active' -LiteralPath "$library/launch.log")) {
-        Get-Content -LiteralPath "$library/launch.log"
+    if ($LASTEXITCODE -or !(Select-String -Quiet -SimpleMatch 'HUD active' -LiteralPath $launchLog)) {
+        Get-Content -LiteralPath $launchLog
         throw 'Launcher did not see fresh telemetry'
     }
-    $recorded = @(& "$destination/ravenswatch-buddy.exe" desktop --source $library --check)
+    $recorded = @(& "$destination/ravenswatch-buddy.exe" desktop --check)
     if ($LASTEXITCODE -or !($recorded -match 'Merlin')) { throw 'Run was not archived on exit' }
     Set-Content -LiteralPath "$runtime/.rsmm_state" -Value 'preserve'
     Invoke-BuddySetup 'viewer,overlay'
+    $after = @(& "$destination/ravenswatch-buddy.exe" desktop --check)
+    if ($LASTEXITCODE -or (Compare-Object $recorded $after)) { throw 'Upgrade changed the library' }
     foreach ($path in @($shortcut,$play,"$runtime/collector.lua","$mod/init.lua",
                          "$destination/overlay/install.json","$destination/overlay/pythonw.exe")) {
         if (!(Test-Path -LiteralPath $path)) { throw "Missing $path" }

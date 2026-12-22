@@ -4,11 +4,7 @@ mod review;
 mod source;
 mod view;
 
-use crate::{
-    Result,
-    library::{self, Favorites},
-    vault,
-};
+use crate::{Result, library::Favorites, vault};
 use eframe::egui;
 use review::{Index, Run};
 use source::Source;
@@ -40,13 +36,16 @@ fn fit_window(size: egui::Vec2, screen: egui::Vec2) -> egui::Vec2 {
 }
 
 pub fn open(value: Option<String>, check: bool) -> Result<()> {
-    let preference = library::root()?.join("desktop-source");
+    let paths = crate::paths::current()?;
+    paths.prepare()?;
     let value = value.or_else(|| {
         if check {
             return None;
         }
-        std::fs::read_to_string(preference)
+        paths
+            .settings()
             .ok()
+            .map(|settings| settings.desktop.source)
             .filter(|s| !s.is_empty() && Source::new(Some(s)).is_ok())
     });
     let source = Source::new(value.as_deref())?;
@@ -122,7 +121,7 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
 
 enum Request {
     Scan(bool),
-    Remember(String, String),
+    Remember(String, Vec<String>),
     Forget(source::Servers, String),
     Favorites(Favorites),
     Restore(PathBuf, String),
@@ -141,17 +140,16 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
     let (reply, receive) = mpsc::channel();
     std::thread::spawn(move || {
         let mut index = Index::new(src.all_devices);
+        let Ok(paths) = crate::paths::current() else {
+            return;
+        };
         let preferences = if src.all_devices {
             src.root.join("all-devices")
         } else if src.local || src.host.is_some() {
             src.root.clone()
         } else {
             // Imported folders are read-only, including removable media.
-            let key = blake3::hash(src.root.as_os_str().as_encoded_bytes());
-            match library::root() {
-                Ok(root) => root.join("imports").join(key.to_hex().as_str()),
-                Err(_) => return,
-            }
+            paths.import_preferences(&src.root)
         };
         let state = if src.host.is_none() {
             crate::state_path(None).ok()
@@ -161,38 +159,25 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
         let artwork = || {
             let game = std::env::var_os("RW_BUDDY_GAME_DIR")
                 .map(PathBuf::from)
-                .or_else(|| src.host.as_ref().map(|_| src.root.join(".art")))
                 .or_else(|| state.as_ref()?.ancestors().nth(3).map(PathBuf::from));
-            let mut cached = Vec::new();
-            if src.all_devices {
-                cached.extend(
-                    source::caches(&src.root)
-                        .into_iter()
-                        .map(|p| p.join(".art")),
-                );
-                cached.sort_by_key(|p| !p.join("challenges-v1").is_file());
-            }
-            crate::hud::icons::Icons::combined(game.into_iter().chain(cached))
+            crate::hud::icons::Icons::combined(game.into_iter().chain([paths.artwork()]))
         };
         let _ = reply.send(Reply::Artwork(Box::new(artwork())));
-        let mut attempted_art = src.art_ready();
+        let mut attempted_art = false;
         while let Ok(request) = requests.recv() {
             let run = || -> Result<()> {
                 let mut load_art = false;
                 match request {
                     Request::Remember(value, servers) => {
-                        let root = library::root()?;
-                        std::fs::create_dir_all(&root)?;
-                        library::atomic(&root.join("desktop-servers"), servers.as_bytes())?;
-                        library::atomic(&root.join("desktop-source"), value.as_bytes())?;
+                        let mut settings = paths.settings()?;
+                        settings.desktop.source = value;
+                        settings.desktop.servers = Some(servers);
+                        paths.save_settings(&settings)?;
                         return Ok(());
                     }
                     Request::Forget(mut servers, host) => {
-                        servers.forget(&library::root()?, &host, &src)?;
+                        servers.forget(paths, &host, &src)?;
                         let _ = reply.send(Reply::Forgotten(servers));
-                        if src.all_devices {
-                            let _ = reply.send(Reply::Artwork(Box::new(artwork())));
-                        }
                     }
                     Request::Scan(sync) => {
                         if src.local
@@ -259,12 +244,9 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
                 {
                     return Ok(());
                 }
-                if load_art
-                    && let Ok(path) = src.art()
-                    && let Ok(icons) = crate::hud::icons::Icons::load(&path)
-                {
+                if load_art && src.art().is_ok() {
                     attempted_art = true;
-                    let _ = reply.send(Reply::Artwork(Box::new(icons)));
+                    let _ = reply.send(Reply::Artwork(Box::new(artwork())));
                 }
                 Ok(())
             };
@@ -425,7 +407,7 @@ impl App {
             None if self.src.local => String::new(),
             None => self.src.root.display().to_string(),
         };
-        self.request(Request::Remember(value, self.servers.0.join("\n")));
+        self.request(Request::Remember(value, self.servers.0.clone()));
     }
     fn switch(&mut self, src: Source) {
         if self.forgetting {
@@ -721,7 +703,7 @@ mod tests {
 
     #[test]
     fn offline_retries_quietly_and_resumes_normal_sync() {
-        let tmp = library::tests::Temp::new();
+        let tmp = crate::library::tests::Temp::new();
         let mut app = App::new(
             &egui::Context::default(),
             false,

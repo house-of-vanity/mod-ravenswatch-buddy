@@ -16,7 +16,10 @@ import rsmm_setup
 import steam_art
 
 NAME = steam_art.NAME
-DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+DATA = Path(os.environ.get("XDG_DATA_HOME", ""))
+if not DATA.is_absolute():
+    DATA = Path.home() / ".local/share"
+CLI = Path.home() / ".local/bin/ravenswatch-buddy"
 APP = Path.home() / "Applications/ravenswatch-buddy"
 ENTRY = DATA / "applications/ravenswatch-buddy.desktop"
 STATE = APP / ".buddy-install.json"
@@ -87,6 +90,8 @@ def remove_files(state):
         steam_art.sync(Path(config), APP, ENTRY, remove=True)
     if state.get("desktop") and ENTRY.exists() and ENTRY.read_bytes() == desktop():
         ENTRY.unlink()
+    if state.get("cli") and CLI.is_symlink() and CLI.readlink() == APP / "ravenswatch-buddy":
+        CLI.unlink()
     for name in FILES:
         path = APP / name
         if not path.parent.is_symlink():
@@ -200,6 +205,14 @@ def setup(args, gui):
     if args.desktop:
         write(ENTRY, desktop(), 0o755)
         state["desktop"] = True
+        try:
+            CLI.parent.mkdir(parents=True, exist_ok=True)
+            CLI.symlink_to(APP / "ravenswatch-buddy")
+            state["cli"] = True
+        except FileExistsError:
+            pass  # Leave existing user commands alone.
+        except OSError as error:
+            notes.append(f"Could not add the optional command in {CLI.parent}: {error}")
         save(state)
         notes.append(f"Desktop application installed in {APP}.")
     if args.overlay:

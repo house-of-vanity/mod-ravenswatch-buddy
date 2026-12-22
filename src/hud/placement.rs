@@ -1,7 +1,5 @@
 #[cfg(any(test, target_os = "linux"))]
 use crate::Result;
-#[cfg(any(test, target_os = "linux"))]
-use std::path::Path;
 
 type Point = (i32, i32);
 
@@ -83,15 +81,11 @@ impl Placement {
             (limit.1 - default_height as i32).max(0),
         );
         #[cfg(any(test, target_os = "linux"))]
-        let file = std::env::var_os("XDG_STATE_HOME")
-            .filter(|p| !p.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|p| Path::new(&p).join(".local/state")))
-            .map(|p| {
-                p.join(format!(
-                    "ravenswatch-overlay/position-{width}x{height}.json"
-                ))
-            });
+        let file = crate::paths::current().ok().map(|paths| {
+            paths
+                .state
+                .join(format!("positions/position-{width}x{height}.json"))
+        });
         Self {
             min_x: (i32::from(width) - i32::from(height) * 36 / 100 - i32::from(w) / 2)
                 .clamp(0, default.0),

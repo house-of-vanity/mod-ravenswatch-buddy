@@ -10,7 +10,7 @@ cleanup() {
     rm -rf "$tmp"
 }
 trap cleanup EXIT
-export HOME="$tmp/home" XDG_STATE_HOME="$tmp/state"
+export HOME="$tmp/home" XDG_STATE_HOME="$tmp/state" RW_BUDDY_HOME="$tmp/buddy"
 mkdir -p "$HOME" "$tmp/library/recordings" "$tmp/install"
 version=$(awk -F '"' '/^version = /{print $2; exit}' Cargo.toml)
 case $(uname -s) in

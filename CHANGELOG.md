@@ -13,6 +13,10 @@
 
 ### Changed
 
+- **Desktop + In-game** — Move libraries, settings and logs to native per-user folders on Windows, macOS and Linux. Close the game and old viewer before upgrading. The first launch verifies the move before removing the old files. Portable Windows libraries stay beside the app.
+- **Desktop** — Share one artwork cache across SSH devices. Forgetting a device removes its private library and keeps shared icons available offline.
+- **Installer** — Add a Linux command in `~/.local/bin` when the name is free. Existing commands stay untouched.
+- **CLI** — Show the resolved storage directories with `ravenswatch-buddy paths`.
 - **Desktop** — Dock offers below the build so stepping through choices keeps damage and inventory in place. Match the panel headings, align the offered choices and separate the advice below them. Place the tabs directly beside the crest at every window size. Show the time source on hover instead of marking estimated durations in the run list.
 - **Desktop** — Move the device picker and settings into the header. Replace the shortcut footer with page-specific help under **?** and click the end of the timeline to follow the latest event.
 - **In-game** — Highlight Hourglass of Dreams reminders and reroll advice in Rare blue. Show the game’s hourglass illustration when available and keep the action visible without artwork. Shorten room hints and show a single unlocked ultimate by name.
