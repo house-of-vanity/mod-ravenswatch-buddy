@@ -102,6 +102,27 @@ impl Checkpoint {
         Self::parse(&bytes).ok_or_else(|| "No unambiguous supported checkpoint".into())
     }
 
+    #[cfg(feature = "desktop")]
+    pub(crate) fn empty_run(buf: &[u8]) -> bool {
+        let Some(run) = record(buf, "oCDtCurrentRunProfileData") else {
+            return false;
+        };
+        let Some(container) = class_index(buf, "oCEntityPersistentDataContainer") else {
+            return false;
+        };
+        // A cleared run starts with two empty entity containers.
+        let empty = [0xaabb1111, container, 0, 0xaabb2222].map(u32::to_le_bytes);
+        let Some(rest) = run
+            .strip_prefix(empty.as_flattened())
+            .and_then(|data| data.strip_prefix(empty.as_flattened()))
+        else {
+            return false;
+        };
+        record(buf, "HeroScoreData").is_some_and(|score| rest.ends_with(score))
+            && class_index(buf, "oCDtEntityCpntGroupLevelPersistentData").is_none()
+            && buf.ends_with(&0xaabb2222u32.to_le_bytes())
+    }
+
     pub(crate) fn parse(buf: &[u8]) -> Option<Self> {
         let run = record(buf, "oCDtCurrentRunProfileData")?;
         let score = record(buf, "HeroScoreData")?;

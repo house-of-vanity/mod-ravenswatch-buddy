@@ -302,11 +302,13 @@ impl Watcher {
 }
 
 #[cfg(feature = "desktop")]
-pub fn describe(path: &Path) -> Result<Row> {
+/// An unmanaged profile with an empty run has no chapter to list.
+pub fn describe(path: &Path) -> Result<Option<Row>> {
     let bytes = read_profile(path)?;
     let parent = path.parent().ok_or("No save directory")?;
     let meta = parent.join("summary.json");
-    let mut row = if meta.exists() {
+    let has_summary = meta.try_exists()?;
+    let mut row = if has_summary {
         if !managed(parent) {
             return Err("Backup integrity check failed".into());
         }
@@ -328,12 +330,15 @@ pub fn describe(path: &Path) -> Result<Row> {
         .is_some_and(|n| n.to_string_lossy().starts_with("undo-"))
         || !managed(parent)
     {
-        return Err("Not a playable chapter".into());
+        if !has_summary && Checkpoint::empty_run(&bytes) {
+            return Ok(None);
+        }
+        return Err("Unrecognized or damaged chapter data".into());
     }
     if let Some((held, _)) = crate::inventory::saved_skills(&bytes) {
         row.insert("saved_talents".into(), held.into());
     }
-    Ok(row)
+    Ok(Some(row))
 }
 
 #[cfg(feature = "desktop")]

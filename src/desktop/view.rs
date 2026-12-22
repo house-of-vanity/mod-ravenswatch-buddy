@@ -966,6 +966,10 @@ fn settings_move_between_the_address_and_all_libraries() {
 }
 
 impl App {
+    fn library_notice(&self) -> bool {
+        self.library_warning.is_some() || matches!(self.connection, Connection::Partial(_))
+    }
+
     fn options(&mut self, ui: &mut Ui, input: &Input) {
         let local = if cfg!(target_os = "macos") {
             "This Mac"
@@ -981,6 +985,18 @@ impl App {
         self.setting = setting_index(self.setting, last, input);
         ui.label(title("Library settings", 32.));
         ui.add_space(10.);
+        if self.library_notice() {
+            paper(ui.ctx()).show(ui, |ui| {
+                section(ui, "Library details", None);
+                if let Connection::Partial(reason) = &self.connection {
+                    ui.add(Label::new(format!("Partial sync · {reason}")).wrap());
+                }
+                if let Some(warning) = &self.library_warning {
+                    ui.add(Label::new(warning).wrap().selectable(true));
+                }
+            });
+            ui.add_space(10.);
+        }
         let mut connect = false;
         paper(ui.ctx()).show(ui, |ui| {
             section(ui, "Data source", None);
@@ -1154,13 +1170,6 @@ impl App {
             .show(ctx, |ui| {
                 if compact(ctx) {
                     ui.spacing_mut().item_spacing.y = 4.;
-                }
-                if let Connection::Partial(reason) = &self.connection {
-                    ui.label(RichText::new(format!("Partial sync · {reason}")).color(GOLD));
-                }
-                if let Some(warning) = &self.library_warning {
-                    ui.label(RichText::new("Some library files could not be read").color(GOLD))
-                        .on_hover_text(warning);
                 }
                 if self.tab == Tab::Options {
                     ScrollArea::vertical().show(ui, |ui| {

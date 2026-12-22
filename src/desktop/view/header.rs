@@ -159,6 +159,28 @@ impl App {
                         {
                             self.request(Request::Scan(true));
                         }
+                        if self.library_notice() {
+                            let notice = tool(ui, "Library details", 32., false);
+                            let c = notice.rect.center();
+                            ui.painter().add(Shape::convex_polygon(
+                                vec![c + vec2(0., -11.), c + vec2(11., 9.), c + vec2(-11., 9.)],
+                                GOLD,
+                                Stroke::NONE,
+                            ));
+                            ui.painter().text(
+                                c + vec2(0., 2.),
+                                Align2::CENTER_CENTER,
+                                "!",
+                                FontId::proportional(14.),
+                                BG,
+                            );
+                            if notice
+                                .on_hover_text("Library details · Open Settings")
+                                .clicked()
+                            {
+                                self.tab(Tab::Options);
+                            }
+                        }
                         self.server_picker(ui);
                         help
                     })

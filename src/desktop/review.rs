@@ -529,10 +529,15 @@ fn read_recording_line(
 fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     load_file(path, modified, &mut None, &mut None, false)
 }
+enum Notice {
+    ProfileOnly,
+    Recording(String),
+}
+
 fn load_file(
     path: &Path,
     modified: SystemTime,
-    warning: &mut Option<String>,
+    warning: &mut Option<Notice>,
     resume: &mut Option<Box<Tail>>,
     track: bool,
 ) -> Result<Vec<Arc<Run>>> {
@@ -566,7 +571,10 @@ fn load_file(
     };
     if saved {
         let mut run = base(0);
-        let row = vault::describe(path)?;
+        let Some(row) = vault::describe(path)? else {
+            *warning = Some(Notice::ProfileOnly);
+            return Ok(Vec::new());
+        };
         run.result = if id.starts_with("undo-") {
             "Recovery"
         } else {
@@ -620,12 +628,14 @@ fn load_file(
                 break;
             }
             Err(e) => {
-                warning.get_or_insert_with(|| format!("line {}: {e}", state.number));
+                warning.get_or_insert_with(|| {
+                    Notice::Recording(format!("line {}: {e}", state.number))
+                });
             }
         }
     }
     if !live && state.number == 0 {
-        *warning = Some("Empty recording".into());
+        *warning = Some(Notice::Recording("Empty recording".into()));
     }
     if track && complete && warning.is_none() && state.current.is_some() && state.runs.is_empty() {
         let result = state.preview(modified);
@@ -835,14 +845,14 @@ impl Progress {
 
 type FileStamp = (SystemTime, u64);
 type Loaded = std::result::Result<Vec<Arc<Run>>, String>;
-type Cached = (FileStamp, [Option<FileStamp>; 2], Loaded, Option<String>);
+type Cached = (FileStamp, [Option<FileStamp>; 2], Loaded, Option<Notice>);
 
 struct Pending {
     path: PathBuf,
     stamp: FileStamp,
     deps: [Option<FileStamp>; 2],
     records: Loaded,
-    warning: Option<String>,
+    warning: Option<Notice>,
     resume: Option<Box<Tail>>,
     track: bool,
 }
@@ -932,16 +942,34 @@ impl Index {
     }
 
     pub fn warning(&self) -> Option<String> {
-        let failures = self
-            .files
-            .iter()
-            .filter_map(|(path, entry)| Some((path, entry.2.as_ref().err().or(entry.3.as_ref())?)));
-        let count = failures.clone().count();
-        let (path, error) = failures.min_by_key(|(path, _)| *path)?;
-        Some(format!(
-            "Unreadable library files: {count}. {}: {error}",
-            path.display()
-        ))
+        let mut errors = Vec::new();
+        let mut profiles = Vec::new();
+        for (path, (_, _, result, notice)) in &self.files {
+            match (result, notice) {
+                (Err(reason), _) | (_, Some(Notice::Recording(reason))) => {
+                    errors.push(format!("{} — {reason}", path.display()));
+                }
+                (_, Some(Notice::ProfileOnly)) => profiles.push(path.display().to_string()),
+                _ => {}
+            }
+        }
+        let mut sections = Vec::new();
+        for (heading, mut entries) in [
+            ("Files Buddy could not fully read", errors),
+            ("Skipped profiles without a playable chapter", profiles),
+        ] {
+            if entries.is_empty() {
+                continue;
+            }
+            entries.sort_unstable();
+            let count = entries.len();
+            entries.truncate(3);
+            if count > entries.len() {
+                entries.push(format!("… and {} more", count - entries.len()));
+            }
+            sections.push(format!("{heading} ({count})\n{}", entries.join("\n")));
+        }
+        (!sections.is_empty()).then(|| sections.join("\n\n"))
     }
 
     pub fn scan(&mut self, root: &Path) -> Result<Vec<Arc<Run>>> {
@@ -2268,6 +2296,58 @@ mod tests {
                 assert!(frame.party[0].contains_key("saved_damage"));
             }
         }
+    }
+
+    #[test]
+    fn empty_profiles_are_distinct_from_damaged_files_and_never_restorable() {
+        let temp = library::tests::Temp::new();
+        let profile = temp.0.join("Profile_1.ob");
+        let bad = temp.0.join("broken.ob");
+        let start = 0xaabb1111u32;
+        let end = 0xaabb2222u32;
+        let mut bytes = vec![0; 16];
+        bytes.extend([start, 3].into_iter().flat_map(u32::to_le_bytes));
+        for name in [
+            "HeroScoreData",
+            "oCDtCurrentRunProfileData",
+            "oCEntityPersistentDataContainer",
+        ] {
+            bytes.extend((name.len() as u32).to_le_bytes());
+            bytes.extend(name.as_bytes());
+            bytes.extend([0; 16]);
+        }
+        bytes.extend(
+            [
+                start, 1, start, 2, 0, end, start, 2, 0, end, start, 0, 5, end, end,
+            ]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+        );
+        std::fs::write(&profile, &bytes).unwrap();
+        let mut index = Index::default();
+        assert!(index.scan(&temp.0).unwrap().is_empty());
+        assert!(!index.verified(&profile));
+        let notice = index.warning().unwrap();
+        assert!(notice.contains("without a playable chapter (1)"));
+        assert!(!notice.contains("could not fully read"));
+
+        // A nonempty container with missing level data is still an error.
+        let offset = bytes.len() - 11 * 4;
+        bytes[offset] = 1;
+        std::fs::write(&bad, bytes).unwrap();
+        assert!(index.scan(&temp.0).unwrap().is_empty());
+        let mixed = index.warning().unwrap();
+        assert!(mixed.contains("could not fully read (1)"));
+        assert!(mixed.contains("broken.ob"));
+        assert!(mixed.ends_with(&notice));
+        std::fs::write(temp.0.join("summary.json"), "{}").unwrap();
+        index.scan(&temp.0).unwrap();
+        assert!(
+            index
+                .warning()
+                .unwrap()
+                .contains("could not fully read (2)")
+        );
     }
 
     #[test]
