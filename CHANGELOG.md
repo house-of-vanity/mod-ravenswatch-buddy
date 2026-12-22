@@ -29,6 +29,9 @@
 
 ### Fixed
 
+- **Installer** — Launch the Windows viewer, Setup helpers and SSH refreshes without a console window. Distinguish the play shortcut from the viewer and keep script output available through the installed CLI.
+- **In-game** — Recognize Windows game windows with title suffixes, check the selected installation before attaching and point failed launches to the log.
+
 - **In-game** — Keep local ability icons on results when Gamescope changes resolution. Accept Steam screenshots with up to two extra scanlines when creating Buddy copies.
 - **Desktop** — Center party labels and the switch hint alongside the player buttons.
 

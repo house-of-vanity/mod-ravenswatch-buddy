@@ -1,18 +1,22 @@
-// A hidden test window and a sample of the public RSMM state-file format.
+// An off-screen test window and a sample of the public RSMM state-file format.
 // No game assets, Steam, real loader or user save data are involved.
 using System;
 using System.IO;
 using System.Windows.Forms;
 
 class SetupGame {
+    class GameWindow : Form {
+        protected override bool ShowWithoutActivation { get { return true; } }
+    }
     [STAThread]
     static int Main() {
         string game = AppDomain.CurrentDomain.BaseDirectory;
         if (!File.Exists(Path.Combine(game, "test-only"))) return 1;
         string state = Path.Combine(game, "mods", "RavenswatchOverlay", ".rsmm_state");
-        using (var window = new Form { Text = "Ravenswatch", ShowInTaskbar = false })
+        using (var window = new GameWindow { Text = "Ravenswatch - fixture", ShowInTaskbar = false,
+            StartPosition = FormStartPosition.Manual, Left = -4000, Width = 900, Height = 600 })
         using (var timer = new Timer { Interval = 250 }) {
-            var handle = window.Handle;
+            window.Show();
             int ticks = 0;
             timer.Tick += delegate {
                 long time = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

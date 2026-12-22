@@ -22,15 +22,23 @@ use windows_sys::{
     core::w,
 };
 
-// A window title alone isn't enough to identify a specific installation.
+// Titles can include a build or mod suffix. Require the selected executable.
 fn find_game(exe: &Path) -> Option<HWND> {
     let mut window = null_mut();
     loop {
-        window = unsafe { FindWindowExW(null_mut(), window, null(), w!("Ravenswatch")) };
+        window = unsafe { FindWindowExW(null_mut(), window, null(), null()) };
         if window.is_null() {
             return None;
         }
-        if window_exe(window).as_deref() == Some(exe) {
+        let mut client = RECT::default();
+        let candidate = unsafe {
+            IsWindowVisible(window) != 0
+                && GetWindow(window, GW_OWNER).is_null()
+                && GetClientRect(window, &mut client) != 0
+                && client.right >= 500
+                && client.bottom >= 300
+        };
+        if candidate && window_exe(window).as_deref() == Some(exe) {
             return Some(window);
         }
     }
@@ -175,6 +183,7 @@ fn display(game: HWND, state: &Path, mut renderer: Renderer, stop: &AtomicBool) 
     let mut results = EndScreen::default();
     let mut previous = None;
     let mut last_status = None;
+    let mut collector_seen = false;
     while !stop.load(Ordering::Relaxed) && unsafe { IsWindow(game) } != 0 {
         let mut msg = MSG::default();
         let mut rect = RECT::default();
@@ -192,6 +201,7 @@ fn display(game: HWND, state: &Path, mut renderer: Renderer, stop: &AtomicBool) 
                 && rect.bottom >= 300
         };
         let snapshot = profile.sample(state).unwrap_or(Snapshot::Invalid);
+        collector_seen |= matches!(snapshot, Snapshot::Fresh(_) | Snapshot::Inactive);
         let status = match &snapshot {
             Snapshot::Fresh(_) => "active",
             Snapshot::Missing => "waiting for the RSMM collector",
@@ -229,6 +239,9 @@ fn display(game: HWND, state: &Path, mut renderer: Renderer, stop: &AtomicBool) 
         }
         thread::sleep(Duration::from_millis(200));
     }
+    if !collector_seen {
+        return Err("No live Buddy data arrived. Apply the active RSMM profile and restart Ravenswatch with Buddy.".into());
+    }
     Ok(())
 }
 
@@ -241,7 +254,7 @@ pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Resu
             break window;
         }
         if start.elapsed() > Duration::from_secs(120) {
-            return Err("Timed out waiting for the selected Ravenswatch window".into());
+            return Err("Could not find the game window in two minutes. Check the game folder in Setup and run both applications as the same user.".into());
         }
         thread::sleep(Duration::from_millis(500));
     };

@@ -148,23 +148,27 @@ def launch(game):
     logs = Path(json.loads(result.stdout)["logs"])
     logs.mkdir(parents=True, exist_ok=True)
     with (logs / "launch.log").open("w", encoding="utf-8") as log:
+        # RSMM may restore vanilla files between sessions, even when attaching.
+        required = ("Ravenswatch.exe", "winhttp.dll", "rsmm/lib/rsmm.lua",
+                    "mods/RavenswatchOverlay/init.lua", "mods/RavenswatchOverlay/collector.lua")
+        missing = [name for name in required if not (game / name).is_file()]
+        if missing:
+            message = ("Missing " + ", ".join(missing) + ". Close the game, check your active "
+                       "RSMM profile and rerun Buddy Setup with the overlay selected.")
+            print(message, file=log)
+            raise ValueError(message)
         running = game_open(game)
+        print("Attaching to" if running else "Launching", game, file=log, flush=True)
         if not running:
-            # RSMM can restore the vanilla files when a managed session ends.
-            required = ("Ravenswatch.exe", "winhttp.dll", "rsmm/lib/rsmm.lua",
-                        "mods/RavenswatchOverlay/init.lua", "mods/RavenswatchOverlay/collector.lua")
-            missing = [name for name in required if not (game / name).is_file()]
-            if missing:
-                message = ("Missing " + ", ".join(missing) + ". Check the active RSMM profile "
-                           "and rerun Buddy Setup with the overlay selected.")
-                print(message, file=log)
-                raise ValueError(message)
             if (game.parent.parent / "appmanifest_2071280.acf").is_file():
                 os.startfile("steam://rungameid/2071280")
             else:
                 subprocess.Popen([game / "Ravenswatch.exe"], cwd=game)
-        subprocess.run([binary, "overlay", "--game", game, "--record"], check=True,
-                       stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+        result = subprocess.run([binary, "overlay", "--game", game, "--record"],
+                                stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode:
+            raise ValueError(f"Buddy could not run the overlay. Check the game folder, active RSMM "
+                             f"profile and loader. See {log.name} for details.")
 
 
 def main():
@@ -178,6 +182,8 @@ def main():
     path = Path(args[2]) / "overlay/install.json" if action == "install" else STATE
     state = json.loads(path.read_text()) if path.exists() else {}
     if action == "launch":
+        if not state.get("game"):
+            raise ValueError("Run Buddy Setup and select the in-game overlay before playing.")
         launch(Path(state["game"]))
     elif action == "remove":
         setup(Path(state["game"]), Path(state["profile"]), state)
@@ -195,7 +201,7 @@ if __name__ == "__main__":
         if isinstance(error, subprocess.CalledProcessError) and error.stderr:
             detail = error.stderr.strip()[-1200:]
         if sys.argv[1] == "launch" and Path(sys.executable).name.lower() == "pythonw.exe":
-            ctypes.windll.user32.MessageBoxW(None, detail + "\nCheck Buddy's launch.log.",
+            ctypes.windll.user32.MessageBoxW(None, detail,
                                              "Ravenswatch Buddy", 0x10)
         elif sys.argv[1] == "launch":
             print(detail, file=sys.stderr)

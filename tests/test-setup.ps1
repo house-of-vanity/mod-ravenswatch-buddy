@@ -25,6 +25,12 @@ try {
     if ($result.ExitCode) { throw "Windows Setup failed ($($result.ExitCode))" }
     if (!(Test-Path -LiteralPath $uninstaller)) { throw 'Missing uninstaller' }
     if (!(Test-Path -LiteralPath $shortcut)) { throw 'Missing Start menu shortcut' }
+    $viewer = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+    if ($viewer -ne (Join-Path $destination 'BuddyViewer.exe')) { throw 'Wrong viewer shortcut' }
+    $image = [IO.File]::ReadAllBytes($viewer)
+    if ([BitConverter]::ToUInt16($image, ([BitConverter]::ToInt32($image, 60) + 24 + 68)) -ne 2) {
+        throw 'Installed viewer would open a console'
+    }
     if ((Test-Path -LiteralPath $play) -or (Test-Path -LiteralPath "$destination/overlay")) {
         throw 'Viewer-only setup installed overlay files'
     }
@@ -92,8 +98,15 @@ try {
     & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll "/out:$exe" $gameSource
     if ($LASTEXITCODE) { throw 'Cannot build test game window' }
     $launchLog = Join-Path $env:RW_BUDDY_HOME 'logs/launch.log'
-    & "$destination/overlay/python.exe" -B "$destination/overlay/overlay.py" launch
-    if ($LASTEXITCODE -or !(Select-String -Quiet -SimpleMatch 'HUD active' -LiteralPath $launchLog)) {
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($play)
+    if ($link.TargetPath -ne (Join-Path $destination 'overlay\pythonw.exe')) { throw 'Wrong play shortcut' }
+    $played = Start-Process -FilePath $link.TargetPath -WorkingDirectory $link.WorkingDirectory -ArgumentList $link.Arguments -PassThru
+    if (!$played.WaitForExit(165000)) {
+        $played.Kill()
+        if (Test-Path -LiteralPath $launchLog) { Get-Content -LiteralPath $launchLog }
+        throw 'Play shortcut did not finish within the test timeout'
+    }
+    if ($played.ExitCode -or !(Select-String -Quiet -SimpleMatch 'HUD active' -LiteralPath $launchLog)) {
         Get-Content -LiteralPath $launchLog
         throw 'Launcher did not see fresh telemetry'
     }

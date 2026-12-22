@@ -36,6 +36,8 @@ Copy recordings into `Data\library\recordings` and click **Refresh**, or use **A
 
 ### Windows Setup
 
+**Want to play and record?** Download the Setup EXE and select **Desktop Buddy and in-game overlay**. RSMM’s **Install from ZIP** installs only the collector. The separate **Ravenswatch with Buddy** shortcut starts the overlay and recorder. No command file is needed.
+
 1. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) (RSMM) to set up a profile, then close both. The viewer works on its own.
 2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe`. Choose Desktop Buddy, the overlay or both. On a fresh interactive install, Setup selects both when it detects the RSMM CLI and Desktop Buddy alone otherwise. Setup runs as the current user and includes a private Python runtime for the overlay.
 3. Confirm the game folder and **active RSMM profile**. Setup applies all enabled mods in that profile and checks the shared loader. If RSMM's local data is out of date, Setup asks RSMM for an update matching your game. If no match is available, install just the viewer or update the game and RSMM before retrying.
