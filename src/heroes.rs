@@ -152,12 +152,14 @@ impl Hero {
         {
             return self.talents.iter().find(|t| t.name == name);
         }
-        let mut k = key(raw);
-        if self.name == "Beowulf" && k == "passiveigniteexplosion" {
-            k = "crimsonfire".into();
-        }
+        let normalized = key(raw);
+        let k = match (self.name.as_str(), normalized.as_str()) {
+            ("Beowulf", "passiveigniteexplosion") => "crimsonfire",
+            ("Kintaro", "passiveapperinternaldamage") => "passivedamageperinternaldamage",
+            _ => normalized.as_str(),
+        };
         // Numbered controllers use unlock order within each ultimate branch.
-        let upgrade = match k.as_str() {
+        let upgrade = match k {
             "ultimate1upgrade1" => Some(("ultimate1", 1)),
             "ultimate1upgrade2" => Some(("ultimate1", 9)),
             "ultimate2upgrade1" => Some(("ultimate2", 6)),
@@ -693,7 +695,7 @@ pub fn tied_pair(row: &Row) -> Option<[coach::Card; 2]> {
     }))
 }
 
-// A Heal tag can also mean health costs or internal damage.
+// A Heal tag can also mean health costs.
 fn heals_heroes(name: &str) -> bool {
     matches!(
         name,
@@ -1075,6 +1077,29 @@ mod tests {
             display(row, "SkillControllerPassiveIgniteExplosion"),
             Some("Explosive Fire")
         );
+    }
+
+    #[test]
+    fn kintaro_ranks_live_berserk_and_recognizes_both_recorded_names() {
+        let live = "Skill Controller Passive AP Per Internal Damage";
+        let mut row = json!({"hero_name":"Kintaro","hero_rank":3,"level":3,
+            "skill_menu":1,"talent_stage":"level_up","offer_count":2,
+            "held_talents":"Skill Controller Dash Attack | Skill Controller Passive Move Speed",
+            "offer_1":"Skill Controller Power Hold","offer_tier_1":0,
+            "offer_2":live,"offer_tier_2":0});
+        let r = row.as_object().unwrap();
+        let [power, berserk] = tied_pair(r).unwrap();
+        assert_eq!(power.name, "Power Charge");
+        assert_eq!(berserk.name, "Berserk");
+        assert!(!berserk.reason.contains("Heal"));
+        assert_eq!(display(r, live), Some("Berserk"));
+        assert_eq!(
+            display(r, "PassiveDamagePerInternalDamage"),
+            Some("Berserk")
+        );
+
+        row["hero_rank"] = json!(2);
+        assert!(tied_pair(row.as_object().unwrap()).is_none());
     }
 
     #[test]

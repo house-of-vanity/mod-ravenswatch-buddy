@@ -154,7 +154,7 @@
     {"key": "AttackQuestLightning", "name": "Raijin Axe", "stage": 0, "rank": 5, "tags": ["Attack", "Crit"]},
     {"key": "PowerBearCharge", "name": "Stampede", "stage": 0, "rank": 1, "tags": ["Power"]},
     {"key": "PassiveBearCombo", "name": "Unchained Beast", "stage": 0, "rank": 2, "tags": []},
-    {"key": "PassiveDamagePerInternalDamage", "name": "Berserk", "stage": 1, "rank": 3, "tags": ["Heal"]},
+    {"key": "PassiveDamagePerInternalDamage", "name": "Berserk", "stage": 1, "rank": 3, "tags": ["Internal damage"], "damage": [], "casts": []},
     {"key": "DefenseAttackBlock", "name": "Bold Strike", "stage": 1, "rank": 5, "tags": ["Attack", "Defense"], "damage": ["Attack"], "casts": ["Defense"]},
     {"key": "PowerThrowsAxe", "name": "Boomerang Axe", "stage": 1, "rank": 3, "tags": ["Power"]},
     {"key": "SpecialBuffAfterPower", "name": "Crushing Combo", "stage": 1, "rank": 7, "tags": ["Power", "Special"], "damage": ["Special"]},
