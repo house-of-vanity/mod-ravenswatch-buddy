@@ -193,3 +193,63 @@ pub(super) fn ending_identity(last: &mut Frame, prev: &Frame, result: &Row) {
         }
     }
 }
+
+// Combat summaries alone cannot establish pickups or talent upgrades.
+pub(super) fn build_changes(prev: &Frame, current: &Frame, changes: &mut Vec<(Kind, String)>) {
+    if prev.gap || current.gap {
+        return;
+    }
+    for (i, p) in current.party.iter().enumerate().skip(1) {
+        if p.contains_key("peer_partial") || !heroes::known(hero(p)) {
+            continue;
+        }
+        let Some(key) = current.member(i) else {
+            continue;
+        };
+        let j = prev.selected(Some(&key));
+        if j == 0 || current.selected(Some(&key)) != i {
+            continue;
+        }
+        let old = &prev.party[j];
+        if hero(old) != hero(p)
+            || [p, old].iter().any(|r| {
+                r.contains_key("peer_partial")
+                    || r.contains_key("transformed_hero")
+                    || r.contains_key("hero_binding_lost")
+                    || r.contains_key("hero_unresolved")
+                    || r.contains_key("review_reload")
+            })
+        {
+            continue;
+        }
+        if [p, old].iter().all(|r| {
+            text(r, "inventory_status") == "reconciled"
+                && r.get("item_stacks").is_some_and(Value::is_object)
+        }) && p.get("item_stacks") != old.get("item_stacks")
+        {
+            let before = stacks(old);
+            for (id, n) in stacks(p) {
+                if n > before.get(&id).copied().unwrap_or_default()
+                    && items::catalog_item(&id).is_some_and(|it| it.rarity != "Powerups")
+                {
+                    changes.push((
+                        Kind::Item,
+                        format!("{} · {} ×{n}", hero(p), items::name(&id)),
+                    ));
+                }
+            }
+        }
+        if p.get("talent_tiers") != old.get("talent_tiers") {
+            let before = talents(old);
+            for (name, tier) in talents(p) {
+                if !tier.is_empty()
+                    && before
+                        .iter()
+                        .any(|(t, v)| t == &name && !v.is_empty() && v != &tier)
+                {
+                    changes.push((Kind::Talent, format!("{} · {name} · {tier}", hero(p))));
+                }
+            }
+        }
+    }
+}

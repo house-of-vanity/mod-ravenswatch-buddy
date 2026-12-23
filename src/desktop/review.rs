@@ -371,6 +371,11 @@ impl Run {
         if let Some(label) = r.get("review_transaction").and_then(Value::as_str) {
             changes.push((Kind::Item, label.into()));
         }
+        if frame.party.len() > 1
+            && let Some(previous) = last
+        {
+            party::build_changes(previous, &frame, &mut changes);
+        }
         if self.new_offers(&frame) {
             changes.push((Kind::Choice, format!("Choice · {}", frame.offers)));
         }
@@ -1897,6 +1902,25 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Entered Death’s Door", "Feather revival", "Hero revived"]
         );
+    }
+
+    #[test]
+    fn only_confirmed_ally_stacks_enter_the_timeline() {
+        let sample = |n, status: &str| {
+            json!({"hero_name":"Juliet","party_rows":[{},{
+            "hero_name":"Romeo","slot":2,"epoch":1,"inventory_status":status,
+            "item_stacks":{"Damage_Power":n}}]})
+        };
+        let run = timed(&[
+            (0, sample(1, "reconciled")),
+            (500, sample(2, "reconciled")),
+            (900, sample(0, "partial")),
+            (1100, sample(2, "reconciled")),
+        ]);
+        let items: Vec<_> = run.marks.iter().filter(|m| m.kind == Kind::Item).collect();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].label.starts_with("Romeo · "));
+        assert!(items[0].label.ends_with("×2"));
     }
 
     #[test]

@@ -716,7 +716,7 @@ impl App {
                     }
                     if selected != 0 && row.contains_key("peer_partial") {
                         ui.horizontal_wrapped(|ui|{
-                            ui.label(small("Observed on this device"));
+                            ui.label(small("Observed locally"));
                             if let Some(hits) = num(row,"enemy_hits") {
                                 ui.label(title(format!("{hits} hits"),16.).color(ICE));
                             }
