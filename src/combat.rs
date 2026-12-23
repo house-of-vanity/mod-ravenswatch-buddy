@@ -257,6 +257,57 @@ pub(crate) fn damage_totals(row: &Row) -> DamageTotals<'_> {
     }
 }
 
+pub(crate) fn ability_bonuses(row: &Row, limit: usize) -> Vec<(String, String)> {
+    let slots = [
+        ("secondary", "Special"),
+        ("primary", "Power"),
+        ("basic", "Attack"),
+        ("defensive", "Defense"),
+        ("trait", "Trait"),
+        ("ultimate", "Ultimate"),
+        ("dash", "Dash"),
+    ];
+    let mut lines = Vec::new();
+    for family in ["crit_chance", "cooldown_reduction"] {
+        for (slot, name) in slots {
+            let key = match (family, slot) {
+                ("cooldown_reduction", "primary") => "power_cooldown_multiplier".into(),
+                ("cooldown_reduction", "secondary") => "special_cooldown_multiplier".into(),
+                _ => format!("{family}_{slot}"),
+            };
+            let Some(v) = row.get(&key).and_then(|v| v.as_f64()) else {
+                continue;
+            };
+            let (delta, label) = if family == "crit_chance" {
+                (v, "crit chance")
+            } else if v > 0. {
+                (v - 1., "cooldown")
+            } else {
+                continue;
+            };
+            let percent = (delta * 100.).round();
+            if percent != 0. {
+                lines.push((format!("{name} {label}"), format!("{percent:+.0}%")));
+                if lines.len() == limit {
+                    break;
+                }
+            }
+        }
+        if lines.len() == limit {
+            break;
+        }
+    }
+    if let Some((speed, notes)) = crate::heroes::identify(row).and_then(|h| h.attack_rate(row)) {
+        if speed > 0 {
+            lines.push(("Est. attack speed".into(), format!("{speed:+}%")));
+        }
+        if let Some(rate) = notes {
+            lines.push(("Est. note rate".into(), format!("{rate:+}%")));
+        }
+    }
+    lines
+}
+
 fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
     let n = |key: &str| row.get(key).and_then(|v| v.as_f64()).unwrap_or_default();
     let enemy = |kind: &str| n(&format!("enemy_damage_{kind}"));
@@ -289,6 +340,11 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
                     amount.trunc(),
                     100. * amount / combined
                 )?;
+            }
+        }
+        if !crate::coach::party(row) && !row.contains_key("transformed_hero") {
+            for (name, value) in ability_bonuses(row, usize::MAX) {
+                writeln!(out, "{name} · {value}")?;
             }
         }
         return Ok(());
@@ -407,6 +463,23 @@ fn native_report_uses_run_scores_without_inventing_enemy_counters() {
         assert!(text.contains(&format!("100 {label} damage")));
         assert!(text.contains("attack") && text.contains("75.0%"));
         assert!(!text.contains("enemy"));
+    }
+}
+
+#[test]
+fn report_includes_modifiers_beyond_hud_limit() {
+    let mut row = serde_json::json!({"bridge_provider":"native","crit_chance_basic":0.2,"crit_chance_primary":0.1,"power_cooldown_multiplier":1.125});
+    assert_eq!(ability_bonuses(row.as_object().unwrap(), 2).len(), 2);
+    for count in [1, 2] {
+        row["hero_count"] = count.into();
+        let mut out = vec![];
+        report(1, row.as_object().unwrap(), &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("Power cooldown · +13%"),
+            count == 1
+        );
     }
 }
 

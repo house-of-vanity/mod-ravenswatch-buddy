@@ -39,54 +39,7 @@ struct Panel {
 
 // Only show ability-specific modifiers. Global stats are already in the game UI.
 fn bonuses(row: &Row) -> Vec<(String, String)> {
-    let slots = [
-        ("secondary", "Special"),
-        ("primary", "Power"),
-        ("basic", "Attack"),
-        ("defensive", "Defense"),
-        ("trait", "Trait"),
-        ("ultimate", "Ultimate"),
-        ("dash", "Dash"),
-    ];
-    let mut lines = Vec::new();
-    for family in ["crit_chance", "cooldown_reduction"] {
-        for (slot, name) in slots {
-            let key = match (family, slot) {
-                ("cooldown_reduction", "primary") => "power_cooldown_multiplier".into(),
-                ("cooldown_reduction", "secondary") => "special_cooldown_multiplier".into(),
-                _ => format!("{family}_{slot}"),
-            };
-            let Some(v) = row.get(&key).and_then(|v| v.as_f64()) else {
-                continue;
-            };
-            let (delta, label) = if family == "crit_chance" {
-                (v, "crit chance")
-            } else if v > 0. {
-                (v - 1., "cooldown")
-            } else {
-                continue;
-            };
-            let percent = (delta * 100.).round();
-            if percent != 0. {
-                lines.push((format!("{name} {label}"), format!("{percent:+.0}%")));
-                if lines.len() == 2 {
-                    break;
-                }
-            }
-        }
-        if lines.len() == 2 {
-            break;
-        }
-    }
-    if let Some((speed, notes)) = crate::heroes::identify(row).and_then(|h| h.attack_rate(row)) {
-        if speed > 0 {
-            lines.push(("Est. attack speed".into(), format!("{speed:+}%")));
-        }
-        if let Some(rate) = notes {
-            lines.push(("Est. note rate".into(), format!("{rate:+}%")));
-        }
-    }
-    lines
+    crate::combat::ability_bonuses(row, 2)
 }
 
 #[test]
