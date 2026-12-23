@@ -215,23 +215,51 @@ pub(super) struct Runtime {
     pub warning: Option<&'static str>,
 }
 
-const HEALTH: &str = r#"
+const MARKER: &str = r#"
 if [ -f "$dir/bridge-compatibility" ]; then
     head -c 16 "$dir/bridge-compatibility"
 fi
 printf '\n'
+"#;
+
+const HEALTH: &str = r#"
 if [ -f .bridge-status ]; then
     age=$(($(date +%s) - $(stat -c %Y .bridge-status || echo 0)))
     if [ "$age" -ge 0 ] && [ "$age" -lt 10 ]; then head -c 512 .bridge-status; fi
 fi
 "#;
 
+// An unsupported first launch can write a warning before a library exists.
+fn remote_health() -> String {
+    format!(
+        "{CONFIG}\n{MARKER}\n(\n{}\n{HEALTH}\n) || test -f \"$dir/bridge-compatibility\"",
+        include_str!("remote.sh")
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn first_launch_warning_survives_missing_remote_library() {
+    let tmp = crate::library::tests::Temp::new();
+    let dir = tmp.0.join("config");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("bridge-compatibility"), "unsupported").unwrap();
+    let output = std::process::Command::new("sh")
+        .env("RW_BUDDY_HOME", &tmp.0)
+        .args(["-c", &remote_health()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"unsupported\n");
+    assert!(!tmp.0.join("library").exists());
+}
+
 impl Source {
     pub(super) fn runtime(&self) -> Result<Runtime> {
         use std::{fs, time::Duration};
         let mut status = Runtime::default();
         if let Some(host) = &self.host {
-            let cmd = format!("{CONFIG}\n{}\n{HEALTH}", include_str!("remote.sh"));
+            let cmd = remote_health();
             let bytes = Self::ssh(host, &cmd, 532)?;
             let (marker, text) = std::str::from_utf8(&bytes)?
                 .split_once('\n')
@@ -287,7 +315,7 @@ fn remote_status_uses_device_clock_and_expires() {
     let read = || {
         std::process::Command::new("sh")
             .current_dir(&tmp.0)
-            .args(["-c", HEALTH])
+            .args(["-c", &format!("{MARKER}\n{HEALTH}")])
             .output()
             .unwrap()
             .stdout
