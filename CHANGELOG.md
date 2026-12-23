@@ -21,6 +21,11 @@
 
 ### Fixed
 
+- **Desktop + In-game** — A partially loaded melody slot no longer hides other confirmed melodies.
+- **Desktop + In-game** — Recognize solo victories when the game reports its final sequence, with a fallback for Adventure runs that exit just after the final boss XP award and hit.
+- **Desktop + In-game** — Keep solo chapters together after Save & Quit when the saved inventory differs from the live one but both chapter boundaries match. Restored saves remain separate.
+- **CLI** — Check cumulative damage across resumed standalone chapters.
+- **Desktop** — Bridge settings and previews appear immediately. Pending values show an ellipsis and cannot be changed until the device responds.
 - **In-game** — Bridge reminds you to check the Hourglass near Sandman during the first 12 seconds of later timed chapters when reward status is unknown.
 - **In-game** — Sandman recommends an unsold item even at zero shards when Bridge confirms a free Dreamcatcher purchase. Regular discounted prices return when the free purchase is spent.
 - **Desktop** — Click a Bridge setting to preview it without changing its value. Use the arrows, keyboard or controller to make changes.

@@ -154,7 +154,7 @@ pub(super) fn melodies(g: &impl Image, hero: u64) -> Option<String> {
     let count = g.word(base + 8)?;
     let effects = g.word(base + 24)?;
     if count > 3
-        || effects < count
+        || (count > 0 && effects == 0)
         || effects > 16
         || !(count..=16).contains(&g.word(base + 12)?)
         || !(effects..=32).contains(&g.word(base + 28)?)
@@ -166,9 +166,8 @@ pub(super) fn melodies(g: &impl Image, hero: u64) -> Option<String> {
     }
     let display = g.ptr(base)?;
     let list = g.ptr(base + 16)?;
-    let mut ids = Vec::new();
-    for i in 0..u64::from(count) {
-        let slot = display + 8 * i;
+    // A slot under construction must not mask other completed melodies.
+    let confirmed = |slot: u64| {
         let icon = g.ptr(slot)?;
         let effect = g.ptr(icon + 0x68)?;
         let entity = g.ptr(effect + 8)?;
@@ -191,9 +190,15 @@ pub(super) fn melodies(g: &impl Image, hero: u64) -> Option<String> {
         {
             return None;
         }
-        if !ids.contains(&id) {
+        Some(id)
+    };
+    let mut ids = Vec::new();
+    for i in 0..u64::from(count) {
+        if let Some(id) = confirmed(display + 8 * i)
+            && !ids.contains(&id)
+        {
             ids.push(id);
         }
     }
-    (g.bytes::<32>(base)? == header).then(|| ids.join("|"))
+    (!ids.is_empty() && g.bytes::<32>(base)? == header).then(|| ids.join("|"))
 }

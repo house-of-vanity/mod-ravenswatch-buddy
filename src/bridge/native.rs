@@ -74,7 +74,13 @@ impl Collector {
         }
         if phase.exited || (phase.in_lobby() && self.game.is_some()) {
             let mut row = crate::coach::Row::new();
-            if self.ending.defeat() && !phase.in_lobby() {
+            if !phase.in_lobby()
+                && let Some(source) = self.ending.victory_source()
+            {
+                row.insert("buddy_status".into(), "victory".into());
+                row.insert("final_run".into(), phase.run.into());
+                row.insert("result_source".into(), source.into());
+            } else if self.ending.defeat() && !phase.in_lobby() {
                 row.insert("buddy_status".into(), "defeat".into());
                 row.insert("final_run".into(), phase.run.into());
                 row.insert("result_source".into(), "solo_exit".into());

@@ -101,6 +101,44 @@ pub fn remove(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+// Inventory in the save can include sold items. Compare live observations
+// on both sides of Save & Quit, never the hero and chapter alone.
+fn boundary(row: &Row, chapter: u64) -> Option<blake3::Hash> {
+    if row.get("bridge_provider")? != "native"
+        || row.get("inventory_status")? != "reconciled"
+        || row.get("hero_count")? != 1
+        || row.get("game_session_size")? != 1
+        || row.contains_key("transformed_hero")
+        || row.contains_key("hero_binding_lost")
+        || crate::coach::party(row)
+        || row.get("damage")?.as_f64()? <= 0.
+        || !row.get("item_stacks")?.is_object()
+    {
+        return None;
+    }
+    let mut fields = vec![json!(chapter)];
+    for key in [
+        "hero_name",
+        "game_difficulty",
+        "level",
+        "xp",
+        "shards",
+        "revives",
+        "rerolls",
+        "max_hp",
+        "damage",
+        "talent_tiers",
+        "item_stacks",
+    ] {
+        let v = row.get(key)?;
+        if v.is_null() {
+            return None;
+        }
+        fields.push(v.clone());
+    }
+    Some(blake3::hash(&serde_json::to_vec(&fields).ok()?))
+}
+
 pub struct Watcher {
     state: PathBuf,
     path: Option<PathBuf>,
@@ -152,6 +190,26 @@ impl Watcher {
         };
         let value = consume("continuation")?;
         let restored = consume("restored-save")?;
+        let (value, evidence) = value.split_once('\n').unwrap_or((&value, ""));
+        if !evidence.is_empty()
+            && restored.is_empty()
+            && !row.contains_key("grant_history")
+            && row.get("play_ms") == Some(&json!(0))
+            && let Some((parent, expected)) = value.split_once(' ')
+            && blake3::Hash::from_hex(expected).is_ok()
+            && let Some(chapter @ 1..=3) = row.get("chapter").and_then(|v| v.as_u64())
+            && boundary(row, chapter).is_some_and(|h| h.to_hex().as_str() == evidence)
+            && let Some(path) = single_profile(&self.state)
+            && let Ok(bytes) = read_profile(&path)
+            && (blake3::hash(&bytes).to_hex().as_str() == expected || Checkpoint::empty_run(&bytes))
+        {
+            row.insert("recording_resume".into(), expected.into());
+            row.insert("grant_history".into(), "resumed".into());
+            for k in ["chapter", "level", "shards"] {
+                row.insert(format!("resume_{k}"), row[k].clone());
+            }
+            return Ok(parent.to_owned());
+        }
         if row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed")
             && let Some(path) = single_profile(&self.state)
             && let Ok(bytes) = read_profile(&path)
@@ -268,7 +326,11 @@ impl Watcher {
         {
             let hash = blake3::hash(&bytes).to_hex();
             self.outgoing = Some((id.into(), hash.to_string()));
-            let marker = format!("{id} {hash}");
+            let mut marker = format!("{id} {hash}");
+            if let Some(signature) = saved.and_then(|chapter| boundary(row, chapter)) {
+                marker.push('\n');
+                marker.push_str(signature.to_hex().as_str());
+            }
             if self.recording.as_deref() == Some(id)
                 && let Err(e) = atomic(&root.join("continuation"), marker.as_bytes())
             {
@@ -780,6 +842,57 @@ mod tests {
             Watcher::new(&state).begin(root, "next", &mut row).unwrap(),
             "previous"
         );
+    }
+
+    #[test]
+    fn native_resume_requires_the_whole_boundary_and_no_restore() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let (state, path) = fixture(root);
+        let mut watcher = Watcher::new(&state);
+        let bytes = crate::inventory::chapter_profile(970., 2, 9);
+        let mut row = Checkpoint::parse(&bytes).unwrap().summary();
+        row.extend(
+            json!({"chapter":1,"bridge_provider":"native","inventory_status":"reconciled",
+            "hero_count":1,"game_session_size":1,"game_difficulty":0,"xp":9764,"revives":5,
+            "rerolls":7,"max_hp":300.1,"damage":161672.53,"talent_tiers":{"Virtuoso":4},
+            "item_stacks":{"Dreamcatcher":5},"backup_enabled":false})
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        watcher.begin(root, "before", &mut row).unwrap();
+        watcher.observe(&row);
+        fs::write(&path, &bytes).unwrap();
+        fs::write(companion(&path).unwrap(), &bytes).unwrap();
+        watcher.observe(json!({"buddy_status":"ready"}).as_object().unwrap());
+        watcher.poll(root, true).unwrap();
+        let marker = fs::read(root.join("continuation")).unwrap();
+        row.insert("chapter".into(), json!(2));
+        row.insert("play_ms".into(), json!(0));
+        for (k, v) in [
+            ("xp", json!(9700)),
+            ("item_stacks", json!({})),
+            ("play_ms", json!(100)),
+            ("chapter", json!(1)),
+        ] {
+            fs::write(root.join("continuation"), &marker).unwrap();
+            let mut other = row.clone();
+            other.insert(k.into(), v);
+            assert_eq!(watcher.begin(root, "next", &mut other).unwrap(), "");
+            assert!(!other.contains_key("grant_history"));
+        }
+        fs::write(root.join("continuation"), &marker).unwrap();
+        fs::write(
+            root.join("restored-save"),
+            blake3::hash(&bytes).to_hex().as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(watcher.begin(root, "fork", &mut row).unwrap(), "");
+        fs::write(root.join("continuation"), &marker).unwrap();
+        assert_eq!(watcher.begin(root, "next", &mut row).unwrap(), "before");
+        assert_eq!(row["resume_level"], 9);
+        assert_eq!(row["recording_resume"], blake3::hash(&bytes).to_string());
     }
 
     #[test]
