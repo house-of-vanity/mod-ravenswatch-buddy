@@ -17,6 +17,7 @@ pub(super) struct Collector {
     generation: u64,
     attempts: u32,
     first: bool,
+    opening: super::lifecycle::Opening,
     ending: super::lifecycle::Ending,
     resume: Option<crate::inventory::Checkpoint>,
     preferences: super::preferences::Preferences,
@@ -36,6 +37,7 @@ impl Collector {
             generation: 0,
             attempts: 0,
             first: true,
+            opening: Default::default(),
             ending: Default::default(),
             resume: None,
             preferences,
@@ -55,6 +57,7 @@ impl Collector {
             self.reader = Reader::default();
             self.attempts = 0;
             self.first = true;
+            self.opening = Default::default();
             self.ending = Default::default();
             self.resume = None;
             if let Some(chapter) = phase.chapter {
@@ -80,10 +83,12 @@ impl Collector {
                 row.insert("buddy_status".into(), "victory".into());
                 row.insert("final_run".into(), phase.run.into());
                 row.insert("result_source".into(), source.into());
-            } else if self.ending.defeat() && !phase.in_lobby() {
+            } else if !phase.in_lobby()
+                && let Some(source) = self.ending.defeat_source()
+            {
                 row.insert("buddy_status".into(), "defeat".into());
                 row.insert("final_run".into(), phase.run.into());
-                row.insert("result_source".into(), "solo_exit".into());
+                row.insert("result_source".into(), source.into());
             } else {
                 row.insert("buddy_status".into(), "ready".into());
             }
@@ -120,8 +125,12 @@ impl Collector {
             {
                 return Ok(Snapshot::Missing);
             }
+            let resumed = phase.opening && matches!(phase.chapter, Some(1..=3));
+            if resumed && self.opening.wait(&row) {
+                return Ok(Snapshot::Missing);
+            }
             self.first = false;
-            if phase.opening && matches!(phase.chapter, Some(1..=3)) {
+            if resumed {
                 self.resume = crate::inventory::Checkpoint::local(anchor)
                     .filter(|cp| cp.native_opening(&row));
             }

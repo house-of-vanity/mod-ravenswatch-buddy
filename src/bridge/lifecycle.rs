@@ -116,6 +116,52 @@ impl Phase {
     }
 }
 
+// Starting a recording consumes the single-use continuation marker.
+// Give a loading controller a bounded chance to supply its inventory.
+#[derive(Default)]
+pub(super) struct Opening(u8);
+impl Opening {
+    pub fn wait(&mut self, row: &crate::coach::Row) -> bool {
+        if self.0 >= 4
+            || row.get("play_ms") != Some(&0.into())
+            || row.get("game_session_size") != Some(&1.into())
+            || row.get("hero_count") != Some(&1.into())
+            || crate::coach::party(row)
+        {
+            return false;
+        }
+        if [
+            "hero_name",
+            "item_stacks",
+            "talent_tiers",
+            "damage",
+            "rerolls",
+        ]
+        .iter()
+        .all(|k| row.contains_key(*k))
+        {
+            return false;
+        }
+        self.0 += 1;
+        true
+    }
+}
+#[test]
+fn incomplete_resume_waits_only_before_game_time_advances() {
+    let mut opening = Opening::default();
+    let mut row = serde_json::json!({"hero_count":1,"game_session_size":1,"play_ms":0});
+    assert!(opening.wait(row.as_object().unwrap()));
+    row["game_session_size"] = 2.into();
+    assert!(!opening.wait(row.as_object().unwrap()));
+    row["game_session_size"] = 1.into();
+    for _ in 0..3 {
+        assert!(opening.wait(row.as_object().unwrap()));
+    }
+    assert!(!opening.wait(row.as_object().unwrap()));
+    row["play_ms"] = 1.into();
+    assert!(!Opening::default().wait(row.as_object().unwrap()));
+}
+
 // An exit also occurs after Save & Quit. Require uninterrupted solo death
 // with an advancing game clock and no possible feather revival before exit.
 #[derive(Default)]
@@ -124,12 +170,14 @@ pub(super) struct Ending {
     previous: Option<(u64, u64, f64)>,
     boss_at: Option<u64>,
     sequence: bool,
+    loss_sequence: bool,
     party: bool,
 }
 impl Ending {
     pub fn observe(&mut self, row: &crate::coach::Row) {
         self.party |= crate::coach::party(row);
         self.observe_finish(row);
+        self.loss_sequence = false;
         let n = |key: &str| row.get(key).and_then(|v| v.as_u64());
         let Some(now) = n("play_ms").filter(|_| {
             !self.party
@@ -142,6 +190,7 @@ impl Ending {
             self.zero = None;
             return;
         };
+        self.loss_sequence = n("defeat_sequence") == Some(1);
         let since = self
             .zero
             .filter(|&(_, last)| now >= last && now - last <= 1000)
@@ -151,6 +200,7 @@ impl Ending {
     fn observe_finish(&mut self, row: &crate::coach::Row) {
         let n = |key: &str| row.get(key).and_then(|v| v.as_u64());
         let solo = !self.party
+            && n("defeat_sequence") != Some(1)
             && n("hero_count") == Some(1)
             && n("game_session_size") == Some(1)
             && row
@@ -197,8 +247,14 @@ impl Ending {
         }
     }
 
-    pub fn defeat(&self) -> bool {
-        self.zero.is_some_and(|(start, end)| end - start >= 3000)
+    pub fn defeat_source(&self) -> Option<&'static str> {
+        if self.loss_sequence {
+            Some("defeat_sequence")
+        } else {
+            self.zero
+                .is_some_and(|(start, end)| end - start >= 3000)
+                .then_some("solo_exit")
+        }
     }
 }
 
@@ -223,8 +279,10 @@ impl Journal {
         }
     }
 
-    fn ingest(&mut self, data: &[u8]) {
+    fn ingest(&mut self, data: &[u8]) -> usize {
+        let mut used = 0;
         for chunk in data.split_inclusive(|&c| c == b'\n') {
+            used += chunk.len();
             if self.pending.len() < 512 {
                 self.pending
                     .extend_from_slice(&chunk[..chunk.len().min(512 - self.pending.len())]);
@@ -233,11 +291,18 @@ impl Journal {
                 if self.pending.len() < 512
                     && let Some(s) = parse(&self.pending)
                 {
+                    let emit_exit = s == Signal::Exit && !self.phase.exited && self.phase.run > 0;
                     self.phase.apply(s);
+                    if emit_exit {
+                        // Publish the ending before consuming a buffered lobby or new run.
+                        self.pending.clear();
+                        return used;
+                    }
                 }
                 self.pending.clear();
             }
         }
+        used
     }
 
     pub fn poll(&mut self) -> io::Result<()> {
@@ -275,8 +340,12 @@ impl Journal {
             if n == 0 {
                 break;
             }
-            self.ingest(&block[..n]);
-            self.offset += n as u64;
+            let exited = self.phase.exited;
+            let used = self.ingest(&block[..n]);
+            self.offset += used as u64;
+            if used < n || (!exited && self.phase.exited) {
+                break;
+            }
         }
         Ok(())
     }
@@ -323,6 +392,25 @@ mod tests {
         future.poll().unwrap();
         assert_eq!(future.phase.generation, 0);
     }
+    #[test]
+    fn buffered_lobby_does_not_swallow_solo_exit() {
+        let home = crate::library::tests::Temp::new();
+        let logs = home.0.join("_Logs");
+        fs::create_dir(&logs).unwrap();
+        fs::write(logs.join("logs_1.txt"),concat!(
+            "00-00-11 INFO     | LevelGs::StateLoadingResource - Loading level Map_Avalon_LiveOps_Update5.level.ot\r\n",
+            "00-00-13 INFO     | LevelGs::StateInGame\n",
+            "00-37-43 INFO     | LevelGs::StateSpawnUiOut\n",
+            "00-37-43 INFO     | LevelGs::_Unload\n",
+            "00-38-18 INFO     | Lobby | Host: true | Enter | StateHeroSelection\n")).unwrap();
+        let mut j = Journal::new(&home.0, SystemTime::UNIX_EPOCH);
+        j.poll().unwrap();
+        assert!(j.phase.exited && !j.phase.in_lobby());
+        j.poll().unwrap();
+        assert!(j.phase.in_lobby());
+        assert_eq!(j.phase.run, 1);
+    }
+
     #[test]
     fn ignores_chat_and_overlong_lines() {
         let mut j = Journal::new(Path::new("."), SystemTime::UNIX_EPOCH);
@@ -372,7 +460,11 @@ fn solo_exit_needs_sustained_zero_health_without_revives() {
             }
             ending.observe(row.as_object().unwrap());
         }
-        assert_eq!(ending.defeat(), expected, "{field}={value}");
+        assert_eq!(
+            ending.defeat_source().is_some(),
+            expected,
+            "{field}={value}"
+        );
     }
 }
 
@@ -416,4 +508,18 @@ fn adventure_victory_requires_immediate_solo_finish() {
     after["victory_sequence"] = json!(1);
     end.observe(after.as_object().unwrap());
     assert_eq!(end.victory_source(), Some("victory_sequence"));
+}
+
+#[test]
+fn explicit_loss_needs_solo_zero_health_and_no_revive() {
+    let mut end = Ending::default();
+    let mut row = serde_json::json!({"hero_count":1,"game_session_size":1,"play_ms":1200,"hp":0,"revives":0,"victory_sequence":0,"defeat_sequence":1});
+    end.observe(row.as_object().unwrap());
+    assert_eq!(end.defeat_source(), Some("defeat_sequence"));
+    for key in ["revives", "hp", "victory_sequence", "game_session_size"] {
+        row[key] = 2.into();
+        end.observe(row.as_object().unwrap());
+        assert_eq!(end.defeat_source(), None);
+        row[key] = 0.into();
+    }
 }
