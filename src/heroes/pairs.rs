@@ -2,7 +2,7 @@
 // Keep reasons independent of which talent was just offered.
 #[rustfmt::skip]
 const PAIRS: &[(&str, &str, &str, &str)] = &[
-    ("Aladdin", "Acrobatics", "Leaping Strike", "Vault through foes, then Dash and Attack twice"),
+    ("Aladdin", "Acrobatics", "Leaping Strike", "Vault through foes, then Dash for a double hit"),
     ("Aladdin", "Major Enchantment", "Spinning Strikes", "Pause Attacks to recharge before catching blades"),
     ("Aladdin", "Aerial Catch", "Healing Blades", "Catch blades in midair to heal nearby heroes"),
     ("Aladdin", "Acrobatics", "Dream Scimitars", "Fuel shard-earning attacks with Defense"),
@@ -85,7 +85,7 @@ const PAIRS: &[(&str, &str, &str, &str)] = &[
     ("Melusine", "Waterlogging", "Wisp Surge", "Fire charged wisp attacks faster"),
     ("Merlin", "Arcanic Rune", "Holy Fire", "Arcane hits fuel a stronger Light Nova"),
     ("Merlin", "Sacred Strike", "Fire Barrage", "Land the finisher before Fireball for extra missiles"),
-    ("Merlin", "Wild Magic", "Sacred Strike", "Nature → Sacred → Attack for a thorn finisher"),
+    ("Merlin", "Wild Magic", "Sacred Strike", "Cast Nature then Sacred for a thorn finisher"),
     ("Merlin", "Arcanic Rune", "Fire Barrage", "Arcane hits fuel extra Fireball missiles"),
     ("Merlin", "Freezing Stones", "Elemental Affinity", "Gain critical chance against affected enemies"),
     ("Merlin", "Grace of Heaven", "Celestial Wrath", "Sacred spells recharge Trait lightning"),
