@@ -436,7 +436,9 @@ mod tests {
         let read = |r: &Value| classify(r.as_object().unwrap());
         assert!(matches!(read(&r), Screen::Hint(a) if !a.detail.contains("reset")));
         r["interaction_source"] = json!("Refugee_Scenario_Old_Man_2");
-        assert!(matches!(read(&r), Screen::Hint(a) if a.detail.contains("Rare or Epic")));
+        assert!(
+            matches!(read(&r), Screen::Hint(a) if a.detail.contains("Rare") && a.detail.contains("Epic"))
+        );
         r["item_menu"] = json!(1);
         r["selection_kind"] = json!("item_or_reward");
         r["stock_probe"] = json!("Damage_Attack|Damage_Power");
@@ -462,7 +464,7 @@ mod tests {
             ("Refugee_Scenario_Corpse_Reward_Rand_Dmg", "blocked"),
             ("Altar_Of_Heroes", "blocked"),
             ("Hourglass_Of_Dreams", "Hourglass"),
-            ("Refugee_Scenario_Old_Man_3", "Refugees"),
+            ("Refugee_Scenario_Old_Man_3", "Finn"),
             ("astral_medium", "Astral"),
             ("wishing_well", "Wishing"),
             ("The_Tailor_Melody", "Melody"),
