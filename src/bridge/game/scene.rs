@@ -16,6 +16,7 @@ const FIELDS: &[(u32, &str, u32)] = &[
     (0x162b18c8, "skill_menu", 1),
     (0x1b4aab3e, "item_menu", 1),
     (0xd53e08e5, "shop", 1),
+    (0x187310ec, "dream_shard_costs_modifier", 2),
     (0x18ab42db, "defeat_sequence", 1),
     (0x18ab42d9, "victory_sequence", 1),
 ];

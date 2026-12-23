@@ -26,6 +26,7 @@ mod modifiers;
 mod party;
 mod paths;
 mod screens;
+#[cfg(any(feature = "desktop", test))]
 mod steam;
 mod telemetry;
 mod vault;
@@ -37,9 +38,9 @@ use std::{
     io::{self, BufRead, Write},
     path::PathBuf,
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
-use steam::state_path;
+
 use telemetry::Snapshot;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -77,9 +78,6 @@ enum Command {
         game: Option<PathBuf>,
         #[arg(long)]
         headless: bool,
-        /// Archive matching solo checkpoints after Save & Quit.
-        #[arg(long)]
-        backup: bool,
         #[arg(last = true, required = true)]
         command: Vec<std::ffi::OsString>,
     },
@@ -88,23 +86,23 @@ enum Command {
     Play {
         #[arg(long)]
         game: PathBuf,
-        /// Archive matching solo checkpoints after Save & Quit.
+        /// Ask Steam to start the game if it is not already open.
         #[arg(long)]
-        backup: bool,
+        launch: bool,
     },
-    /// Record every run in the current game session.
+    /// Capture test runs from an explicit JSON snapshot file.
     Capture {
         #[arg(long)]
-        state: Option<PathBuf>,
+        state: PathBuf,
     },
     #[cfg(feature = "desktop")]
     /// Browse recorded runs and saved chapters.
     Desktop(DesktopArgs),
     #[cfg(any(target_os = "linux", windows))]
-    /// Run Buddy Bridge until the game exits. The viewer can open and close independently.
+    /// Test recording and display with an explicit JSON snapshot file.
     Bridge {
         #[arg(long)]
-        state: Option<PathBuf>,
+        state: PathBuf,
         #[arg(long)]
         font: Option<PathBuf>,
         #[cfg(target_os = "linux")]
@@ -115,10 +113,10 @@ enum Command {
         game: PathBuf,
     },
     #[cfg(any(target_os = "linux", windows))]
-    /// Render a passive HUD over the game.
+    /// Test the HUD with an explicit JSON snapshot file.
     Overlay {
         #[arg(long)]
-        state: Option<PathBuf>,
+        state: PathBuf,
         #[arg(long)]
         font: Option<PathBuf>,
         #[cfg(target_os = "linux")]
@@ -209,17 +207,17 @@ enum Command {
     },
     /// Print the current telemetry status and any fresh hero data.
     Inspect {
-        /// Explain SDK observer availability and show experimental inventory readings.
+        /// Show JSON snapshot diagnostics.
         #[arg(long)]
         diagnostics: bool,
         #[arg(long)]
-        state: Option<PathBuf>,
+        state: PathBuf,
     },
     /// Save changes until interrupted or the time limit expires.
     Record {
         output: PathBuf,
         #[arg(long)]
-        state: Option<PathBuf>,
+        state: PathBuf,
         #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
         seconds: Option<u64>,
     },
@@ -355,7 +353,10 @@ fn main() -> Result<()> {
             Ok(())
         }
         #[cfg(all(windows, feature = "windows-gui", not(test)))]
-        Err(err) if std::env::args_os().len() == 1 => {
+        Err(err)
+            if std::env::args_os().len() == 1
+                || std::env::args_os().nth(1).is_some_and(|s| s == "play") =>
+        {
             use windows_sys::{
                 Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
                 core::w,
@@ -394,13 +395,12 @@ fn run() -> Result<()> {
         Command::Play {
             game,
             headless,
-            backup,
             command,
-        } => std::process::exit(bridge::play(game.as_deref(), command, headless, backup)?),
+        } => std::process::exit(bridge::play(game.as_deref(), command, headless)?),
         #[cfg(windows)]
-        Command::Play { game, backup } => hud::windows::independent(&game, backup)?,
+        Command::Play { game, launch } => hud::windows::independent(&game, launch)?,
         Command::Paths => println!("{}", serde_json::to_string(paths::current()?)?),
-        Command::Capture { state } => library::capture(&state_path(state)?)?,
+        Command::Capture { state } => library::capture(&state)?,
         #[cfg(feature = "desktop")]
         Command::Desktop(args) => desktop::open(args.source, args.check)?,
         #[cfg(target_os = "linux")]
@@ -409,11 +409,10 @@ fn run() -> Result<()> {
             font,
             gamescope,
         } => {
-            hud::run(&state_path(state)?, font.as_deref(), gamescope, true)?;
+            hud::run(&state, font.as_deref(), gamescope, true)?;
         }
         #[cfg(windows)]
         Command::Bridge { state, font, game } => {
-            let state = state.unwrap_or_else(|| game.join("mods/RavenswatchOverlay/.rsmm_state"));
             hud::windows::run(&game, &state, font.as_deref(), true)?;
         }
         #[cfg(target_os = "linux")]
@@ -423,7 +422,7 @@ fn run() -> Result<()> {
             gamescope,
         } => {
             paths::current()?.prepare()?;
-            hud::run(&state_path(state)?, font.as_deref(), gamescope, false)?;
+            hud::run(&state, font.as_deref(), gamescope, false)?;
         }
         #[cfg(windows)]
         Command::Overlay {
@@ -433,7 +432,6 @@ fn run() -> Result<()> {
             record,
         } => {
             paths::current()?.prepare()?;
-            let state = state.unwrap_or_else(|| game.join("mods/RavenswatchOverlay/.rsmm_state"));
             hud::windows::run(&game, &state, font.as_deref(), record)?;
         }
         Command::IconCheck { game } => hud::check_icons(&game)?,
@@ -531,16 +529,12 @@ fn run() -> Result<()> {
         )?,
         Command::Advise { frame } => advisor::advise(&frame)?,
         Command::Inspect { state, diagnostics } => {
-            let path = state_path(state)?;
             if diagnostics {
-                let now = SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)?
-                    .as_secs_f64();
-                println!("{}", telemetry::diagnostics(&path, now)?);
+                println!("{}", telemetry::diagnostics(&state)?);
             } else {
                 println!(
                     "{}",
-                    serde_json::to_string(&LiveProfile::default().sample(&path)?)?
+                    serde_json::to_string(&LiveProfile::default().sample(&state)?)?
                 );
             }
         }
@@ -548,7 +542,7 @@ fn run() -> Result<()> {
             state,
             output,
             seconds,
-        } => record(state_path(state)?, output, seconds)?,
+        } => record(state, output, seconds)?,
         Command::Choices {
             input,
             advice,
@@ -578,15 +572,10 @@ mod tests {
     #[test]
     fn recorder_waits_for_a_second_invalid_poll_and_resets_after_recovery() {
         let tmp = library::tests::Temp::new();
-        let path = tmp.0.join(".rsmm_state");
+        let path = tmp.0.join("snapshot.json");
         let mut profile = LiveProfile::default();
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_secs_f64();
-        let fresh =
-            format!("s\toverlay.meta\t{{\"heartbeat\":{now}}}\ns\toverlay.rows\t[{{\"level\":1}}]");
-        let incomplete = "s\toverlay.rows\t[";
+        let fresh = r#"{"status":"fresh","data":{"level":1}}"#;
+        let incomplete = "{";
         std::fs::write(&path, incomplete).unwrap();
         assert_eq!(profile.sample_recording(&path, false).unwrap(), None);
         std::fs::write(&path, fresh).unwrap();

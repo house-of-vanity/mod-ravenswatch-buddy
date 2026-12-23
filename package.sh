@@ -2,10 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 version=$(cargo pkgid --locked | sed 's/.*[#@]//')
-grep -Fxq "version = \"$version\"" mod/RavenswatchOverlay/manifest.toml || {
-    echo 'Cargo and RSMM versions differ' >&2
-    exit 1
-}
 if [[ -n ${GITHUB_REF_NAME:-} && ${GITHUB_REF_TYPE:-} == tag && $GITHUB_REF_NAME != "v$version" ]]; then
     echo 'Tag and package versions differ' >&2
     exit 1
@@ -71,7 +67,6 @@ elif [[ ${1:-} == --windows ]]; then
     cp "$binaries/ravenswatch-buddy.exe" "$binaries/BuddyViewer.exe"
     cargo build --locked --release --features desktop --target "$target"
     python -X utf8 packaging/notices.py "$target" target/ThirdPartyNotices.txt
-    python -X utf8 packaging/mod.py --standard
     archive="ravenswatch-buddy-setup-$version-windows-x86_64.exe"
     portable="ravenswatch-buddy-desktop-$version-windows-x86_64.zip"
     pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "$binaries" "${archive%.exe}"
@@ -80,7 +75,6 @@ elif [[ $# == 0 ]]; then
     target=x86_64-unknown-linux-gnu
     cargo build --locked --release --features desktop --target "$target"
     python3 packaging/notices.py "$target" target/ThirdPartyNotices.txt
-    python3 packaging/mod.py
     archive="ravenswatch-buddy-$version-linux-x86_64.tar.gz"
     python3 - "$target" "$archive" <<'PY'
 from pathlib import Path
@@ -96,7 +90,7 @@ with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
     archive.add(f'target/{sys.argv[1]}/release/ravenswatch-buddy', arcname='ravenswatch-buddy', filter=public)
     archive.add('target/ThirdPartyNotices.txt', arcname='licenses/ThirdPartyNotices.txt', filter=public)
     archive.add('data/germania-one/OFL.txt', arcname='licenses/GermaniaOne-OFL.txt', filter=public)
-    for path in ['README.md', 'CHANGELOG.md', 'launch.sh']:
+    for path in ['README.md', 'CHANGELOG.md']:
         archive.add(path, filter=public)
     archive.add('src/steam.sh', arcname='steam.sh', filter=public)
     archive.add('data/app-icon.png', arcname='artwork/icon.png', filter=public)
@@ -104,7 +98,6 @@ with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
     for path in sorted(linux.rglob('*')):
         if path.is_file() and path.suffix in {'.desktop', '.py', '.sh', '.jpg'}:
             archive.add(path, arcname=str(path.relative_to(linux)), filter=public)
-    archive.add('target/RavenswatchOverlay.zip', arcname='RavenswatchOverlay.zip', filter=public)
 PY
 else
     echo "Usage: $0 [--macos|--windows]" >&2

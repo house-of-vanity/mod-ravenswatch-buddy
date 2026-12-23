@@ -280,7 +280,7 @@ impl App {
                         }
                     }
                     ui.separator();
-                    if ui.button("+ Add server").clicked() {
+                    if ui.button("Manage devices").clicked() {
                         add = true;
                         ui.close();
                     }
@@ -297,7 +297,8 @@ impl App {
         });
         if add {
             self.tab(Tab::Options);
-            self.setting = 0;
+            self.setting = self.bridge_rows() + usize::from(self.bridge_rows() > 0);
+            self.editor.devices = true;
             self.address.clear();
             self.focus_address = true;
         } else if let Some(value) = selected {

@@ -17,6 +17,70 @@ pub enum Melody {
     Sheherazad,
 }
 
+// Objects/Melodies entity GUID, template stem and recording identifier.
+pub(crate) const RESOURCES: &[(u128, &str, &str)] = &[
+    (
+        0x1f8363450d4b9d4a9bd5ef4efae46c7b,
+        "Instant_Level_Up",
+        "Fairy_Godmother_Melody",
+    ),
+    (
+        0xd74b15932844974c8ac874e1575ac8f3,
+        "Power_Up_Level_Max",
+        "The_Tailor_Melody",
+    ),
+    (
+        0x8e39850c20f70d4e8976e964bf56f4a1,
+        "Increase_Move_Speed_At_Day",
+        "Turtle_Melody",
+    ),
+    (
+        0x5eb132959ec7de4bb19611ac926140f2,
+        "Slow_Hourglass_Flow",
+        "Otohime_Melody",
+    ),
+    (
+        0x390f6d753f4da64397a4cd42b03d84e4,
+        "Increase_Fountain_Effect",
+        "Lady_Of_The_Lake_Melody",
+    ),
+    (
+        0xa1ce4719ced3564cb6c1780fb4b4c7e2,
+        "Refill_Sandman_Dreams",
+        "Sherazade_Melody",
+    ),
+    (
+        0xfbd02d0e4f962942b6df6f2d8521021a,
+        "Grant_Damage_Overtime",
+        "Hansel_And_Gretel_Melody",
+    ),
+    (
+        0xeeb9b5b237666f4babe0c686efd464ff,
+        "Reduce_MO_Per_Collection",
+        "Lucky_Hans_Melody",
+    ),
+    (
+        0xaa26da2300c9814da9d936b65f2c4418,
+        "Deal_Damage_Around",
+        "The_Goose_Girl_Melody",
+    ),
+    (
+        0x3aad65b7e8682c48b1d9e81ebb0c2bda,
+        "Reveal_Map",
+        "Long_John_Silver_Melody",
+    ),
+    (
+        0x81b92a3b8b658e41919c36bba7de848a,
+        "Fully_Heal",
+        "Galahad_Melody",
+    ),
+    (
+        0x6d6b4135c454104dad62d371c7306295,
+        "Remove_Key_Requirement",
+        "Merry_Men_Melody",
+    ),
+];
+
 impl Melody {
     pub fn parse(id: &str) -> Option<Self> {
         use Melody::*;
@@ -130,7 +194,7 @@ pub struct Info {
     pub effect: &'static str,
 }
 
-fn completed(row: &Row) -> impl Iterator<Item = Melody> + '_ {
+pub(crate) fn completed(row: &Row) -> impl Iterator<Item = Melody> + '_ {
     row.get("completed_melodies")
         .and_then(|v| v.as_str())
         .unwrap_or_default()

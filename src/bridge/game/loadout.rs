@@ -42,7 +42,7 @@ pub(super) fn talents(game: &impl Image, hero: u64, entity: u64) -> Option<Talen
     })
 }
 
-const OBJECT: u64 = 0xf0c638;
+pub(super) const OBJECT: u64 = 0xf0c638;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct Objects {
@@ -144,4 +144,56 @@ pub(super) fn roster(g: &impl Image, hero: u64) -> Option<String> {
         }
     }
     (!ids.is_empty()).then(|| ids.join("|"))
+}
+
+// The effect list also holds progress objects, including duplicates after resume.
+// Only accept completed effects linked from this hero's displayed miniatures.
+pub(super) fn melodies(g: &impl Image, hero: u64) -> Option<String> {
+    let base = hero + 0x13c0;
+    let header = g.bytes::<32>(base)?;
+    let count = g.word(base + 8)?;
+    let effects = g.word(base + 24)?;
+    if count > 3
+        || effects < count
+        || effects > 16
+        || !(count..=16).contains(&g.word(base + 12)?)
+        || !(effects..=32).contains(&g.word(base + 28)?)
+    {
+        return None;
+    }
+    if count == 0 {
+        return (effects == 0).then(String::new);
+    }
+    let display = g.ptr(base)?;
+    let list = g.ptr(base + 16)?;
+    let mut ids = Vec::new();
+    for i in 0..u64::from(count) {
+        let slot = display + 8 * i;
+        let icon = g.ptr(slot)?;
+        let effect = g.ptr(icon + 0x68)?;
+        let entity = g.ptr(effect + 8)?;
+        if !g.typed(icon, 0xf2ff68)
+            || !g.typed(effect, 0xed8f10)
+            || !g.typed(entity, ENTITY)
+            || g.ptr(effect + 0x70) != Some(hero)
+            || g.word(effect + 0x68) != Some(2)
+            || !(0..u64::from(effects)).any(|j| g.ptr(list + 8 * j) == Some(effect))
+        {
+            return None;
+        }
+        let name = resource(g, entity)?;
+        let id = crate::melodies::RESOURCES.iter().find(|r| r.1 == name)?.2;
+        if g.ptr(slot) != Some(icon)
+            || g.ptr(icon + 0x68) != Some(effect)
+            || g.ptr(effect + 8) != Some(entity)
+            || g.ptr(effect + 0x70) != Some(hero)
+            || g.word(effect + 0x68) != Some(2)
+        {
+            return None;
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    (g.bytes::<32>(base)? == header).then(|| ids.join("|"))
 }

@@ -250,17 +250,35 @@ fn display(
 }
 
 pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Result<()> {
-    run_with(game, state, font, record, None)
+    run_with(game, state, font, record, None, false)
 }
 
-pub(crate) fn independent(game: &Path, backup: bool) -> Result<()> {
-    let source = bridge::LiveProfile::independent(game, backup)?;
+pub(crate) fn independent(game: &Path, launch: bool) -> Result<()> {
+    let preferences = bridge::preferences::Preferences::launch();
+    let source = bridge::LiveProfile::independent(game, preferences)?;
+    if launch && find_game(&game.join("Ravenswatch.exe").canonicalize()?).is_none() {
+        use windows_sys::{Win32::UI::Shell::ShellExecuteW, core::w};
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                w!("open"),
+                w!("steam://rungameid/2071280"),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if result as isize <= 32 {
+            return Err("Cannot launch Ravenswatch. Check the Steam installation.".into());
+        }
+    }
     run_with(
         game,
         &game.join("_Logs/Buddy/native"),
         None,
         true,
         Some(source),
+        preferences.hide_overlay,
     )
 }
 
@@ -270,6 +288,7 @@ fn run_with(
     font: Option<&Path>,
     record: bool,
     source: Option<bridge::LiveProfile>,
+    hide_overlay: bool,
 ) -> Result<()> {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let exe = game.join("Ravenswatch.exe").canonicalize()?;
@@ -286,6 +305,12 @@ fn run_with(
     eprintln!("Found Ravenswatch, waiting for game data");
     let stop = AtomicBool::new(false);
     let show = |read: &mut dyn FnMut() -> Snapshot| {
+        if hide_overlay {
+            while unsafe { IsWindow(window) } != 0 {
+                thread::sleep(Duration::from_millis(250));
+            }
+            return Ok(());
+        }
         let mut render = || {
             let renderer = Renderer::new(1920, font)?.with_game(Some(game));
             display(window, read, renderer, &stop)

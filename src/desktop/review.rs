@@ -239,6 +239,16 @@ impl Run {
             };
             changes.push((Kind::Chapter, title));
         }
+        if r.get("completed_melodies") != old.and_then(|p| p.get("completed_melodies")) {
+            for melody in crate::melodies::completed(r) {
+                let label = format!("Melody · {}", melody.info().name);
+                if !self.marks.iter().any(|m| m.label == label)
+                    && !changes.iter().any(|(_, s)| s == &label)
+                {
+                    changes.push((Kind::Item, label));
+                }
+            }
+        }
         if let Some(label) = r.get("recovered_event").and_then(Value::as_str) {
             self.result = "Recovered".into();
             let kind = match text(r, "recovered_kind") {
@@ -477,6 +487,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "grant_history"
                 | "saved_damage"
                 | "checkpoint_play_ms"
+                | "completed_melodies"
                 | "checkpoint_items"
                 | "checkpoint_damage"
                 | "damage"
@@ -1217,6 +1228,34 @@ mod tests {
             assert_eq!(run.last()["enemy_damage_attack"], 40);
             assert_eq!(run.last()["damage"], 40);
         }
+    }
+
+    #[test]
+    fn melodies_survive_review_without_duplicate_or_pending_marks() {
+        let run = timed(&[
+            (0, json!({"pending_melody":"Turtle_Melody"})),
+            (
+                500,
+                json!({"completed_melodies":"Turtle_Melody|Tortoise_Melody"}),
+            ),
+            (750, json!({"hp":55})),
+            (
+                1000,
+                json!({"chapter":1,"completed_melodies":"Tortoise_Melody|Long_John_Silver_Melody|Unknown_Melody"}),
+            ),
+        ]);
+        assert_eq!(
+            run.marks
+                .iter()
+                .filter(|m| m.label.starts_with("Melody ·"))
+                .map(|m| (m.ms, m.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (500, "Melody · Tortoise"),
+                (1000, "Melody · Long John Silver")
+            ]
+        );
+        assert!(crate::melodies::Melody::LongJohnSilver.completed(run.last()));
     }
 
     #[test]

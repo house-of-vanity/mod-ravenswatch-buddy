@@ -78,7 +78,34 @@ fn bonuses(row: &Row) -> Vec<(String, String)> {
             break;
         }
     }
+    if let Some((speed, notes)) = crate::heroes::identify(row).and_then(|h| h.attack_rate(row)) {
+        if speed > 0 {
+            lines.push(("Est. attack speed".into(), format!("{speed:+}%")));
+        }
+        if let Some(rate) = notes {
+            lines.push(("Est. note rate".into(), format!("{rate:+}%")));
+        }
+    }
     lines
+}
+
+#[test]
+fn attack_speed_tracks_permanent_bonuses_and_piper_note_frequency() {
+    let mut row = serde_json::json!({"hero_name":"Pied Piper","held_talents":"Skill Controller Attack Move Speed","talent_tiers":"Skill Controller Attack Move Speed=3","item_stacks":{"Damage_Attack":3}});
+    let rate = |r: &serde_json::Value| bonuses(r.as_object().unwrap());
+    assert_eq!(rate(&row), [("Est. attack speed".into(), "+25%".into())]);
+    row["held_talents"] =
+        "Skill Controller Attack Move Speed|Skill Controller Basic Big Shots".into();
+    assert_eq!(rate(&row)[1], ("Est. note rate".into(), "-25%".into()));
+    row["item_stacks"]["Damage_Attack"] = 4.into();
+    assert_eq!(rate(&row)[0].1, "+40%");
+    assert_eq!(rate(&row)[1].1, "-16%");
+    row["talent_tiers"] = "".into();
+    assert!(rate(&row).is_empty());
+    row["hero_name"] = "Geppetto".into();
+    assert_eq!(rate(&row)[0].1, "+15%");
+    row["transformed_hero"] = "Pied Piper".into();
+    assert!(rate(&row).is_empty());
 }
 
 fn item_rarity(id: &str) -> Option<(&'static str, &'static str)> {
@@ -126,11 +153,9 @@ struct Wording<'a> {
 }
 
 // Opening reminders are HUD-only. They never enter pick or purchase history.
-fn hourglass_ready(row: &Row) -> bool {
+fn hourglass_prompt(row: &Row) -> Option<&'static str> {
     let n = |k: &str| row.get(k).and_then(|v| v.as_u64());
     if !matches!(n("chapter"), Some(1..=3))
-        || row.get("hourglass_used").and_then(|v| v.as_bool()) != Some(false)
-        || n("is_in_safe_zone") != Some(1)
         || n("is_in_boss_fighting") == Some(1)
         || row.contains_key("selection_screen")
         || row.contains_key("selection_kind")
@@ -143,7 +168,20 @@ fn hourglass_ready(row: &Row) -> bool {
             crate::screens::Screen::Normal
         )
     {
-        return false;
+        return None;
+    }
+    if row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+        && !row.contains_key("hourglass_used")
+        && !row.contains_key("last_map_hourglass_time_ratio")
+        && !row.contains_key("previous_hourglass_time")
+        && n("is_in_safe_zone") != Some(0)
+        && n("paused") == Some(0)
+        && n("play_ms")? < 12_000
+    {
+        return Some("Check near Sandman");
+    }
+    if row.get("hourglass_used")?.as_bool()? || n("is_in_safe_zone") != Some(1) {
+        return None;
     }
     match row.get("last_map_hourglass_time_ratio") {
         Some(value) => value
@@ -154,6 +192,7 @@ fn hourglass_ready(row: &Row) -> bool {
             .and_then(|v| v.as_f64())
             .is_some_and(|t| t > 0.),
     }
+    .then_some("Use it near Sandman")
 }
 
 impl Panel {
@@ -189,6 +228,7 @@ impl Panel {
                 "Unlocked".into()
             }
             AdviceKind::Preview => "Preview".into(),
+            AdviceKind::Reminder if self.detail == "Check near Sandman" => "Reminder".into(),
             AdviceKind::Reminder => "Collect rewards".into(),
             AdviceKind::Reroll | AdviceKind::Action | AdviceKind::Info => tag.into(),
         };
@@ -224,10 +264,12 @@ impl Panel {
             });
         }
         let mut panel = Self::content(snapshot)?;
-        if panel.title.is_empty() && hourglass_ready(row) {
+        if panel.title.is_empty()
+            && let Some(prompt) = hourglass_prompt(row)
+        {
             panel.kind = AdviceKind::Reminder;
             panel.title = "Hourglass of Dreams".into();
-            panel.detail = "Use it near Sandman".into();
+            panel.detail = prompt.into();
             panel.highlight = true;
         }
         panel.damage = damage::Breakdown::read(row);
@@ -407,6 +449,28 @@ impl Renderer {
         })
     }
 
+    #[cfg(feature = "desktop")]
+    pub(crate) fn settings_example(icons: &mut icons::Icons) -> Result<RgbaImage> {
+        let mut renderer = Self {
+            icons: Default::default(),
+            fonts: Fonts::preview()?,
+            scale: 2.,
+        };
+        std::mem::swap(&mut renderer.icons, icons);
+        let image = renderer.draw(&Panel {
+            kind: AdviceKind::Suggested,
+            hero: "Pied Piper".into(),
+            chapter: Some(2),
+            rank: Some(9),
+            title: "Grand Finale".into(),
+            detail: "Explode when Special ends".into(),
+            highlight: true,
+            ..Default::default()
+        });
+        std::mem::swap(&mut renderer.icons, icons);
+        Ok(image)
+    }
+
     pub fn with_game(mut self, game: Option<&Path>) -> Self {
         if let Some(game) = game {
             self.icons = icons::Icons::load(game).unwrap_or_default();
@@ -534,9 +598,10 @@ impl Renderer {
         } else {
             y + 23
         };
-        self.heading().text(
+        let center = outer / 2;
+        self.heading().centered_in(
             &mut img,
-            (x, baseline),
+            (center, baseline),
             width,
             18.,
             if panel.highlight && !show_tag {
@@ -547,17 +612,17 @@ impl Renderer {
             title,
         );
         if let Some((first, second)) = wrap {
-            detail.text(&mut img, (x, y + 34), width, 11.5, MUTED, first);
-            detail.text(
+            detail.centered_in(&mut img, (center, y + 34), width, 11.5, MUTED, first);
+            detail.centered_in(
                 &mut img,
-                (x, y + 48),
+                (center, y + 48),
                 width,
                 11.5,
                 MUTED,
                 second.trim_start(),
             );
         } else {
-            detail.text(&mut img, (x, y + 44), width, 13., MUTED, reason);
+            detail.centered_in(&mut img, (center, y + 44), width, 13., MUTED, reason);
         }
         img
     }
@@ -609,6 +674,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_hourglass_prompt_only_during_opening_without_menu() {
+        let base = serde_json::json!({"chapter":2,"bridge_provider":"native","play_ms":0,"paused":0,"shop":0});
+        let prompt = |v: &serde_json::Value| hourglass_prompt(v.as_object().unwrap());
+        assert_eq!(prompt(&base), Some("Check near Sandman"));
+        for (k, v) in [
+            ("chapter", 0.into()),
+            ("shop", 1.into()),
+            ("play_ms", 12000.into()),
+            ("hourglass_used", true.into()),
+            ("last_map_hourglass_time_ratio", 0.into()),
+            ("paused", 1.into()),
+        ] {
+            let mut r = base.clone();
+            r[k] = v;
+            assert_eq!(prompt(&r), None, "{k}");
+        }
+    }
+
+    #[test]
     fn hourglass_reminder_is_only_for_an_unclaimed_timed_start() {
         use serde_json::json;
         let base = json!({"chapter":1, "is_in_safe_zone":1, "hourglass_used":false,
@@ -652,6 +736,39 @@ mod tests {
         ] {
             extra["previous_hourglass_time"] = json!(135);
             assert!(!reminder(&snapshot(extra.clone())), "{extra}");
+        }
+    }
+
+    #[test]
+    fn iconless_suggestions_center_name_and_each_wrapped_line() {
+        let font = Path::new("data/germania-one/GermaniaOne-Regular.ttf");
+        for width in [1280, 1920, 3840] {
+            let mut r = Renderer::new(width, Some(font)).unwrap();
+            let panel = Panel {
+                kind: AdviceKind::Suggested,
+                title: "Virtuoso".into(),
+                detail: "Keep a spare Dash charge and gain extra movement speed after attacking"
+                    .into(),
+                highlight: true,
+                ..Panel::default()
+            };
+            let img = r.draw(&panel);
+            let y = panel.info_height() + cards::HEADER;
+            // Sample the body of each line, clear of adjacent descenders.
+            for (top, bottom) in [(5, 18), (25, 34), (39, 48)] {
+                let rows = r.px(y + top)..r.px(y + bottom);
+                let xs = img
+                    .enumerate_pixels()
+                    .filter(|(_, row, p)| rows.contains(row) && p.0[0] > 190 && p.0[2] > 140)
+                    .map(|(x, _, _)| x);
+                let left = xs.clone().min().unwrap();
+                let right = xs.max().unwrap();
+                assert!(
+                    (left + right).abs_diff(img.width()) <= r.px(7),
+                    "{width} {top} {left} {right} img {}",
+                    img.width()
+                );
+            }
         }
     }
 

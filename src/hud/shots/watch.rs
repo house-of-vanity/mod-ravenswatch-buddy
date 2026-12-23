@@ -30,6 +30,10 @@ pub(in crate::hud) struct Watcher {
 
 impl Watcher {
     pub(in crate::hud) fn start(size: (u16, u16)) -> Option<Self> {
+        let mode = crate::bridge::preferences::Preferences::launch().screenshots;
+        if mode == Some(false) {
+            return None;
+        }
         let path = std::env::var_os("RW_BUDDY_SCREENSHOTS")
             .or_else(|| {
                 let paths = crate::paths::current().ok()?;
@@ -40,7 +44,15 @@ impl Watcher {
                     .screenshots_directory
                     .map(PathBuf::into_os_string)
             })
-            .filter(|p| !p.is_empty())?;
+            .filter(|p| !p.is_empty())
+            .or_else(|| {
+                if mode == Some(true) {
+                    std::env::var_os("HOME")
+                        .map(|home| PathBuf::from(home).join(".screenshots").into_os_string())
+                } else {
+                    None
+                }
+            })?;
         Self::open(path.into(), size)
             .map_err(|e| eprintln!("Buddy screenshots disabled: {e}"))
             .ok()

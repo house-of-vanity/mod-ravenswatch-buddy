@@ -287,7 +287,7 @@ impl Source {
         })
     }
 
-    fn ssh(host: &str, script: &str, limit: u64) -> Result<Vec<u8>> {
+    pub(super) fn ssh(host: &str, script: &str, limit: u64) -> Result<Vec<u8>> {
         #[cfg(not(windows))]
         let ssh = "ssh";
         #[cfg(windows)]

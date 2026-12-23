@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-// Recovered event streams may have a separate list of matched RSMM menu intervals.
+// Recovered event streams may have a separate list of matched menu intervals.
 #[derive(serde::Deserialize)]
 struct PauseLog {
     wall_ms: u64,

@@ -6,12 +6,7 @@ trap 'rm -f "$tmp/state" "$tmp/run" "$tmp/replay"; rmdir "$tmp"' EXIT
 state="$tmp/state"
 run="$tmp/run"
 "$bin" inspect --state "$state" | grep -q '"status":"missing"'
-if interpreter=$(command -v lua5.4 || command -v lua); then
-    "$interpreter" tests/protocol.lua --emit >"$state"
-    "$bin" inspect --state "$state" >"$tmp/replay"
-    grep -q '"choice_12_event":"ui:open"' "$tmp/replay"
-fi
-printf 's\toverlay.rows\t[{"hp":42,"damage":101,"combat_run":1,"dealt_power":100,"enemy_damage_power":100,"enemy_hits_power":4,"dealt_other":1,"scenery_damage":1}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
+printf '%s\n' '{"status":"fresh","data":{"hp":42,"damage":101,"combat_run":1,"dealt_power":100,"enemy_damage_power":100,"enemy_hits_power":4,"dealt_other":1,"scenery_damage":1}}' >"$state"
 "$bin" record "$run" --state "$state" --seconds 2 &
 pid=$!
 for _ in {1..50}; do
@@ -33,7 +28,7 @@ if "$bin" record "$run" --state "$state" --seconds 1 2>/dev/null; then exit 1; f
 cmp "$run" "$tmp/replay"
 echo "Record and replay passed"
 
-printf 's\toverlay.rows\t[{"choice_1_event":"skill_proposed","choice_1_skill_name":"Sniper","choice_2_event":"object_proposed","choice_2_object_name":"Test"}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
+printf '%s\n' '{"status":"fresh","data":{"choice_1_event":"skill_proposed","choice_1_skill_name":"Sniper","choice_2_event":"object_proposed","choice_2_object_name":"Test"}}' >"$state"
 "$bin" inspect --state "$state" >"$tmp/replay"
 grep -q '"choice_1_skill_name":"Sniper"' "$tmp/replay"
 grep -q '"choice_2_object_name":"Test"' "$tmp/replay"
@@ -70,7 +65,7 @@ for role in host guest; do
 done
 echo "Co-op host and guest attribution passed"
 
-printf 's\toverlay.rows\t[{"hero_controllers":"Skill Controller Attack Controller Burst|Skill_Defense_Reload|Skill Controller Passive More Ammo|Skill Controller Passive Bonus Object|Skill Controller Power Quest Explode|Skill Controller Special Quest Dream Shard|Skill Controller Attack Rose AOE|Skill Controller Special Projectile"}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
+printf '%s\n' '{"status":"fresh","data":{"hero_controllers":"Skill Controller Attack Controller Burst|Skill_Defense_Reload|Skill Controller Passive More Ammo|Skill Controller Passive Bonus Object|Skill Controller Power Quest Explode|Skill Controller Special Quest Dream Shard|Skill Controller Attack Rose AOE|Skill Controller Special Projectile"}}' >"$state"
 "$bin" inspect --state "$state" >"$tmp/replay"
 grep -q '"hero_name":"Juliet"' "$tmp/replay"
 if grep -q 'hero_controllers' "$tmp/replay"; then exit 1; fi
@@ -82,7 +77,7 @@ printf '%s\n' '{"version":1,"elapsed_ms":500,"snapshot":{"status":"fresh","data"
 "$bin" choices "$tmp/replay" --advice | grep -q 'Take · Hungry Grass'
 echo "Single reward coverage passed"
 
-printf 's\toverlay.rows\t[{"grant_history":"first_chapter","grant_observer":true,"grant_totals":"Damage_Attack=2|Damage_Power=1|Power_Up_Sandman_Minor_Reroll=1","item_registrations":4}]\ns\toverlay.meta\t{"heartbeat":%s}\n' "$(date +%s)" >"$state"
+printf '%s\n' '{"status":"fresh","data":{"grant_history":"first_chapter","grant_observer":true,"grant_totals":"Damage_Attack=2|Damage_Power=1|Power_Up_Sandman_Minor_Reroll=1","item_registrations":4}}' >"$state"
 "$bin" inspect --state "$state" >"$tmp/replay"
 grep -q '"active_items":"Damage_Attack|Damage_Power"' "$tmp/replay"
 grep -q '"item_stacks":{"Damage_Attack":2,"Damage_Power":1}' "$tmp/replay"

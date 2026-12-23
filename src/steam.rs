@@ -1,8 +1,12 @@
+#[cfg(any(feature = "desktop", unix))]
 use crate::Result;
+#[cfg(all(windows, feature = "desktop"))]
+use std::env;
+use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::Command;
-use std::{env, path::PathBuf};
 
+#[cfg(any(feature = "desktop", unix))]
 pub const DISCOVER: &str = include_str!("steam.sh");
 
 #[cfg(unix)]
@@ -21,35 +25,22 @@ fn game_dir(command: &mut Command) -> Result<PathBuf> {
 
 #[cfg(any(windows, test))]
 fn installed_game(app: &std::path::Path) -> Option<PathBuf> {
-    #[derive(serde::Deserialize)]
-    struct Install {
-        game: PathBuf,
-    }
-
-    let data = std::fs::read(app.join("overlay/install.json")).ok()?;
-    let Install { game } = serde_json::from_slice(&data).ok()?;
+    let data = std::fs::read_to_string(app.join("game.txt")).ok()?;
+    let game = PathBuf::from(data.trim_start_matches('\u{feff}').trim_end());
     (game.is_absolute() && game.join("Ravenswatch.exe").is_file()).then_some(game)
 }
 
-pub fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
-    let path = match path.or_else(|| {
-        env::var_os("RW_BUDDY_STATE")
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-    }) {
-        Some(path) => path,
-        #[cfg(unix)]
-        None => game_dir(&mut Command::new("/bin/sh"))?.join("mods/RavenswatchOverlay/.rsmm_state"),
-        #[cfg(windows)]
-        None => env::var_os("RW_BUDDY_GAME_DIR")
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| installed_game(env::current_exe().ok()?.parent()?))
-            .ok_or("Set RW_BUDDY_GAME_DIR or pass --state")?
-            .join("mods/RavenswatchOverlay/.rsmm_state"),
-    };
-    eprintln!("Reading {}", path.display());
-    Ok(path)
+#[cfg(feature = "desktop")]
+pub fn game_anchor() -> Result<PathBuf> {
+    #[cfg(unix)]
+    let game = game_dir(&mut Command::new("/bin/sh"))?;
+    #[cfg(windows)]
+    let game = env::var_os("RW_BUDDY_GAME_DIR")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| installed_game(env::current_exe().ok()?.parent()?))
+        .ok_or("Set RW_BUDDY_GAME_DIR")?;
+    Ok(game.join("_Logs/Buddy/native"))
 }
 
 #[cfg(test)]
@@ -62,12 +53,11 @@ mod tests {
     fn viewer_uses_the_installed_game_only_while_it_exists() {
         let app = Temp::new();
         let game = app.0.join("Профиль 1/Game");
-        let config = app.0.join("overlay/install.json");
+        let config = app.0.join("game.txt");
         assert_eq!(installed_game(&app.0), None);
-        fs::create_dir(app.0.join("overlay")).unwrap();
         fs::write(&config, "{").unwrap();
         assert_eq!(installed_game(&app.0), None);
-        fs::write(&config, serde_json::json!({"game": game}).to_string()).unwrap();
+        fs::write(&config, format!("\u{feff}{}\r\n", game.display())).unwrap();
         assert_eq!(installed_game(&app.0), None);
         fs::create_dir_all(&game).unwrap();
         fs::write(game.join("Ravenswatch.exe"), []).unwrap();

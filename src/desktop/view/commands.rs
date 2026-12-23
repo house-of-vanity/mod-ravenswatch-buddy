@@ -95,7 +95,7 @@ impl Action {
             ),
             Events | Change => (
                 if self == Change {
-                    "Cycle settings"
+                    "Change value"
                 } else {
                     "Browse events"
                 },
@@ -106,15 +106,8 @@ impl Action {
             Cancel => ("Cancel", b, if pad { &[1] } else { &[0] }),
             Confirm => ("OK", a, if pad { &[0] } else { &[17] }),
             Back => ("Back", b, if pad { &[1] } else { &[0] }),
-            Latest | Apply => (
-                if self == Apply {
-                    "Apply"
-                } else {
-                    "Latest event"
-                },
-                a,
-                if pad { &[0] } else { &[17] },
-            ),
+            Apply => ("Apply", x, if pad { &[2] } else { &[0] }),
+            Latest => ("Latest event", a, if pad { &[0] } else { &[17] }),
             Favorite => ("Favorite", y, if pad { &[3] } else { &[0] }),
             Scroll => (
                 "Scroll",
@@ -350,7 +343,7 @@ fn help_matches_available_commands() {
                 Player.prompt(device, false).2
             );
         }
-        for (action, equivalent) in [(Cancel, Back), (Confirm, Apply)] {
+        for (action, equivalent) in [(Cancel, Back), (Restore, Apply)] {
             let (_, key, glyph) = action.prompt(device, true);
             let (_, expected_key, expected_glyph) = equivalent.prompt(device, false);
             assert_eq!((key, glyph), (expected_key, expected_glyph));

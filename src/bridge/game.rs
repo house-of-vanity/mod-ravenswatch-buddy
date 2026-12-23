@@ -1,6 +1,7 @@
 //! Ravenswatch 1.06.02.03.27532 only. Layouts are relative to the verified image.
 //! Validate entity membership, local ownership and health before accepting a frame.
 mod loadout;
+mod menus;
 mod scene;
 mod stats;
 use serde::Serialize;
@@ -243,6 +244,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
 #[derive(Default)]
 pub(super) struct Reader {
     scene: Option<scene::Scene>,
+    menus: menus::Menus,
     local: Option<u64>,
     group: Option<u64>,
     ranges: Vec<Region>,
@@ -259,6 +261,10 @@ impl Reader {
         }
         if let Some(hero) = self.local {
             stats::observe(game, hero, row);
+            if let Some(ids) = loadout::melodies(game, hero) {
+                row.insert("completed_melodies".into(), ids.into());
+            }
+            self.menus.observe(game, hero, row);
             if row.get("skill_menu") == Some(&1.into())
                 && row.get("item_menu") == Some(&0.into())
                 && row.get("level") == Some(&1.into())

@@ -5,7 +5,7 @@ pub(crate) const KINDS: [&str; 8] = [
     "attack", "power", "special", "defense", "trait", "ultimate", "dash", "other",
 ];
 
-// RSMM reports bonuses on top of these hero-wide base values.
+// Bridge reports bonuses on top of these hero-wide base values.
 pub(crate) const BASE_CRIT_CHANCE: f64 = 0.05;
 pub(crate) const BASE_CRIT_DAMAGE: f64 = 0.50;
 
