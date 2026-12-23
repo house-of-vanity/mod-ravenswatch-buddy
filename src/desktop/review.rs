@@ -271,7 +271,10 @@ impl Run {
             let solo = num(r, "hero_count") == Some(1)
                 && !multiplayer
                 && num(r, "game_session_size").is_none_or(|n| n == 1);
-            if down {
+            let partner = || party::standing_partner(last?, &frame);
+            if down && let Some(name) = partner() {
+                changes.push((Kind::Loss, format!("{name} entered Death’s Door")));
+            } else if down {
                 changes.push((
                     Kind::Loss,
                     if solo {
@@ -292,7 +295,14 @@ impl Run {
             }
             let token = increased("token_revives");
             let altar = increased("altar_revives");
-            if increased("hero_revives") && !token && !altar {
+            if increased("hero_revives")
+                && !token
+                && !altar
+                && !down
+                && let Some(name) = partner()
+            {
+                changes.push((Kind::Loss, format!("{name} revived")));
+            } else if increased("hero_revives") && !token && !altar {
                 let label = if multiplayer {
                     "Party member revived"
                 } else {
@@ -1921,6 +1931,38 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert!(items[0].label.starts_with("Romeo · "));
         assert!(items[0].label.ends_with("×2"));
+    }
+
+    #[test]
+    fn only_a_standing_local_duo_can_identify_a_downed_partner() {
+        let sample = |hp, down, revives| {
+            json!({"hero_name":"Pied Piper","combat_run":2,
+            "hero_count":2,"game_session_size":2,"is_connected_to_session":1,"hp":hp,
+            "deathdoor_hero_count":down,"hero_revives":revives,"local_confirmed":true,
+            "roster_status":"matched","lobby_self":"Pied Piper","lobby_allies":"Scarlet",
+            "party_1_pick":"Scarlet","party_1_label":"Ally 1","party_1_slot":2,
+            "party_epoch":1,"party_1_epoch":1})
+        };
+        let run = timed(&[
+            (0, sample(10, 0, 0)),
+            (100, sample(10, 1, 0)),
+            (200, sample(10, 0, 1)),
+            (300, sample(0, 1, 1)),
+        ]);
+        let losses: Vec<_> = run
+            .marks
+            .iter()
+            .filter(|m| m.kind == Kind::Loss)
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(
+            losses,
+            [
+                "Scarlet entered Death’s Door",
+                "Scarlet revived",
+                "Party member entered Death’s Door"
+            ]
+        );
     }
 
     #[test]

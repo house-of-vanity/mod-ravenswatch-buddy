@@ -39,7 +39,7 @@
 
 ### Fixed
 
-- **Desktop** — Keep confirmed ally icons when the roster clears on the last frame. Show ally stack increases and talent upgrades when both snapshots contain reliable builds.
+- **Desktop** — Keep confirmed ally icons when the roster clears on the last frame. Identify duo revivals and downs when the local hero stays standing. Show ally stack increases and talent upgrades when both snapshots contain reliable builds.
 
 - **In-game** — Reduce repeated reads of health, progression and item data. Discard samples when the character, Stars or score source changes during collection.
 

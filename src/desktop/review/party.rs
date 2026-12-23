@@ -253,3 +253,36 @@ pub(super) fn build_changes(prev: &Frame, current: &Frame, changes: &mut Vec<(Ki
         }
     }
 }
+
+// A single change in a duo can only belong to the partner if the local
+// hero stayed standing. With three players the shared count is ambiguous.
+pub(super) fn standing_partner<'a>(prev: &Frame, current: &'a Frame) -> Option<&'a str> {
+    if prev.gap
+        || current.gap
+        || current.ms.saturating_sub(prev.ms) > 1500
+        || prev.member(1)? != current.member(1)?
+    {
+        return None;
+    }
+    let a = &prev.party[0];
+    let b = &current.party[0];
+    for row in [a, b] {
+        if num(row, "game_session_size")? != 2
+            || num(row, "is_connected_to_session")? != 1
+            || row.get("hp")?.as_f64()? <= 0.
+            || num(row, "party_1_epoch")? != num(row, "party_epoch")?
+        {
+            return None;
+        }
+    }
+    let partner = crate::party::matched_pick(b, 1)?;
+    (num(a, "combat_run")? == num(b, "combat_run")?
+        && num(a, "chapter")? == num(b, "chapter")?
+        && hero(a) == hero(b)
+        && partner == crate::party::matched_pick(a, 1)?
+        && matches!(
+            (crate::party::down(a)?, crate::party::down(b)?),
+            (0, 1) | (1, 0)
+        ))
+    .then_some(partner)
+}
