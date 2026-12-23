@@ -1,6 +1,55 @@
 use super::Build;
 
 impl Build<'_> {
+    // A close Dash choice can favor a new debuff over redundant protection.
+    // Only break an existing tie. Never displace a higher-scoring offer.
+    pub(super) fn dash_tie(&self, picks: &mut [super::Pick]) {
+        let row = self.row;
+        if !self.rules.light_feet
+            || self.risk > 0.
+            || self.statuses.contains("Vulnerable")
+            || self.has("Dash_Apply_Vulnerable")
+            || crate::coach::party(row)
+            || row.contains_key("transformed_hero")
+            || row
+                .get("inventory_status")
+                .is_none_or(|s| s != "reconciled")
+            || self.stacks.is_none()
+            || !["hero_count", "game_session_size"]
+                .iter()
+                .all(|k| row.get(*k).is_some_and(|v| v == 1))
+            || row
+                .get("revives")
+                .and_then(|v| v.as_u64())
+                .is_none_or(|n| n < 2)
+            || row
+                .get("hp")
+                .and_then(|v| v.as_f64())
+                .zip(row.get("max_hp").and_then(|v| v.as_f64()))
+                .is_none_or(|(hp, max)| hp <= 0. || hp != max)
+        {
+            return;
+        }
+        let leaders = super::top_choices(picks);
+        if leaders.len() < 2
+            || leaders.iter().any(|p| {
+                !matches!(
+                    p.id,
+                    "Dash_Apply_Vulnerable"
+                        | "Dash_Heal_For_Damage_Taken"
+                        | "Avoid_Death_Once_Per_Chapter"
+                ) || p.score >= 99
+            })
+        {
+            return;
+        }
+        if let Some(i) = leaders.iter().position(|p| p.id == "Dash_Apply_Vulnerable") {
+            picks[i].score += 1;
+            picks[i].reason = "Light Feet · Full health, Dash to apply Vulnerable".into();
+            picks.swap(0, i);
+        }
+    }
+
     // Adjust the best ordinary explanation once, before conflicts and set bonuses.
     // These are relative preferences, not estimates of hidden game multipliers.
     pub(super) fn modifier_fit(&self, id: &str, points: u8) -> Option<(u8, &'static str)> {
