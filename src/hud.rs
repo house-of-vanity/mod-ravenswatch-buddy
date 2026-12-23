@@ -172,7 +172,10 @@ fn hourglass_prompt(row: &Row) -> Option<&'static str> {
     }
     if row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
         && !row.contains_key("hourglass_used")
-        && !row.contains_key("last_map_hourglass_time_ratio")
+        && row
+            .get("last_map_hourglass_time_ratio")
+            .is_none_or(|v| v.as_f64().is_some_and(|x| x > 0. && x <= 1.))
+        && n("is_in_overtime") != Some(1)
         && !row.contains_key("previous_hourglass_time")
         && n("is_in_safe_zone") != Some(0)
         && n("paused") == Some(0)
@@ -678,6 +681,11 @@ mod tests {
         let base = serde_json::json!({"chapter":2,"bridge_provider":"native","play_ms":0,"paused":0,"shop":0});
         let prompt = |v: &serde_json::Value| hourglass_prompt(v.as_object().unwrap());
         assert_eq!(prompt(&base), Some("Check near Sandman"));
+        let mut earned = base.clone();
+        earned["last_map_hourglass_time_ratio"] = 0.2323.into();
+        assert_eq!(prompt(&earned), Some("Check near Sandman"));
+        earned["is_in_safe_zone"] = 0.into();
+        assert_eq!(prompt(&earned), None);
         for (k, v) in [
             ("chapter", 0.into()),
             ("shop", 1.into()),

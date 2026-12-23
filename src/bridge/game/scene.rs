@@ -5,8 +5,17 @@ use std::collections::BTreeMap;
 
 pub(super) const CLASS: u64 = 0xf79e00;
 const SETTINGS: u64 = 0xf128d0;
+const TIMERS: &[(u32, &str, f32)] = &[
+    (0x1e533557, "current_hourglass_time", 86400.),
+    (0x1e5c3007, "current_hourglass_time_ratio", 1.),
+    (0x25c606ac, "last_map_hourglass_time_ratio", 1.),
+];
 const FIELDS: &[(u32, &str, u32)] = &[
     (0x181d17fd, "chapter", 3),
+    (0xf122efd2, "is_in_boss_fighting", 1),
+    (0x18ab57ca, "is_in_safe_zone", 1),
+    (0x1cd79255, "is_in_overtime", 1),
+    (0x17de260e, "is_boss_awake", 1),
     (0x18700873, "game_difficulty", 3),
     (0x1599ae4c, "hero_count", 4),
     (0x186c0ec3, "game_session_size", 4),
@@ -93,7 +102,8 @@ impl Scene {
                 continue;
             };
             let Some(key) = g.word(entry) else { continue };
-            if (FIELDS.iter().any(|f| f.0 == key)
+            if (TIMERS.iter().any(|f| f.0 == key)
+                || FIELDS.iter().any(|f| f.0 == key)
                 || MODIFIERS.iter().any(|f| f.0 == key)
                 || matches!(
                     key,
@@ -154,6 +164,13 @@ impl Scene {
                 && n.fract() == 0.
             {
                 row.insert(name.into(), (n as u32).into());
+            }
+        }
+        for &(key, name, limit) in TIMERS {
+            if let Some(n) = read(key)
+                && (0.0..=limit).contains(&n)
+            {
+                row.insert(name.into(), n.into());
             }
         }
         if let Some(t) = read(0x189e4b06)

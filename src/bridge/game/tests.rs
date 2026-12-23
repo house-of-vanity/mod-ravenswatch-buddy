@@ -206,6 +206,10 @@ fn scene_values_require_matching_chapter_type_and_stable_table() {
         (1, 0x189e4b06, 1.25),
         (2, 0x2bc7662e, 1.),
         (3, 0x187310ec, 1.),
+        (4, 0x25c606ac, 0.25),
+        (5, 0x1e533557, 1080.),
+        (6, 0x1e5c3007, 1.1),
+        (7, 0x18ab57ca, 1.),
     ] {
         let entry = 0x23000 + i * 256;
         g.q(0x22000 + i * 8, entry);
@@ -218,6 +222,10 @@ fn scene_values_require_matching_chapter_type_and_stable_table() {
     let mut row = crate::coach::Row::new();
     assert!(scene.read(&g, &mut row));
     assert_eq!(row["play_ms"], 1250);
+    assert_eq!(row["last_map_hourglass_time_ratio"], 0.25);
+    assert_eq!(row["current_hourglass_time"], 1080.);
+    assert_eq!(row["is_in_safe_zone"], 1);
+    assert!(!row.contains_key("current_hourglass_time_ratio"));
     assert_eq!(row["dream_shard_costs_modifier"], 1);
     assert_eq!(row["run_modifiers"], "DashLowCooldown");
     row.insert("chapter".into(), 0.into());
