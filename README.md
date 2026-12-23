@@ -20,7 +20,11 @@ Keep the Steam launch command unchanged. If Buddy cannot verify the game build, 
 
 ## Install on SteamOS
 
-Extract the Linux archive in Desktop Mode and open **Install Ravenswatch Buddy.desktop**. Choose **In-game overlay and run recording** and optionally the viewer and Steam artwork. For terminal setup use `sh install.sh --desktop --steam --artwork --overlay`. The viewer shortcut opens `~/Applications/ravenswatch-buddy/viewer.sh`. Set Ravenswatch’s Steam launch options once using the printed command. Keep the same line across updates. Change preferences in Desktop Buddy. For the standard SteamOS user the game command is
+In Desktop Mode, download **`ravenswatch-buddy-<version>-linux-x86_64.desktop`** from Releases and open it. Allow execution when KDE prompts. The installer contains the viewer, Bridge and Steam artwork. Leave the default choices selected for the complete installation.
+
+When prompted, choose **Steam → Exit** and confirm after Steam closes. Reopen Steam and play Ravenswatch normally. Setup only fills empty launch options for the selected account. If the command is already installed, you can leave Steam running.
+
+If Steam has a custom command, remains open, or has no Ravenswatch entry yet, Setup offers a command to copy into **Ravenswatch → Properties → Launch Options**. Keep any custom settings. For the standard SteamOS user, the command is
 
 ```sh
 "/home/deck/Applications/ravenswatch-buddy/ravenswatch-buddy" play -- %command%
@@ -41,13 +45,7 @@ To uninstall, remove the Buddy launch command from Steam and run `sh ~/Applicati
 
 ### Windows Setup
 
-Run Setup and choose Desktop Buddy, the overlay, or both. For recording, select the folder containing `Ravenswatch.exe`. Find it in Steam under **Manage → Browse local files**. Start **Ravenswatch with Buddy** from the Start menu. It opens the game through Steam and waits for the selected game window. If the library moves, rerun Setup to change the folder. Launching the game directly through Steam skips Bridge on Windows.
-
-### Portable Desktop Buddy
-
-Extract `ravenswatch-buddy-desktop-<version>-windows-x86_64.zip` to a writable folder. Keep `Buddy.portable.txt` beside `ravenswatch-buddy.exe` and open the EXE. The viewer works without installing the game.
-
-Copy recordings into `Data\library\recordings` and click **Refresh**, or use **Manage devices**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. SSH credentials stay on the PC. For in-game suggestions and recording, use Setup.
+Run **`ravenswatch-buddy-setup-<version>-windows-x86_64.exe`**. Setup defaults to Desktop Buddy and Bridge. Confirm the detected Steam library or select the folder containing `Ravenswatch.exe`. Find it in Steam under **Manage → Browse local files**. Start **Ravenswatch with Buddy** from the Start menu. It opens the game through Steam and waits for the selected game window. If the library moves, rerun Setup to change the folder. Launching the game directly through Steam skips Bridge on Windows.
 
 ## Browse runs
 
@@ -72,7 +70,7 @@ Close the old viewer and game before updating. The first launch moves managed da
 | System | Application | Data folder |
 | --- | --- | --- |
 | Windows Setup | `%LOCALAPPDATA%\Programs\Ravenswatch Buddy` | `%LOCALAPPDATA%\Ravenswatch Buddy` |
-| Windows portable | Extracted folder | `Data` beside the EXE |
+| Earlier Windows portable builds | Extracted folder | `Data` beside the EXE |
 | macOS | `/Applications/Ravenswatch Buddy.app` | `~/Library/Application Support/Ravenswatch Buddy` |
 | Linux and SteamOS | `~/Applications/ravenswatch-buddy` | `~/.local/share/ravenswatch-buddy` |
 
@@ -103,6 +101,6 @@ Run `ravenswatch-buddy regression <recordings-directory>` to inspect native solo
 
 Use stable Rust, Python 3 and a C compiler. Run `bash package.sh` on x86-64 Linux or `bash package.sh --macos` on macOS with Xcode command line tools. The Mac build installs pinned DMG tools in a Python virtual environment under `target/`.
 
-On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and overlay. The script verifies pinned Inno Setup downloads. Follow the [Windows test instructions](packaging/windows/README.md#build-and-test) to exercise Setup and the portable viewer.
+On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and overlay. The script verifies pinned Inno Setup downloads. Follow the [Windows test instructions](packaging/windows/README.md#build-and-test) to exercise Setup.
 
-Local builds write packages and SHA-256 checksums to `target/`. Windows builds produce both Setup and the portable ZIP. Run `ravenswatch-buddy --help` on an installed copy for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.
+Local builds write packages and SHA-256 checksums to `target/`. Run `ravenswatch-buddy --help` on an installed copy for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.

@@ -11,6 +11,8 @@ import unittest
 PACKAGE = Path(sys.argv.pop(1)).resolve()
 sys.path.insert(0, str(PACKAGE))
 import steam_art
+import launch_options
+from unittest.mock import patch
 
 
 def shortcut(exe, name="Ravenswatch Buddy", appid=3500000001):
@@ -120,6 +122,27 @@ cp "$HOME/sample" "$HOME/.local/share/Steam/userdata/42/config/shortcuts.vdf"
         self.assertFalse((self.game / "winhttp.dll").exists())
         self.command("--sync-artwork", script=self.app / "install.sh")
         self.assertIn("launch options", self.command("--yes", script=self.app / "uninstall.sh"))
+
+    def test_steam_options_are_scoped_and_reversible(self):
+        command = f'"{self.app}/ravenswatch-buddy" play -- %command%'
+        text = '"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "1" { "LaunchOptions" "existing" } "2071280" {\r\n\t} } } } } }'
+        path = self.config / "localconfig.vdf"
+        path.write_bytes(text.encode())
+        with patch.object(launch_options, "stopped", return_value=False):
+            self.assertFalse(launch_options.configure(self.config, command, lambda: True))
+            self.assertEqual(path.read_bytes(),text.encode())
+        with patch.object(launch_options, "stopped", return_value=True):
+            self.assertTrue(launch_options.configure(self.config, command, lambda: False))
+        changed = path.read_bytes().decode()
+        self.assertIn(json.dumps(command),changed)
+        self.assertIn('"LaunchOptions" "existing"',changed)
+        self.assertEqual(changed.count('\r\n'),2)
+        self.assertEqual(launch_options.edit(changed,command),changed)
+        self.assertIsNone(launch_options.edit(changed,'different'))
+        self.assertIsNone(launch_options.edit(changed[:-1],command))
+        cleared = launch_options.edit(changed,command,remove=True)
+        self.assertNotIn('play --',cleared)
+        self.assertEqual(launch_options.edit(cleared,command), changed)
 
     def test_graphical_independent(self):
         script(self.bin / "kdialog", r'''

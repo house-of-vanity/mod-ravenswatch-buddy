@@ -9,7 +9,6 @@ Use Git Bash with stable MSVC Rust, Visual Studio C++ tools, Python 3 and PowerS
 On a clean Windows account without Buddy installed, run these checks from the repository root.
 
 ```sh
-python -X utf8 tests/windows-portable.py
 pwsh -NoProfile -File tests/test-setup.ps1
 ```
 

@@ -7,7 +7,6 @@ if [[ -n ${GITHUB_REF_NAME:-} && ${GITHUB_REF_TYPE:-} == tag && $GITHUB_REF_NAME
     exit 1
 fi
 
-portable=
 if [[ ${1:-} == --macos ]]; then
     target=$(rustc -vV | sed -n 's/^host: //p')
     [[ $target == *-apple-darwin ]] || { echo 'Build the macOS app on macOS' >&2; exit 1; }
@@ -68,9 +67,7 @@ elif [[ ${1:-} == --windows ]]; then
     cargo build --locked --release --features desktop --target "$target"
     python -X utf8 packaging/notices.py "$target" target/ThirdPartyNotices.txt
     archive="ravenswatch-buddy-setup-$version-windows-x86_64.exe"
-    portable="ravenswatch-buddy-desktop-$version-windows-x86_64.zip"
     pwsh -NoProfile -File packaging/windows/build-setup.ps1 "$version" "$binaries" "${archive%.exe}"
-    python -X utf8 packaging/windows/portable.py "$binaries/BuddyViewer.exe" "target/$portable"
 elif [[ $# == 0 ]]; then
     target=x86_64-unknown-linux-gnu
     cargo build --locked --release --features desktop --target "$target"
@@ -99,12 +96,15 @@ with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
         if path.is_file() and path.suffix in {'.desktop', '.py', '.sh', '.jpg'}:
             archive.add(path, arcname=str(path.relative_to(linux)), filter=public)
 PY
+    payload="$archive"
+    archive="ravenswatch-buddy-$version-linux-x86_64.desktop"
+    python3 packaging/steamos.py "target/$payload" "target/$archive"
 else
     echo "Usage: $0 [--macos|--windows]" >&2
     exit 2
 fi
 cd target
-for file in "$archive" ${portable:+"$portable"}; do
+for file in "$archive"; do
     if [[ $file == *.dmg ]]; then
         shasum -a 256 "$file" > "$file.sha256"
     else

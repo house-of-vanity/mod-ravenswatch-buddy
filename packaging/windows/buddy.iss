@@ -20,8 +20,8 @@ DisableReadyPage=no
 AlwaysShowComponentsList=yes
 
 [Types]
+Name: "both"; Description: "Desktop Buddy and in-game overlay (recommended)"
 Name: "viewer"; Description: "Desktop Buddy only"
-Name: "both"; Description: "Desktop Buddy and in-game overlay"
 Name: "overlay"; Description: "In-game overlay and recording only"
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
@@ -55,13 +55,44 @@ begin
   Result := RemoveBackslashUnlessRoot(Paths.Values[0]);
 end;
 
+function FindGame: String;
+var
+  SteamDir, Line, Folder, Candidate: String;
+  Lines: TArrayOfString;
+  I, LastQuote: Integer;
+begin
+  if not RegQueryStringValue(HKCU, 'Software\Valve\Steam', 'SteamPath', SteamDir) then
+    SteamDir := ExpandConstant('{commonpf32}\Steam');
+  StringChangeEx(SteamDir, '/', '\', True);
+  Result := AddBackslash(SteamDir) + 'steamapps\common\Ravenswatch';
+  if FileExists(Result + '\Ravenswatch.exe') then Exit;
+  if not LoadStringsFromFile(AddBackslash(SteamDir) + 'steamapps\libraryfolders.vdf', Lines) then Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    Line := Trim(Lines[I]);
+    if CompareText(Copy(Line, 1, 6), '"path"') = 0 then begin
+      Folder := Trim(Copy(Line, 7, Length(Line)));
+      LastQuote := Length(Folder);
+      if (LastQuote > 2) and (Copy(Folder, 1, 1) = '"') and (Copy(Folder, LastQuote, 1) = '"') then begin
+        Folder := Copy(Folder, 2, LastQuote - 2);
+        StringChangeEx(Folder, '\\', '\', True);
+        Candidate := AddBackslash(Folder) + 'steamapps\common\Ravenswatch';
+        if FileExists(Candidate + '\Ravenswatch.exe') then begin
+          Result := Candidate;
+          Exit;
+        end;
+      end;
+    end;
+  end;
+end;
+
 procedure InitializeWizard;
 begin
   Paths := CreateInputDirPage(wpSelectComponents, 'Ravenswatch folder',
     'Where is Ravenswatch installed?', 'Select the folder containing Ravenswatch.exe. ' +
     'In Steam, use Manage > Browse local files.', False, '');
   Paths.Add('Game folder');
-  Paths.Values[0] := ExpandConstant('{param:GAME|{commonpf32}\Steam\steamapps\common\Ravenswatch}');
+  Paths.Values[0] := ExpandConstant('{param:GAME}');
+  if Paths.Values[0] = '' then Paths.Values[0] := FindGame();
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;

@@ -13,6 +13,7 @@ import tempfile
 SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE))
 import steam_art
+import launch_options
 
 NAME = steam_art.NAME
 DATA = Path(os.environ.get("XDG_DATA_HOME", ""))
@@ -25,7 +26,7 @@ STATE = APP / ".buddy-install.json"
 PENDING = APP / ".steam-requested"
 FILES = (
     "ravenswatch-buddy", "viewer.sh", "steam.sh",
-    "install.sh", "uninstall.sh", "buddy_setup.py", "steam_art.py",
+    "install.sh", "uninstall.sh", "buddy_setup.py", "steam_art.py", "launch_options.py",
     "README.md", "CHANGELOG.md", "licenses/ThirdPartyNotices.txt", "licenses/GermaniaOne-OFL.txt",
     *("artwork/" + name for name in steam_art.ART),
 )
@@ -115,13 +116,27 @@ def show_options(line):
     dialog("--inputbox", "Copy this line into Ravenswatch launch options", line)
 
 
+def configure_launch(config, remove=False):
+    def prompt():
+        return subprocess.run([
+            "kdialog", "--title", NAME, "--yes-label", "Steam is closed",
+            "--no-label", "Set up manually", "--yesno",
+            "Choose Steam → Exit, then confirm to update Ravenswatch launch options. "
+            "Reopen Steam afterwards. Custom launch commands are left alone."
+        ]).returncode == 0
+    try:
+        return launch_options.configure(config, game_options(), prompt, remove)
+    except (OSError, UnicodeError):
+        return False
+
+
 def choose(args):
     opts = dialog("--separate-output", "--checklist", f"Install or update in {APP}\n"
                   "Close the game and viewer before updating.",
                   "desktop", "Desktop application", "on",
                   "steam", "Add desktop application to Steam", "on",
                   "artwork", "Install Steam library artwork", "on",
-                  "overlay", "In-game overlay and run recording", "off").splitlines()
+                  "overlay", "In-game overlay and run recording", "on").splitlines()
     for key in ("desktop", "steam", "artwork", "overlay"):
         setattr(args, key, key in opts)
     if not args.desktop:
@@ -147,9 +162,14 @@ def setup(args, gui):
             dialog("--warningyesno", "Remove Buddy? Recordings, saves, "
                    "settings stay in place.\n\n"
                    "Also remove Buddy from Ravenswatch launch options before playing again.")
+        configured = False
+        if gui and state.get("launch_account"):
+            account = Path(state["launch_account"])
+            if account in steam_art.accounts():
+                configured = configure_launch(account, remove=True)
         remove_files(state)
         msg = "Removed Buddy. Recordings, backups and settings are preserved."
-        if state.get("profile") or state.get("independent"):
+        if not configured and (state.get("profile") or state.get("independent")):
             msg += "\nRemove Buddy from Ravenswatch launch options."
         if state.get("steam"):
             msg += "\nIn Steam, right-click Buddy and select Manage > Remove non-Steam game."
@@ -164,15 +184,19 @@ def setup(args, gui):
         raise ValueError("Select the desktop application or the overlay.")
     if args.desktop and ENTRY.exists() and ENTRY.read_bytes() != desktop():
         raise ValueError(f"Existing shortcut differs. Check {ENTRY} before continuing.")
-    if args.steam:
+    config = None
+    if args.steam or (gui and args.overlay):
         configs = steam_art.accounts()
         if args.account:
             configs = [p for p in configs if p.parent.name == args.account]
-        config = select(configs, "Choose the signed-in Steam account. Start Steam first. "
-                        "For terminal setup use --account ID.", gui)
+        if configs or not gui:
+            config = select(configs, "Choose the signed-in Steam account. Start Steam first. "
+                            "For terminal setup use --account ID.", gui)
+        else:
+            args.steam = args.artwork = False
 
     if state.get("profile") and not state.get("independent"):
-        raise ValueError("Remove the old mod installation with its original installer first.")
+        raise ValueError("Remove the previous installation with its original installer first.")
     install_files(state.get("installed"))
     state["installed"] = True
     if args.overlay:
@@ -193,8 +217,7 @@ def setup(args, gui):
         save(state)
         notes.append(f"Desktop application installed in {APP}.")
     if args.overlay:
-        notes.append("Buddy Bridge installed. Set the Steam launch command once. "
-                     "Manage overlay and recording preferences in Desktop Buddy.")
+        notes.append("Buddy Bridge installed. Manage preferences in Desktop Buddy.")
     if args.steam:
         state.update(steam=str(config), artwork=args.artwork or state.get("artwork", False))
         save(state)
@@ -205,13 +228,20 @@ def setup(args, gui):
                              "You may need to restart Steam for the artwork to appear.")
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             notes.append(f"Steam integration needs attention. {error}")
+    configured = gui and args.overlay and config and configure_launch(config)
+    if configured:
+        state["launch_account"] = str(config)
+        save(state)
+        notes.append("Launch Ravenswatch normally in Steam. Buddy starts automatically.")
+    elif args.overlay:
+        notes.append("One manual step remains. Set the Ravenswatch launch command in Steam. Keep any custom options.")
     print("\n".join(notes))
     if args.overlay:
         line = game_options()
         print(line)
     if gui:
         dialog("--msgbox", "\n\n".join(notes))
-        if args.overlay:
+        if args.overlay and not configured:
             show_options(line)
 
 
