@@ -78,7 +78,28 @@ fn bonuses(row: &Row) -> Vec<(String, String)> {
             break;
         }
     }
+    if let Some((label, percent)) = crate::heroes::identify(row).and_then(|h| h.attack_rate(row)) {
+        lines.push((label.into(), format!("{percent:+}%")));
+    }
     lines
+}
+
+#[test]
+fn attack_speed_tracks_permanent_bonuses_and_piper_note_frequency() {
+    let mut row = serde_json::json!({"hero_name":"Pied Piper","held_talents":"Skill Controller Attack Move Speed","talent_tiers":"Skill Controller Attack Move Speed=3","item_stacks":{"Damage_Attack":3}});
+    let rate = |r: &serde_json::Value| bonuses(r.as_object().unwrap());
+    assert_eq!(rate(&row), [("Est. attack speed".into(), "+25%".into())]);
+    row["held_talents"] =
+        "Skill Controller Attack Move Speed|Skill Controller Basic Big Shots".into();
+    assert_eq!(rate(&row), [("Est. note rate".into(), "-25%".into())]);
+    row["item_stacks"]["Damage_Attack"] = 4.into();
+    assert_eq!(rate(&row)[0].1, "-16%");
+    row["talent_tiers"] = "".into();
+    assert!(rate(&row).is_empty());
+    row["hero_name"] = "Geppetto".into();
+    assert_eq!(rate(&row)[0].1, "+15%");
+    row["transformed_hero"] = "Pied Piper".into();
+    assert!(rate(&row).is_empty());
 }
 
 fn item_rarity(id: &str) -> Option<(&'static str, &'static str)> {

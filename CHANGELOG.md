@@ -4,6 +4,8 @@
 
 ### Added
 
+- **In-game** — The overlay estimates permanent Attack speed bonuses from Virtuoso, Blademaster and the Ace of Spades set. Low Notes switches the estimate to note frequency. Temporary effects are excluded.
+
 - **Desktop + In-game** — The independent Bridge identifies completed melodies from the local hero’s melody icons. Run History and the CLI show the first observation of each melody. Advice uses confirmed effects without announcing pickups.
 - **Desktop** — Bridge settings group overlay and screenshot options separately from recordings and backups. Focus a row for a larger illustration sized to its description, including a preview rendered by the in-game overlay, or open Manage devices for connection settings.
 - **Desktop + In-game** — Configure the independent overlay, optional solo backups, retention and Linux screenshot copies with a controller or mouse. Apply changes to one device locally or over SSH. Restart Ravenswatch for changes to take effect.
