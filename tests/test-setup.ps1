@@ -20,7 +20,7 @@ $destination = Join-Path ([IO.Path]::GetTempPath()) "Buddy test $([guid]::NewGui
 $uninstaller = Join-Path $destination 'unins000.exe'
 $options = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 try {
-    $argsList = $options + (' /DIR="{0}"' -f $destination)
+    $argsList = $options + (' /DIR="{0}" /TYPE=viewer' -f $destination)
     $result = Start-Process $setup -ArgumentList $argsList -Wait -PassThru -WindowStyle Hidden
     if ($result.ExitCode) { throw "Windows Setup failed ($($result.ExitCode))" }
     if (!(Test-Path -LiteralPath $uninstaller)) { throw 'Missing uninstaller' }
@@ -53,7 +53,7 @@ if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $shortcut) -or
 $game = Join-Path ([IO.Path]::GetTempPath()) "Buddy Профиль $([guid]::NewGuid())"
 try {
     New-Item -ItemType Directory -Path $game | Out-Null
-    $argsList = $options + (' /DIR="{0}" /COMPONENTS="viewer,overlay" /GAME="{1}"' -f $destination,$game)
+    $argsList = $options + (' /DIR="{0}" /GAME="{1}"' -f $destination,$game)
     $result = Start-Process $setup -ArgumentList $argsList -Wait -PassThru
     if (!$result.ExitCode) { throw 'Accepted an empty game folder' }
     New-Item -ItemType File -Path "$game/Ravenswatch.exe" | Out-Null
