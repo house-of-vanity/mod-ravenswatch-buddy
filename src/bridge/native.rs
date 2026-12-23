@@ -108,7 +108,10 @@ impl Collector {
         self.reader.enrich(game, &mut row);
         // Wait for the scene before assigning a session to a solo checkpoint.
         if self.first {
-            if !row.contains_key("game_session_size") || !row.contains_key("hero_count") {
+            if !["game_session_size", "hero_count"]
+                .iter()
+                .all(|&k| matches!(row.get(k).and_then(|v| v.as_u64()), Some(1..=4)))
+            {
                 return Ok(Snapshot::Missing);
             }
             self.first = false;

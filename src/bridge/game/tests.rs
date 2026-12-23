@@ -73,6 +73,7 @@ impl Fixture {
         g.f(SCORE + 0xa8, 30.);
         g.f(SCORE + 0xb4, 20.);
         g.f(SCORE + 0xb8, 10.);
+        g.f(SCORE + 0xcc, 15.);
         g
     }
 }
@@ -89,6 +90,7 @@ fn local_frame_is_revalidated_and_inconsistent_totals_are_omitted() {
     let mut row = serde_json::to_value(hero).unwrap();
     reader.enrich(&g, row.as_object_mut().unwrap());
     assert_eq!(row["dealt_power"], 10.);
+    assert_eq!(row["engine_best_hit"], 15.);
     assert_eq!(row["dealt_attack"], 20.);
     assert_eq!(row["item_stacks"], json!({}));
     g.f(SCORE + 0xb4, 15.);
@@ -221,6 +223,9 @@ fn scene_values_require_matching_chapter_type_and_stable_table() {
     g.q(0x23040, 7);
     assert!(!scene.read(&g, &mut crate::coach::Row::new()));
     g.q(0x23040, 4);
+    g.q(0x22000, 0x23500);
+    assert!(!scene.read(&g, &mut crate::coach::Row::new()));
+    g.q(0x22000, 0x23000);
     g.q(0x200a0, 0x26000);
     assert!(!scene.read(&g, &mut crate::coach::Row::new()));
 }

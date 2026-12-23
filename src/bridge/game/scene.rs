@@ -48,7 +48,7 @@ const MODIFIERS: &[(u32, &str, f32)] = &[
 pub(super) struct Scene {
     object: u64,
     slots: u64,
-    entries: BTreeMap<u32, u64>,
+    entries: BTreeMap<u32, (u64, u64)>,
 }
 
 fn value(g: &impl Image, entry: u64, key: u32) -> Option<f32> {
@@ -98,7 +98,7 @@ impl Scene {
                     key,
                     0x189e4b06 | 0x189512bc | 0x18ab6b3b | 0x181d17fe | 0x181d17ff
                 ))
-                && entries.insert(key, entry).is_some()
+                && entries.insert(key, (slots + i * 8, entry)).is_some()
             {
                 return None;
             }
@@ -114,7 +114,7 @@ impl Scene {
                 scene
                     .entries
                     .iter()
-                    .filter(|(k, p)| value(g, **p, **k).is_some())
+                    .filter(|(k, p)| value(g, p.1, **k).is_some())
                     .count(),
                 scene.entries.len()
             );
@@ -126,16 +126,24 @@ impl Scene {
         if !g.typed(self.object, CLASS) || g.ptr(self.object + 0xa0) != Some(self.slots) {
             return false;
         }
-        let read = |k| value(g, *self.entries.get(&k)?, k);
+        let read = |k| {
+            let &(slot, entry) = self.entries.get(&k)?;
+            if g.ptr(slot) != Some(entry) {
+                return None;
+            }
+            value(g, entry, k)
+        };
         if read(0x181d17fe) == Some(1.) || read(0x181d17ff) == Some(1.) {
             return false;
         }
         let Some(chapter) = read(0x181d17fd) else {
             return false;
         };
-        if row
-            .get("chapter")
-            .is_some_and(|c| c.as_f64() != Some(chapter as f64))
+        if chapter.fract() != 0.
+            || !(0.0..=3.0).contains(&chapter)
+            || row
+                .get("chapter")
+                .is_some_and(|c| c.as_f64() != Some(chapter as f64))
         {
             return false;
         }

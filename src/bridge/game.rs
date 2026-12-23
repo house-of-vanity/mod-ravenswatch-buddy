@@ -61,6 +61,8 @@ pub(super) struct Hero {
     pub hero_name: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub damage: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine_best_hit: Option<f32>,
     #[serde(flatten)]
     pub stats: Option<Stats>,
     #[serde(flatten)]
@@ -223,6 +225,10 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
         shards,
         hero_name,
         damage: score.map(|(total, _)| total),
+        engine_best_hit: score.and_then(|(total, _)| {
+            game.float(game.ptr(hero + 0x1df0)? + 0xcc)
+                .filter(|n| *n > 0. && *n <= total)
+        }),
         sources,
         rerolls,
         talents: loadout::talents(game, hero, entity),
