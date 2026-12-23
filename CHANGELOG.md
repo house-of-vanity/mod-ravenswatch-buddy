@@ -19,6 +19,7 @@
 
 ### Changed
 
+- **Desktop + In-game** — Unsupported game updates leave Steam launch available and pause the overlay, recording and automatic backups. Settings shows the last compatibility problem locally and over SSH. Buddy checks again on each launch.
 - **Desktop + CLI** — Show confirmed Sandman purchases, including free purchases, and observed resource changes after refugee conversations in standalone solo history. Sold slots no longer appear as fresh rolls.
 - **CLI** — Live recording uses `play`. File-based diagnostics now require an explicit JSON snapshot. Existing JSONL recordings remain readable.
 - **In-game** — Center suggestion names and explanations even when there’s no artwork, including wrapped text and refugee choices.

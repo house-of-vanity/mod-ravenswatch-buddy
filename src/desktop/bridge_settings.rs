@@ -1,6 +1,18 @@
 use super::source::Source;
 use crate::{Result, bridge::preferences::Preferences};
 
+fn notice(marker: &[u8]) -> Option<&'static str> {
+    match marker {
+        b"unsupported" => Some(
+            "Last launch · Unsupported game build. Overlay, recording and automatic backups paused. Update Buddy and relaunch Ravenswatch.",
+        ),
+        b"unreadable" => Some(
+            "Last launch · Could not verify Ravenswatch.exe. Check the game folder and relaunch Ravenswatch.",
+        ),
+        _ => None,
+    }
+}
+
 const CONFIG: &str = r#"set -eu
 case "${RW_BUDDY_HOME:-}" in
  /*) dir="$RW_BUDDY_HOME/config";;
@@ -31,42 +43,67 @@ mv -f "$tmp" "$file"
 "#
         ));
     }
-    command.push_str(r#"if [ -f "$file" ]; then cat "$file"; elif [ ! -e "$file" ]; then printf missing; else exit 1; fi"#);
+    command.push_str(
+        r#"marker="$dir/bridge-compatibility"
+if [ -f "$marker" ]; then
+    case "$(head -c 16 "$marker" 2>/dev/null || :)" in
+        unsupported) printf 'unsupported\n';;
+        unreadable) printf 'unreadable\n';;
+    esac
+fi
+if [ -f "$file" ]; then cat "$file"; elif [ ! -e "$file" ]; then printf missing; else exit 1; fi"#,
+    );
     Ok(command)
+}
+
+fn split_notice(data: &[u8]) -> (&[u8], Option<&'static str>) {
+    if let Some(i) = data.iter().position(|&b| b == b'\n')
+        && let Some(message) = notice(&data[..i])
+    {
+        return (&data[i + 1..], Some(message));
+    }
+    (data, None)
 }
 
 impl Source {
     pub(super) fn configurable(&self) -> bool {
         !self.all_devices && (self.host.is_some() || (self.local && !cfg!(target_os = "macos")))
     }
-    pub(super) fn bridge_settings(&self, change: Option<Preferences>) -> Result<Preferences> {
+    pub(super) fn bridge_settings(
+        &self,
+        change: Option<Preferences>,
+    ) -> Result<(Preferences, Option<&'static str>)> {
         if !self.configurable() {
             return Err("Select a gaming device first".into());
         }
-        let result = if let Some(host) = &self.host {
+        let (result, warning) = if let Some(host) = &self.host {
             let data = Self::ssh(host, &script(change)?, 4096)?;
-            if data == b"missing" && change.is_none() {
+            let (data, warning) = split_notice(&data);
+            let value = if data == b"missing" && change.is_none() {
                 Preferences::default()
             } else {
-                Preferences::decode(&data)?
-            }
+                Preferences::decode(data)?
+            };
+            (value, warning)
         } else {
             let dir = &crate::paths::current()?.config;
             if let Some(value) = change {
                 value.write(dir)?
             }
-            Preferences::read(dir)?
+            let marker = std::fs::read(dir.join("bridge-compatibility")).unwrap_or_default();
+            (Preferences::read(dir)?, notice(&marker))
         };
         if change.is_some_and(|v| v != result) {
             return Err("Bridge settings could not be verified".into());
         }
-        Ok(result)
+        Ok((result, warning))
     }
 }
 
 #[derive(Default)]
 pub(super) struct Editor {
     pub devices: bool,
+    pub compatibility: Option<&'static str>,
     pub saved: Option<Preferences>,
     pub draft: Preferences,
     pub busy: bool,
@@ -102,6 +139,13 @@ fn remote_apply_matches_local_and_leaves_desktop_configuration_alone() {
     };
     assert_eq!(Preferences::decode(&run(Some(value))).unwrap(), value);
     assert_eq!(Preferences::read(&dir).unwrap(), value);
+    let marker = dir.join("bridge-compatibility");
+    std::fs::write(&marker, "unsupported").unwrap();
+    let data = run(Some(value));
+    let (settings, warning) = split_notice(&data);
+    assert_eq!(Preferences::decode(settings).unwrap(), value);
+    assert!(warning.unwrap().contains("Unsupported"));
+    std::fs::remove_file(marker).unwrap();
     std::fs::write(dir.join("settings.json"), "desktop").unwrap();
     Preferences::default().write(&dir).unwrap();
     assert_eq!(
