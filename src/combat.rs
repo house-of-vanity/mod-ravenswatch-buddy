@@ -524,6 +524,89 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
     Ok(())
 }
 
+// Adventure can unload Avalon before the victory flag arrives.
+#[derive(Default)]
+pub(crate) struct AdventureFinish {
+    previous: Option<(u64, u64, f64, bool)>,
+    award: Option<(u64, bool)>,
+}
+
+impl AdventureFinish {
+    pub(crate) fn observe(&mut self, row: &Row) {
+        let n = |key| row.get(key).and_then(|v| v.as_u64());
+        let previous = self.previous.take();
+        let award = self.award.take();
+        let (Some(now), Some(xp), Some(damage), Some(0)) = (
+            n("play_ms"),
+            n("xp"),
+            row.get("damage").and_then(|v| v.as_f64()),
+            n("paused"),
+        ) else {
+            return;
+        };
+        self.previous = Some((now, xp, damage, n("is_in_boss_fighting") == Some(1)));
+        let Some((last, old_xp, old_damage, fighting)) = previous else {
+            return;
+        };
+        if now < last || now - last > 1000 || xp < old_xp || damage < old_damage {
+            return;
+        }
+        if now > last && xp - old_xp >= 10_000 && damage > old_damage {
+            self.award = Some((now, fighting && n("is_in_boss_fighting") == Some(0)));
+        } else if now > last || (xp == old_xp && damage == old_damage) {
+            // Frozen score transitions may still emit changes to unrelated stats.
+            self.award =
+                award.filter(|(t, _)| now - *t <= 1500 && n("is_in_boss_fighting") != Some(1));
+        }
+    }
+
+    #[cfg(any(test, windows, target_os = "linux"))]
+    pub(crate) fn confirmed(&self) -> bool {
+        self.award.is_some()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RecordedFinish {
+    finale: AdventureFinish,
+    party_seen: bool,
+}
+
+impl RecordedFinish {
+    pub(crate) fn gap(&mut self) {
+        self.finale = Default::default();
+    }
+
+    pub(crate) fn observe(&mut self, row: &Row) {
+        let num = |key| row.get(key).and_then(|v| v.as_u64());
+        self.party_seen |= crate::coach::party(row);
+        if !self.party_seen
+            && num("chapter") == Some(2)
+            && num("game_difficulty") == Some(0)
+            && row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+            && num("is_in_boss_fighting").is_some()
+            && num("hero_count") == Some(1)
+            && num("game_session_size") == Some(1)
+            && num("defeat_sequence") == Some(0)
+            && row
+                .get("hp")
+                .and_then(serde_json::Value::as_f64)
+                .is_some_and(|hp| hp > 0.)
+        {
+            self.finale.observe(row);
+        } else {
+            self.finale = Default::default();
+        }
+    }
+
+    pub(crate) fn recovered_victory(&self, marker: &Row) -> bool {
+        matches!(self.finale.award, Some((_, true)))
+            && marker.get("buddy_status").and_then(|v| v.as_str()) == Some("ready")
+            && !marker.contains_key("recording_save")
+            && !marker.contains_key("run_outcome")
+    }
+}
+
 // MainMenu can briefly appear behind the epilogue's score book.
 pub(crate) const RESULT_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 

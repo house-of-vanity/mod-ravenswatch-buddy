@@ -167,8 +167,7 @@ fn incomplete_resume_waits_only_before_game_time_advances() {
 #[derive(Default)]
 pub(super) struct Ending {
     zero: Option<(u64, u64)>,
-    previous: Option<(u64, u64, f64)>,
-    boss_at: Option<u64>,
+    finale: crate::combat::AdventureFinish,
     sequence: bool,
     loss_sequence: bool,
     party: bool,
@@ -210,32 +209,10 @@ impl Ending {
         let adventure_end = n("chapter") == Some(2) && n("game_difficulty") == Some(0);
         self.sequence =
             solo && (adventure_end || n("chapter") == Some(3)) && n("victory_sequence") == Some(1);
-        // Adventure can unload Avalon before the victory flag arrives.
-        // Require the final boss XP award and hit immediately before exit.
-        let previous = self.previous.take();
-        let boss = self.boss_at.take();
-        if !solo || !adventure_end || n("paused") != Some(0) {
-            return;
-        }
-        let (Some(now), Some(xp), Some(damage)) = (
-            n("play_ms"),
-            n("xp"),
-            row.get("damage").and_then(|v| v.as_f64()),
-        ) else {
-            return;
-        };
-        self.previous = Some((now, xp, damage));
-        if let Some((last, old_xp, old_damage)) = previous
-            && now > last
-            && now - last <= 1000
-            && damage >= old_damage
-            && xp >= old_xp
-        {
-            self.boss_at = if xp - old_xp >= 10_000 && damage > old_damage {
-                Some(now)
-            } else {
-                boss.filter(|t| now - t <= 1500)
-            };
+        if solo && adventure_end {
+            self.finale.observe(row);
+        } else {
+            self.finale = Default::default();
         }
     }
 
@@ -243,7 +220,7 @@ impl Ending {
         if self.sequence {
             Some("victory_sequence")
         } else {
-            self.boss_at.map(|_| "solo_boss_exit")
+            self.finale.confirmed().then_some("solo_boss_exit")
         }
     }
 
@@ -497,6 +474,10 @@ fn adventure_victory_requires_immediate_solo_finish() {
     let mut end = Ending::default();
     end.observe(before.as_object().unwrap());
     assert_eq!(end.victory_source(), None);
+    end.observe(after.as_object().unwrap());
+    assert_eq!(end.victory_source(), Some("solo_boss_exit"));
+    // A temporary crit buff expired while the victory animation froze play time.
+    after["crit_chance"] = json!(0.28);
     end.observe(after.as_object().unwrap());
     assert_eq!(end.victory_source(), Some("solo_boss_exit"));
     for ms in [973700, 974500] {
