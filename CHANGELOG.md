@@ -21,6 +21,8 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Keep solo chapters together after Save & Quit when the saved inventory differs from the live one but both chapter boundaries match. Restored saves remain separate.
+- **CLI** — Check cumulative damage across resumed standalone chapters.
 - **Desktop** — Bridge settings and previews appear immediately. Pending values show an ellipsis and cannot be changed until the device responds.
 - **In-game** — Bridge reminds you to check the Hourglass near Sandman during the first 12 seconds of later timed chapters when reward status is unknown.
 - **In-game** — Sandman recommends an unsold item even at zero shards when Bridge confirms a free Dreamcatcher purchase. Regular discounted prices return when the free purchase is spent.

@@ -103,7 +103,6 @@ impl Checkpoint {
         Self::parse(&bytes).ok_or_else(|| "No unambiguous supported checkpoint".into())
     }
 
-    #[cfg(feature = "desktop")]
     pub(crate) fn empty_run(buf: &[u8]) -> bool {
         let Some(run) = record(buf, "oCDtCurrentRunProfileData") else {
             return false;

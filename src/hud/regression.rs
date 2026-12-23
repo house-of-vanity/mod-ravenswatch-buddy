@@ -247,6 +247,7 @@ impl Replay {
         let damage = row.contains_key("combat_run").then_some(total.combined);
         // An inventory removal changes grant_history but leaves resume_chapter intact.
         let since_resume = damage.is_some()
+            && text(&row, "bridge_provider") != Some("native")
             && total.saved.is_none()
             && (text(&row, "grant_history") == Some("resumed")
                 || number(&row, "resume_chapter").is_some());
@@ -730,6 +731,16 @@ mod tests {
         assert!(repeated.warnings.is_empty());
         let stale = roll("Damage_Power");
         assert_eq!((stale.absent_at_confirmation, stale.warnings.len()), (1, 1));
+    }
+
+    #[test]
+    fn native_resume_has_cumulative_damage() {
+        let report = check(&[
+            json!({"combat_run":1,"grant_history":"resumed","bridge_provider":"native",
+            "damage":100,"enemy_damage_attack":100}),
+        ]);
+        assert!(!report.runs[0].since_resume);
+        assert_eq!(report.runs[0].verified_total, Some(100.));
     }
 
     #[test]
