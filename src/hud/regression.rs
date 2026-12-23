@@ -420,7 +420,27 @@ impl Replay {
                 .or_default() += 1;
         }
         if let Some(status) = text(row, "inventory_status") {
-            let status = if status == "registration_mismatch" && self.legacy_chapter_reload(row) {
+            // Reconstructed timelines contain only witnessed stacks, never a full loadout.
+            let recovered = status == "partial"
+                && !row.contains_key("grant_totals")
+                && !row.contains_key("active_items")
+                && !row.contains_key("bridge_provider")
+                && text(row, "recovered_event").is_some_and(|s| !s.is_empty())
+                && text(row, "recovered_kind").is_some()
+                && row
+                    .get("item_stacks")
+                    .and_then(Value::as_object)
+                    .is_some_and(|m| {
+                        !m.is_empty()
+                            && m.iter().all(|(id, n)| {
+                                items::catalog_item(id).is_some()
+                                    && n.as_u64()
+                                        .is_some_and(|v| (1..=u32::MAX as u64).contains(&v))
+                            })
+                    });
+            let status = if recovered {
+                "recovered_partial"
+            } else if status == "registration_mismatch" && self.legacy_chapter_reload(row) {
                 "legacy_chapter_reload"
             } else {
                 status
@@ -449,6 +469,7 @@ impl Replay {
                     .insert(format!("inventory {status}{context}"));
             }
             if status != "reconciled"
+                && !recovered
                 && (text(row, "active_items").is_some_and(|s| !s.is_empty())
                     || row
                         .get("item_stacks")
@@ -970,6 +991,19 @@ mod tests {
             "victory"
         );
         assert_eq!(check(&[a, b, Value::Null, end]).runs[0].outcome, "unknown");
+    }
+
+    #[test]
+    fn reconstructed_stacks_are_partial_and_cannot_exempt_live_inventory() {
+        let mut row = json!({"inventory_status":"partial","recovered_event":"Selected","recovered_kind":"item","item_stacks":{"Damage_Attack":1}});
+        let r = check(&[row.clone()]);
+        assert_eq!(r.inventory_frames["recovered_partial"], 1);
+        assert!(r.warnings.is_empty());
+        row["active_items"] = json!("Damage_Attack");
+        assert_eq!(check(&[row.clone()]).warnings.len(), 1);
+        row.as_object_mut().unwrap().remove("active_items");
+        row["item_stacks"]["Damage_Attack"] = json!(0);
+        assert_eq!(check(&[row]).warnings.len(), 1);
     }
 
     #[test]
