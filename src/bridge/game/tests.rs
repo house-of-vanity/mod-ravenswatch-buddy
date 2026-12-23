@@ -180,6 +180,14 @@ fn shaping_changes_the_existing_stack_without_a_second_controller() {
         assert_eq!(row["item_stacks"], json!({"Primary_Gain_Charge":n}));
         assert_eq!(row["active_items"], "Primary_Gain_Charge");
     }
+    let swapped = CountReads {
+        image: g,
+        calls: Default::default(),
+        replace: Some(0x20000),
+        seen: Default::default(),
+    };
+    assert!(loadout::objects(&swapped, LOCAL).is_none());
+    let mut g = swapped.image;
     g.q(LOCAL + 0xdb8, 2 + (2 << 32));
     g.q(0x20008, 0x21000);
     assert!(loadout::objects(&g, LOCAL).is_none());
