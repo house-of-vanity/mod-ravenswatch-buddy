@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **Desktop** — Rotate the Windows Bridge launch log at 1 MiB on the next launch from Settings, retaining one previous log.
+
 - **Installer** — Windows upgrades remember the selected game folder while it still contains Ravenswatch.exe. An explicit folder selection takes precedence.
 
 - **CLI** — Count menus separately after continuing into another chapter. Replay audits report solo inventory picks separately from explicit choice events.

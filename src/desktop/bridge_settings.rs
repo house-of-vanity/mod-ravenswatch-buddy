@@ -160,18 +160,39 @@ fn remote_apply_matches_local_and_leaves_desktop_configuration_alone() {
     );
 }
 
+#[cfg(any(test, windows))]
+fn launch_log(logs: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::fs;
+    fs::create_dir_all(logs)?;
+    let path = logs.join("bridge.log");
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= 1024 * 1024) {
+        // Keep launch available even if a running Bridge still owns the file.
+        let _ = fs::rename(&path, logs.join("bridge.previous.log"));
+    }
+    fs::OpenOptions::new().create(true).append(true).open(path)
+}
+
+#[test]
+fn keep_only_one_previous_launch_log() {
+    use std::fs;
+    let tmp = crate::library::tests::Temp::new();
+    let dir = tmp.0.join("logs");
+    launch_log(&dir).unwrap().set_len(1024 * 1024).unwrap();
+    let old = dir.join("bridge.previous.log");
+    fs::write(&old, "older").unwrap();
+    assert_eq!(launch_log(&dir).unwrap().metadata().unwrap().len(), 0);
+    assert_eq!(fs::metadata(&old).unwrap().len(), 1024 * 1024);
+    fs::write(dir.join("bridge.log"), "latest").unwrap();
+    assert_eq!(launch_log(&dir).unwrap().metadata().unwrap().len(), 6);
+}
+
 #[cfg(windows)]
 pub(super) fn start() -> Result<()> {
     use std::{
         os::windows::process::CommandExt,
         process::{Command, Stdio},
     };
-    let logs = &crate::paths::current()?.logs;
-    std::fs::create_dir_all(logs)?;
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(logs.join("bridge.log"))?;
+    let log = launch_log(&crate::paths::current()?.logs)?;
     let mut child = Command::new(std::env::current_exe()?)
         .args(["play", "--launch"])
         .creation_flags(0x08000000)
