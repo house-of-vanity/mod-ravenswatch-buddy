@@ -1360,7 +1360,7 @@ impl App {
             if response.clicked() || (selected && input.accept) {
                 match super::bridge_settings::start() {
                     Ok(()) => self.tell("Starting Buddy Bridge…"),
-                    Err(e) => self.tell(&e.to_string()),
+                    Err(e) => self.tell(e.to_string()),
                 }
             }
         }
