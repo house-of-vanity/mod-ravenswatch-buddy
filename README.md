@@ -93,6 +93,8 @@ If a run is missing, verify your launch option or shortcut, the game version and
 
 For offline diagnostics, `inspect --state file.json` accepts a single JSON snapshot such as `{"status":"fresh","data":{"level":2}}`. Use `replay run.jsonl --instant` for recordings. File-based diagnostic commands require an explicit snapshot path.
 
+Run `ravenswatch-buddy regression <recordings-directory>` to inspect native solo menus. Each entry under `menus` reports the opening time and milliseconds until confirmed contents. A null delay means the recording has no confirmed contents for that opening. New captures distinguish searching, retrying, unverified data and waiting for a matching second sample. These timings measure Bridge recognition, not rendering latency.
+
 ## Build from source
 
 Use stable Rust, Python 3 and a C compiler. Run `bash package.sh` on x86-64 Linux or `bash package.sh --macos` on macOS with Xcode command line tools. The Mac build installs pinned DMG tools in a Python virtual environment under `target/`.
