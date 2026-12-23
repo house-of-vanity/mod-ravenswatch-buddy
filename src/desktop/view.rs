@@ -1329,7 +1329,8 @@ impl App {
             (local, "", self.src.local),
             ("All Devices", ALL_DEVICES, self.src.all_devices),
         ];
-        let rows = self.bridge_rows();
+        let fields = self.bridge_rows();
+        let rows = fields + usize::from(cfg!(windows) && self.src.local);
         let address = rows + usize::from(rows > 0);
         let last = if rows > 0 && !self.editor.devices {
             rows
@@ -1342,7 +1343,27 @@ impl App {
         } else if input.step == 0 {
             self.setting = setting_index(self.setting, last, input);
         }
-        self.bridge_panel(ui, input, rows);
+        self.bridge_panel(ui, input, fields);
+        #[cfg(windows)]
+        if self.src.local {
+            let selected = self.setting == fields;
+            let response = ui.button(
+                title("Launch or connect to Ravenswatch", 17.).color(if selected {
+                    GOLD
+                } else {
+                    DUST
+                }),
+            );
+            if selected && moving {
+                response.scroll_to_me(None);
+            }
+            if response.clicked() || (selected && input.accept) {
+                match super::bridge_settings::start() {
+                    Ok(()) => self.tell("Starting Buddy Bridge…"),
+                    Err(e) => self.tell(&e.to_string()),
+                }
+            }
+        }
         ui.add_space(8.);
         if rows > 0 {
             let selected = self.setting == rows;
@@ -1564,7 +1585,7 @@ impl App {
                 ctx.memory_mut(|m| m.stop_text_input());
             } else if self.tab == Tab::Options && self.editor.devices && self.bridge_rows() > 0 {
                 self.editor.devices = false;
-                self.setting = self.bridge_rows();
+                self.setting = self.bridge_rows() + usize::from(cfg!(windows) && self.src.local);
             } else {
                 self.tab(Tab::Runs);
             }

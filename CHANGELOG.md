@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Desktop + In-game** — Start recording from Windows Settings even if Ravenswatch is open. Duplicate launches no longer open competing recorders or empty overlays.
+
 - **Installer** — Windows finds moved games in secondary Steam libraries without reinstalling Buddy.
 
 - **CLI** — Replay diagnostics show time to confirmed menu contents and the last reason Bridge waited for data.

@@ -157,3 +157,28 @@ fn remote_apply_matches_local_and_leaves_desktop_configuration_alone() {
         "desktop"
     );
 }
+
+#[cfg(windows)]
+pub(super) fn start() -> Result<()> {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    let logs = &crate::paths::current()?.logs;
+    std::fs::create_dir_all(logs)?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs.join("bridge.log"))?;
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(["play", "--launch"])
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
