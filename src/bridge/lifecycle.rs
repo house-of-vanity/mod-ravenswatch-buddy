@@ -121,11 +121,15 @@ impl Phase {
 #[derive(Default)]
 pub(super) struct Ending {
     zero: Option<(u64, u64)>,
+    previous: Option<(u64, u64, f64)>,
+    boss_at: Option<u64>,
+    sequence: bool,
     party: bool,
 }
 impl Ending {
     pub fn observe(&mut self, row: &crate::coach::Row) {
         self.party |= crate::coach::party(row);
+        self.observe_finish(row);
         let n = |key: &str| row.get(key).and_then(|v| v.as_u64());
         let Some(now) = n("play_ms").filter(|_| {
             !self.party
@@ -144,6 +148,55 @@ impl Ending {
             .map_or(now, |(start, _)| start);
         self.zero = Some((since, now));
     }
+    fn observe_finish(&mut self, row: &crate::coach::Row) {
+        let n = |key: &str| row.get(key).and_then(|v| v.as_u64());
+        let solo = !self.party
+            && n("hero_count") == Some(1)
+            && n("game_session_size") == Some(1)
+            && row
+                .get("hp")
+                .and_then(|v| v.as_f64())
+                .is_some_and(|v| v > 0.);
+        let adventure_end = n("chapter") == Some(2) && n("game_difficulty") == Some(0);
+        self.sequence =
+            solo && (adventure_end || n("chapter") == Some(3)) && n("victory_sequence") == Some(1);
+        // Adventure can unload Avalon before the victory flag arrives.
+        // Require the final boss XP award and hit immediately before exit.
+        let previous = self.previous.take();
+        let boss = self.boss_at.take();
+        if !solo || !adventure_end || n("paused") != Some(0) {
+            return;
+        }
+        let (Some(now), Some(xp), Some(damage)) = (
+            n("play_ms"),
+            n("xp"),
+            row.get("damage").and_then(|v| v.as_f64()),
+        ) else {
+            return;
+        };
+        self.previous = Some((now, xp, damage));
+        if let Some((last, old_xp, old_damage)) = previous
+            && now > last
+            && now - last <= 1000
+            && damage >= old_damage
+            && xp >= old_xp
+        {
+            self.boss_at = if xp - old_xp >= 10_000 && damage > old_damage {
+                Some(now)
+            } else {
+                boss.filter(|t| now - t <= 1500)
+            };
+        }
+    }
+
+    pub fn victory_source(&self) -> Option<&'static str> {
+        if self.sequence {
+            Some("victory_sequence")
+        } else {
+            self.boss_at.map(|_| "solo_boss_exit")
+        }
+    }
+
     pub fn defeat(&self) -> bool {
         self.zero.is_some_and(|(start, end)| end - start >= 3000)
     }
@@ -321,4 +374,46 @@ fn solo_exit_needs_sustained_zero_health_without_revives() {
         }
         assert_eq!(ending.defeat(), expected, "{field}={value}");
     }
+}
+
+#[test]
+fn adventure_victory_requires_immediate_solo_finish() {
+    use serde_json::json;
+    let before = json!({"chapter":2,"game_difficulty":0,"hero_count":1,"game_session_size":1,
+        "paused":0,"play_ms":972711,"hp":751.9,"xp":5405,"damage":427869.1875,"victory_sequence":0});
+    let mut after = before.clone();
+    after["play_ms"] = json!(972945);
+    after["xp"] = json!(23029);
+    after["damage"] = json!(428527.34375);
+    for (key, value) in [
+        ("chapter", 1),
+        ("game_difficulty", 2),
+        ("hp", 0),
+        ("game_session_size", 2),
+        ("xp", 6000),
+        ("damage", 400000),
+        ("play_ms", 980000),
+        ("paused", 1),
+    ] {
+        let mut end = Ending::default();
+        end.observe(before.as_object().unwrap());
+        let mut other = after.clone();
+        other[key] = json!(value);
+        end.observe(other.as_object().unwrap());
+        assert_eq!(end.victory_source(), None, "{key}");
+    }
+    let mut end = Ending::default();
+    end.observe(before.as_object().unwrap());
+    assert_eq!(end.victory_source(), None);
+    end.observe(after.as_object().unwrap());
+    assert_eq!(end.victory_source(), Some("solo_boss_exit"));
+    for ms in [973700, 974500] {
+        after["play_ms"] = json!(ms);
+        end.observe(after.as_object().unwrap());
+    }
+    assert_eq!(end.victory_source(), None);
+    after["chapter"] = json!(3);
+    after["victory_sequence"] = json!(1);
+    end.observe(after.as_object().unwrap());
+    assert_eq!(end.victory_source(), Some("victory_sequence"));
 }

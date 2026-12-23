@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Recognize solo victories when the game reports its final sequence, with a fallback for Adventure runs that exit just after the final boss XP award and hit.
 - **Desktop + In-game** — Keep solo chapters together after Save & Quit when the saved inventory differs from the live one but both chapter boundaries match. Restored saves remain separate.
 - **CLI** — Check cumulative damage across resumed standalone chapters.
 - **Desktop** — Bridge settings and previews appear immediately. Pending values show an ellipsis and cannot be changed until the device responds.
