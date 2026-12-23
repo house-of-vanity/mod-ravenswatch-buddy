@@ -175,6 +175,36 @@ mod tests {
     }
 
     #[test]
+    fn light_feet_breaks_only_verified_full_health_ties() {
+        let row = json!({"hero_name":"Melusine","hero_count":1,"game_session_size":1,"hp":100,"max_hp":100,"revives":7,
+            "inventory_status":"reconciled","item_stacks":{},"run_modifiers":"DashLowCooldown"});
+        let mut ids = [
+            "Dash_Heal_For_Damage_Taken".to_string(),
+            "Dash_Apply_Vulnerable".to_string(),
+        ];
+        let best = |r: &Value, offers: &[String]| {
+            let picks = rank(r.as_object().unwrap(), offers).unwrap();
+            super::super::winner(&picks).map(|p| p.id)
+        };
+        for _ in 0..2 {
+            assert_eq!(best(&row, &ids), Some("Dash_Apply_Vulnerable"));
+            for (key, value) in [
+                ("hp", json!(99)),
+                ("revives", json!(1)),
+                ("hero_count", json!(2)),
+                ("game_session_size", json!(null)),
+                ("inventory_status", json!("partial")),
+                ("transformed_hero", json!("Pied Piper")),
+            ] {
+                let mut changed = row.clone();
+                changed[key] = value;
+                assert_eq!(best(&changed, &ids), None, "{key}");
+            }
+            ids.reverse();
+        }
+    }
+
+    #[test]
     fn hyperactive_counts_only_one_converted_charge_per_ability() {
         let mut row = json!({"run_modifiers":"OneMoreAbilityCharge","active_items":"Charge_To_Damage",
             "item_stacks":{"Primary_Gain_Charge":1}});
