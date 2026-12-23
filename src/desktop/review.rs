@@ -320,7 +320,9 @@ impl Run {
                 };
                 changes.push((Kind::Loss, format!("{label} · {n}")));
             }
-            if text(r, "held_talents") != text(prev, "held_talents")
+            if let Some(label) = r.get("review_upgrade").and_then(Value::as_str) {
+                changes.push((Kind::Talent, label.into()));
+            } else if text(r, "held_talents") != text(prev, "held_talents")
                 || text(r, "talent_tiers") != text(prev, "talent_tiers")
             {
                 let before = talents(prev);
@@ -415,8 +417,14 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
     };
     recovery.update(&mut row);
     row.remove("review_transaction");
-    if let Some(label) = recovery.interactions.observe(&row) {
-        row.insert("review_transaction".into(), label.into());
+    row.remove("review_upgrade");
+    if let Some(transaction) = recovery.interactions.observe(&row) {
+        use crate::history::interactions::Transaction;
+        let (field, label) = match transaction {
+            Transaction::Upgrade(label) => ("review_upgrade", label),
+            Transaction::Other(label) => ("review_transaction", label),
+        };
+        row.insert(field.into(), label.into());
     }
     if row.get("bridge_provider").is_some_and(|v| v == "native")
         && let Some(slots) = row
@@ -449,6 +457,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "selection_serial"
                 | "shop_revision"
                 | "review_transaction"
+                | "review_upgrade"
                 | "game_session_size"
                 | "reported_players"
                 | "local_confirmed"
@@ -1239,6 +1248,44 @@ mod tests {
             .join("\n");
         std::fs::write(tmp.recordings().join("clock.jsonl"), body).unwrap();
         Index::default().scan(&tmp.0).unwrap().remove(0)
+    }
+
+    #[test]
+    fn sandman_direct_upgrades_replace_tier_marks_without_double_charging_dreams() {
+        let sample = |shards, heal, chill, sold| {
+            json!({
+                "hero_count":1,"game_session_size":1,"hero_name":"Melusine","hp":319,
+                "bridge_provider":"native","shop":1,"selection_kind":"shop","selection_screen":"SandmanMenu",
+                "selection_serial":48,"shop_slots_status":"sampled","shop_slots_matched":6,
+                "reduce_sandman_dream_shard_prices":1,"shards":shards,
+                "shop_slots":format!("Power_Up_Sandman_Minor_Strength=0|Power_Up_Sandman_Minor_Heal=0|Power_Up_Sandman_Medium_Upgrade_2_Talent={sold}|Power_Up_Sandman_Medium_Duplicate_Rare_Object=1|Reduce_Dash_CD=0|Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary=1"),
+                "held_talents":"Skill Controller Passive Heal In Combat|Skill Controller Power Chill",
+                "talent_tiers":format!("Skill Controller Passive Heal In Combat={heal}|Skill Controller Power Chill={chill}")
+            })
+        };
+        let run = timed(&[
+            (0, sample(1117, 0, 1, 0)),
+            (100, sample(1060, 1, 1, 0)),
+            (200, sample(963, 2, 1, 0)),
+            (300, sample(963, 2, 1, 0)),
+            (400, sample(801, 3, 2, 1)),
+        ]);
+        let labels: Vec<_> = run
+            .marks
+            .iter()
+            .filter(|m| matches!(m.kind, Kind::Talent | Kind::Item))
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Sandman · Soothing Presence · Rare · 57 shards",
+                "Sandman · Soothing Presence · Epic · 97 shards",
+                "Soothing Presence · Legendary",
+                "Freezing Splash · Epic",
+                "Sandman · Sand of Knowledge · 162 shards",
+            ]
+        );
     }
 
     #[test]

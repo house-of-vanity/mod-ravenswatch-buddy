@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **Desktop + CLI** — Sandman history now includes individual talent upgrades, their new rarity and the observed price in existing and new Bridge recordings.
+
 - **In-game** — Start menu searches near the last confirmed interface and reuse the search buffer. Reopened menus still require fresh confirmation.
 - **Desktop + In-game** — A partially loaded melody slot no longer hides other confirmed melodies.
 - **Desktop + In-game** — Preserve exits followed immediately by a lobby transition, check solo defeat signals against health and feathers, and wait briefly for inventory on resume.
