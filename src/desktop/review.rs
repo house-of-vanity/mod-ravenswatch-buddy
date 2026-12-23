@@ -742,6 +742,8 @@ struct Progress {
     timer: timing::Clock,
     recovery: recovery::Build,
     last_boss: Option<(u64, Option<u64>)>,
+    finale: combat::AdventureFinish,
+    party_seen: bool,
     end: u64,
     number: u64,
 }
@@ -750,6 +752,7 @@ impl Progress {
     fn ingest(&mut self, ev: Event, base: &impl Fn(u64) -> Run) {
         self.end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
+            self.finale = Default::default();
             self.recovery.interactions = Default::default();
             self.player.gap(&ev.snapshot);
             if matches!(ev.snapshot, Snapshot::Inactive) {
@@ -818,6 +821,10 @@ impl Progress {
                     {
                         "Victory"
                     }
+                    // Earlier Bridge builds lost the win when the game clock froze.
+                    "ready" if !row.contains_key("run_outcome") && self.finale.saw_boss_fall() => {
+                        "Victory"
+                    }
                     // Legacy recordings predate difficulty telemetry. Avalon can lead to the epilogue.
                     "ready"
                         if chapter == Some(2)
@@ -857,8 +864,28 @@ impl Progress {
         }
         let run = self.current.get_or_insert_with(|| {
             self.recovery = Default::default();
+            self.finale = Default::default();
+            self.party_seen = false;
             base(self.end)
         });
+        self.party_seen |= crate::coach::party(&row);
+        if !self.party_seen
+            && num(&row, "chapter") == Some(2)
+            && num(&row, "game_difficulty") == Some(0)
+            && text(&row, "bridge_provider") == "native"
+            && num(&row, "is_in_boss_fighting").is_some()
+            && num(&row, "hero_count") == Some(1)
+            && num(&row, "game_session_size") == Some(1)
+            && num(&row, "defeat_sequence") == Some(0)
+            && row
+                .get("hp")
+                .and_then(Value::as_f64)
+                .is_some_and(|hp| hp > 0.)
+        {
+            self.finale.observe(&row);
+        } else {
+            self.finale = Default::default();
+        }
         self.legacy.observe(&row);
         self.timer.record(self.end - run.offset, &row);
         if !row.contains_key("item_stacks") {
@@ -1286,6 +1313,49 @@ mod tests {
                 "Sandman · Sand of Knowledge · 162 shards",
             ]
         );
+    }
+
+    #[test]
+    fn recover_only_a_verified_solo_adventure_boss_exit() {
+        let start = json!({"hero_name":"Melusine","bridge_provider":"native","chapter":2,
+            "hero_count":1,"game_session_size":1,"game_difficulty":0,"hp":1596,"paused":0,
+            "is_in_boss_fighting":1,"play_ms":1062400,"xp":27630,"damage":578342.5,"defeat_sequence":0});
+        let mut hit = start.clone();
+        hit["play_ms"] = json!(1062534);
+        hit["xp"] = json!(45254);
+        hit["damage"] = json!(579139.125);
+        hit["is_in_boss_fighting"] = json!(0);
+        let ready = json!({"buddy_status":"ready"});
+        let result = |first: Value, last: Value, marker: Value| {
+            let mut frozen = last.clone();
+            frozen["crit_chance"] = json!(0.28);
+            timed(&[(0, first), (251, last), (501, frozen), (12017, marker)])
+                .result
+                .clone()
+        };
+        assert_eq!(result(start.clone(), hit.clone(), ready.clone()), "Victory");
+        assert_eq!(
+            result(
+                start.clone(),
+                hit.clone(),
+                json!({"buddy_status":"ready","recording_save":"save"})
+            ),
+            "Recorded"
+        );
+        for (key, value) in [
+            ("game_session_size", 2),
+            ("game_difficulty", 1),
+            ("is_in_boss_fighting", 0),
+            ("xp", 45254),
+        ] {
+            let mut first = start.clone();
+            first[key] = json!(value);
+            assert_ne!(
+                result(first, hit.clone(), ready.clone()),
+                "Victory",
+                "{key}"
+            );
+        }
     }
 
     #[test]

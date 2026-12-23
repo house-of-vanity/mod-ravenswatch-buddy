@@ -524,6 +524,55 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
     Ok(())
 }
 
+#[cfg(any(test, windows, target_os = "linux", feature = "desktop"))]
+// Adventure can unload Avalon before the victory flag arrives.
+#[derive(Default)]
+pub(crate) struct AdventureFinish {
+    previous: Option<(u64, u64, f64, bool)>,
+    award: Option<(u64, bool)>,
+}
+
+#[cfg(any(test, windows, target_os = "linux", feature = "desktop"))]
+impl AdventureFinish {
+    pub(crate) fn observe(&mut self, row: &Row) {
+        let n = |key| row.get(key).and_then(|v| v.as_u64());
+        let previous = self.previous.take();
+        let award = self.award.take();
+        let (Some(now), Some(xp), Some(damage), Some(0)) = (
+            n("play_ms"),
+            n("xp"),
+            row.get("damage").and_then(|v| v.as_f64()),
+            n("paused"),
+        ) else {
+            return;
+        };
+        self.previous = Some((now, xp, damage, n("is_in_boss_fighting") == Some(1)));
+        let Some((last, old_xp, old_damage, fighting)) = previous else {
+            return;
+        };
+        if now < last || now - last > 1000 || xp < old_xp || damage < old_damage {
+            return;
+        }
+        if now > last && xp - old_xp >= 10_000 && damage > old_damage {
+            self.award = Some((now, fighting && n("is_in_boss_fighting") == Some(0)));
+        } else if now > last || (xp == old_xp && damage == old_damage) {
+            // Frozen score transitions may still emit changes to unrelated stats.
+            self.award =
+                award.filter(|(t, _)| now - *t <= 1500 && n("is_in_boss_fighting") != Some(1));
+        }
+    }
+
+    #[cfg(any(test, windows, target_os = "linux"))]
+    pub(crate) fn confirmed(&self) -> bool {
+        self.award.is_some()
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn saw_boss_fall(&self) -> bool {
+        matches!(self.award, Some((_, true)))
+    }
+}
+
 // MainMenu can briefly appear behind the epilogue's score book.
 pub(crate) const RESULT_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 

@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Keep the Adventure victory breakdown when the clock freezes after the final hit. Run History also recognizes earlier solo recordings that captured the Avalon boss falling but ended with a menu marker.
+
 - **Desktop + In-game** — Recognize solo corpse gambles, show the reward and risk above the minimap and record observed stat changes when the interaction closes.
 
 - **Desktop + CLI** — Sandman history now includes individual talent upgrades, their new rarity and the observed price in existing and new Bridge recordings.
