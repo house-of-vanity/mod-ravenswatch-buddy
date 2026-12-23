@@ -1,5 +1,6 @@
 //! Ravenswatch 1.06.02.03.27532 only. Layouts are relative to the verified image.
 //! Validate entity membership, local ownership and health before accepting a frame.
+mod loadout;
 use serde::Serialize;
 use std::ops::Range;
 
@@ -11,6 +12,9 @@ const HIT_POINT: u64 = 0xf29fa8;
 const LEVEL: u64 = 0xf24888;
 const REPORT: u64 = 0x143dd28;
 
+fn valid(p: u64) -> bool {
+    (0x10000..0x7fff_ffff_0000).contains(&p) && p % 8 == 0
+}
 pub(super) trait Image {
     fn base(&self) -> u64;
     fn copy(&self, address: u64, buffer: &mut [u8]) -> bool;
@@ -28,7 +32,16 @@ pub(super) trait Image {
     }
     fn ptr(&self, p: u64) -> Option<u64> {
         let value = u64::from_le_bytes(self.bytes(p)?);
-        (value % 8 == 0 && (0x10000..0x7fff_ffff_0000).contains(&value)).then_some(value)
+        valid(value).then_some(value)
+    }
+    fn label(&self, field: u64) -> Option<String> {
+        let p = u64::from_le_bytes(self.bytes(field)?);
+        if !(0x10000..0x7fff_ffff_0000).contains(&p) {
+            return None;
+        }
+        let b = self.bytes::<200>(p)?;
+        let n = b.iter().position(|&x| x == 0)?;
+        std::str::from_utf8(&b[..n]).ok().map(String::from)
     }
     fn typed(&self, p: u64, class: u64) -> bool {
         self.ptr(p) == Some(self.base() + class)
@@ -38,6 +51,7 @@ pub(super) trait Image {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(super) struct Hero {
     pub level: u32,
+    pub xp: u32,
     pub hp: f32,
     pub max_hp: f32,
     pub shards: f32,
@@ -47,6 +61,14 @@ pub(super) struct Hero {
     pub damage: Option<f32>,
     #[serde(flatten)]
     pub stats: Option<Stats>,
+    #[serde(flatten)]
+    talents: Option<loadout::Talents>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_items: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rerolls: Option<u16>,
+    #[serde(flatten)]
+    sources: std::collections::BTreeMap<String, f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -74,14 +96,9 @@ fn report(game: &impl Image) -> Option<Stats> {
 
 fn resource(game: &impl Image, entity: u64) -> Option<String> {
     let template = game.ptr(entity + 0x28)?;
-    let name = game.ptr(template + 8)?;
-    let bytes = game.bytes::<200>(name)?;
-    let end = bytes.iter().position(|&b| b == 0)?;
-    let path = std::str::from_utf8(&bytes[..end]).ok()?;
-    let leaf = path
-        .rsplit(['/', '\\'])
-        .next()?
-        .strip_suffix(".entity.ot")?;
+    let path = game.label(template + 8)?;
+    let leaf = path.rsplit(['/', '\\']).next()?;
+    let leaf = leaf.strip_suffix(".entity.ot").unwrap_or(leaf);
     leaf.bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'_')
         .then(|| leaf.to_owned())
@@ -106,28 +123,25 @@ fn name(key: &str) -> Option<&'static str> {
     })
 }
 
-fn level(game: &impl Image, entity: u64, hero: u64) -> Option<u32> {
-    let list = game.ptr(entity + 0x190)?;
-    let count = game.word(entity + 0x198)?;
-    if !(2..=1024).contains(&count) {
+// Group scaling has its own entity, shared by every party member. Menu
+// templates have no usable XP curve and must never supply a player level.
+fn progress(game: &impl Image, group: u64) -> Option<(u32, u32)> {
+    if !game.typed(group, LEVEL) {
         return None;
     }
-    let mut found = false;
-    let mut level = None;
-    for i in 0..count {
-        let Some(component) = game.ptr(list + 8 * u64::from(i)) else {
-            continue;
-        };
-        found |= component == hero;
-        if game.typed(component, LEVEL) && game.ptr(component + 8) == Some(entity) {
-            let next = game.word(game.ptr(component + 0x108)?)?;
-            if level.is_some() || !(1..=32).contains(&next) {
-                return None;
-            }
-            level = Some(next);
-        }
+    let cfg = game.ptr(group + 0x10)?;
+    let curve = game.bytes::<1>(cfg + 0x1d0) == Some([1])
+        && game
+            .word(cfg + 0x1e0)
+            .is_some_and(|count| (1..4096).contains(&count))
+        && game.ptr(cfg + 0x1d8).is_some();
+    if !curve && game.ptr(group + 0x70).is_none() {
+        return None;
     }
-    found.then_some(level)?
+    let data = game.ptr(group + 0x108)?;
+    let level = game.word(data)?;
+    let xp = game.word(data + 4)?;
+    ((1..=32).contains(&level) && xp < 10_000_000).then_some((level, xp))
 }
 
 fn owner(game: &impl Image, hero: u64) -> Option<u64> {
@@ -143,7 +157,23 @@ fn owner(game: &impl Image, hero: u64) -> Option<u64> {
     Some(entity)
 }
 
-fn sample(game: &impl Image, hero: u64) -> Option<Hero> {
+// Per-ability totals immediately follow the score total. Reject torn updates.
+fn score(game: &impl Image, hero: u64) -> Option<(f32, [f32; 8])> {
+    let addr = game.ptr(hero + 0x1df0)? + 0xa8;
+    let data = game.bytes::<36>(addr)?;
+    let mut values = [0.; 9];
+    for (v, bytes) in values.iter_mut().zip(data.as_chunks::<4>().0) {
+        *v = f32::from_le_bytes(*bytes);
+        if !(0.0..=1e10).contains(v) {
+            return None;
+        }
+    }
+    let [total, rest @ ..] = values;
+    let diff = (rest.iter().sum::<f32>() - total).abs();
+    (diff <= 0.01f32.max(total * 0.0001)).then_some((total, rest))
+}
+
+fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
     let entity = owner(game, hero)?;
     let hp_obj = game.ptr(game.ptr(hero + 0x2f8)? + 0x78)?;
     if !game.typed(hp_obj, HIT_POINT) || game.ptr(hp_obj + 8) != Some(entity) {
@@ -158,19 +188,37 @@ fn sample(game: &impl Image, hero: u64) -> Option<Hero> {
     {
         return None;
     }
-    let level = level(game, entity, hero)?;
+    let (level, xp) = progress(game, group)?;
     let hero_name = resource(game, entity).as_deref().and_then(name);
-    let damage = game
-        .ptr(hero + 0x1df0)
-        .and_then(|p| game.float(p + 0xa8))
-        .filter(|n| (0.0..=1e10).contains(n));
+    let score = score(game, hero);
+    let sources = score
+        .map(|(_, values)| {
+            [
+                "dash", "trait", "attack", "power", "special", "defense", "ultimate", "other",
+            ]
+            .into_iter()
+            .zip(values)
+            .map(|(key, n)| (format!("dealt_{key}"), n))
+            .collect()
+        })
+        .unwrap_or_default();
+    let rerolls = game
+        .ptr(hero + 0x1dc0)
+        .and_then(|p| game.bytes(p + 0x16))
+        .map(u16::from_le_bytes)
+        .filter(|n| *n <= 999);
     let frame = Hero {
         level,
+        xp,
         hp,
         max_hp,
         shards,
         hero_name,
-        damage,
+        damage: score.map(|(total, _)| total),
+        sources,
+        rerolls,
+        talents: loadout::talents(game, hero, entity),
+        active_items: loadout::objects(game, hero),
         stats: report(game),
     };
     (owner(game, hero) == Some(entity)).then_some(frame)
@@ -181,14 +229,16 @@ fn sample(game: &impl Image, hero: u64) -> Option<Hero> {
 #[derive(Default)]
 pub(super) struct Reader {
     local: Option<u64>,
+    group: Option<u64>,
     ranges: Vec<Region>,
+    counts: [u32; 6],
     retry: u8,
 }
 
 impl Reader {
     pub fn poll(&mut self, game: &impl Image) -> Option<Hero> {
-        if let Some(hero) = self.local {
-            if let Some(result) = sample(game, hero) {
+        if let (Some(hero), Some(group)) = (self.local, self.group) {
+            if let Some(result) = sample(game, hero, group) {
                 return Some(result);
             }
             *self = Self::default();
@@ -198,15 +248,26 @@ impl Reader {
             return None;
         }
         if self.ranges.is_empty() {
+            self.counts = [0; 6];
             self.ranges = game.regions();
             self.ranges.reverse();
         }
         let needle = (game.base() + HERO).to_le_bytes();
         let find = memchr::memmem::Finder::new(&needle);
+        let xp_needle = (game.base() + LEVEL).to_le_bytes();
+        let xp_find = memchr::memmem::Finder::new(&xp_needle);
         let mut block = vec![0; 256 * 1024];
         let mut budget: usize = 32 << 20;
         while budget > 0 {
             let Some(range) = self.ranges.last_mut() else {
+                if std::env::var_os("RW_BUDDY_DIAGNOSTICS").is_some() {
+                    eprintln!(
+                        "Bridge: hero/local/owner/health/group/progress {:?}",
+                        self.counts
+                    );
+                }
+                self.local = None;
+                self.group = None;
                 self.retry = 8;
                 return None;
             };
@@ -220,15 +281,51 @@ impl Reader {
             if !game.copy(start, &mut block[..n]) {
                 continue;
             }
+            for offset in xp_find.find_iter(&block[..n]) {
+                let addr = start + offset as u64;
+                self.counts[4] += 1;
+                if progress(game, addr).is_some() {
+                    self.group = Some(addr);
+                    self.counts[5] += 1;
+                }
+            }
             for offset in find.find_iter(&block[..n]) {
                 let addr = start + offset as u64;
-                if offset % 8 == 0
-                    && let Some(hero) = sample(game, addr)
-                {
-                    self.local = Some(addr);
-                    self.ranges.clear();
-                    return Some(hero);
+                if offset % 8 != 0 {
+                    continue;
                 }
+                self.counts[0] += 1;
+                if game.bytes::<1>(addr + 0x1dc8) == Some([1]) {
+                    self.counts[1] += 1;
+                }
+                if let Some(entity) = owner(game, addr) {
+                    self.local = Some(addr);
+                    self.counts[2] += 1;
+                    if game
+                        .ptr(addr + 0x2f8)
+                        .and_then(|cc| game.ptr(cc + 0x78))
+                        .is_some_and(|hp| {
+                            game.typed(hp, HIT_POINT) && game.ptr(hp + 8) == Some(entity)
+                        })
+                    {
+                        self.counts[3] += 1;
+                    }
+                }
+            }
+            if let (Some(hero), Some(group)) = (self.local, self.group)
+                && let Some(frame) = sample(game, hero, group)
+            {
+                if std::env::var_os("RW_BUDDY_DIAGNOSTICS").is_some() {
+                    eprintln!(
+                        "Bridge: frame verified. Known hero: {}, named template: {}, stats: {}, score: {}",
+                        frame.hero_name.is_some(),
+                        owner(game, hero).and_then(|e| resource(game, e)).is_some(),
+                        frame.stats.is_some(),
+                        frame.damage.is_some()
+                    );
+                }
+                self.ranges.clear();
+                return Some(frame);
             }
         }
         None

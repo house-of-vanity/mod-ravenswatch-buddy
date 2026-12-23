@@ -42,7 +42,9 @@ impl Collector {
             self.generation = phase.generation;
             self.reader = Reader::default();
             self.attempts = 0;
-            eprintln!("Bridge: loading chapter {:?}", phase.chapter);
+            if let Some(chapter) = phase.chapter {
+                eprintln!("Bridge: loading chapter {}", chapter + 1);
+            }
         }
         if self.game.is_none() {
             if self.attempts.is_multiple_of(16) {

@@ -26,6 +26,9 @@ fn parse(line: &[u8]) -> Option<Signal> {
         return None;
     }
     Some(match msg {
+        "LevelGs::StateLoadingResource - Loading level Baba_Yaga_Map_Update3.level.ot" => {
+            Signal::Load(Some(3))
+        }
         "LevelGs::StateInGame" => Signal::Enter,
         "LevelGs::_Unload" | "LevelGs::StateSpawnUiOut" => Signal::Leave,
         s if s.starts_with("Lobby | Host: ")
@@ -40,9 +43,9 @@ fn parse(line: &[u8]) -> Option<Signal> {
                 .strip_prefix("LevelGs::StateLoadingResource - Loading level Map_")?
                 .strip_suffix(".level.ot")?;
             Signal::Load(match name.split("_LiveOps").next()? {
-                "Dark_Hills" => Some(1),
-                "Storm_Island" => Some(2),
-                "Avalon" => Some(3),
+                "Dark_Hills" => Some(0),
+                "Storm_Island" => Some(1),
+                "Avalon" => Some(2),
                 _ => None,
             })
         }
@@ -188,10 +191,10 @@ mod tests {
         let mut f = File::create(logs.join("logs_1.txt")).unwrap();
         let mut reader = Journal::new(&home.0, SystemTime::UNIX_EPOCH);
         for (area, run, chapter) in [
-            ("Dark_Hills", 1, Some(1)),
-            ("Storm_Island", 1, Some(2)),
-            ("Avalon", 1, Some(3)),
-            ("Dark_Hills", 2, Some(1)),
+            ("Dark_Hills", 1, Some(0)),
+            ("Storm_Island", 1, Some(1)),
+            ("Avalon", 1, Some(2)),
+            ("Dark_Hills", 2, Some(0)),
             ("Unknown", 2, None),
         ] {
             writeln!(f,"00-00-05 INFO     | LevelGs::StateLoadingResource - Loading level Map_{area}_LiveOps_Update5.level.ot").unwrap();
