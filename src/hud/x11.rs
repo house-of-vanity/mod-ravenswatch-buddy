@@ -104,7 +104,13 @@ fn run_display(
     results: &mut super::damage::EndScreen,
     stop: &AtomicBool,
 ) -> Result<()> {
-    let (conn, index) = x11rb::connect(None)?;
+    let (conn, index) = x11rb::connect(
+        if gamescope && std::env::var_os("STEAM_GAME_DISPLAY_0").is_some() {
+            Some(":0")
+        } else {
+            None
+        },
+    )?;
     let screen = &conn.setup().roots[index];
     // Gamescope presents external overlays at the output origin. Put the panel
     // inside an ARGB surface, using its own coordinates for both paint and input.

@@ -2,6 +2,7 @@
 //! Validate entity membership, local ownership and health before accepting a frame.
 mod loadout;
 mod scene;
+mod stats;
 use serde::Serialize;
 use std::ops::Range;
 
@@ -85,8 +86,8 @@ fn report(game: &impl Image) -> Option<Stats> {
     let vitality = game.float(owner + 0x304)?;
     let attack_power = game.float(owner + 0x308)?;
     let armor = game.float(owner + 0x30c)?;
-    ((0.01..=1000.).contains(&vitality)
-        && (0.0..=1000.).contains(&attack_power)
+    ((-1.0..=1000.).contains(&vitality)
+        && (-1.0..=1000.).contains(&attack_power)
         && (-10000.0..=10000.).contains(&armor))
     .then_some(Stats {
         vitality,
@@ -149,6 +150,8 @@ fn owner(game: &impl Image, hero: u64) -> Option<u64> {
     if !game.typed(hero, HERO) || game.bytes::<1>(hero + 0x1dc8)? != [1] {
         return None;
     }
+    game.ptr(hero + 0x1dc0)?;
+    game.ptr(hero + 0x1df0)?;
     let entity = game.ptr(hero + 8)?;
     let cc = game.ptr(hero + 0x2f8)?;
     if !game.typed(entity, ENTITY) || !game.typed(cc, CHARACTER) || game.ptr(cc + 8) != Some(entity)
@@ -233,21 +236,36 @@ pub(super) struct Reader {
     local: Option<u64>,
     group: Option<u64>,
     ranges: Vec<Region>,
-    counts: [u32; 6],
     retry: u8,
 }
 
 impl Reader {
-    pub fn enrich(&self, game: &impl Image, row: &mut crate::coach::Row) {
-        if let Some(scene) = &self.scene {
-            scene.read(game, row);
+    pub fn enrich(&mut self, game: &impl Image, row: &mut crate::coach::Row) {
+        if let Some(scene) = &self.scene
+            && !scene.read(game, row)
+        {
+            self.scene = None;
+            self.retry = 4;
+        }
+        if let Some(hero) = self.local {
+            stats::observe(game, hero, row);
+            if row.get("skill_menu") == Some(&1.into())
+                && row.get("item_menu") == Some(&0.into())
+                && row.get("level") == Some(&1.into())
+                && row.get("talent_count") == Some(&0.into())
+                && let Some(roster) = loadout::roster(game, hero)
+            {
+                row.insert("selection_screen".into(), "SelectionMenu".into());
+                row.insert("selection_flow".into(), "talent".into());
+                row.insert("hero_controllers".into(), roster.into());
+            }
         }
     }
 
     pub fn poll(&mut self, game: &impl Image) -> Option<Hero> {
         let current = if let (Some(hero), Some(group)) = (self.local, self.group) {
             if let Some(result) = sample(game, hero, group) {
-                if self.scene.is_some() || self.ranges.is_empty() {
+                if self.scene.is_some() {
                     return Some(result);
                 }
                 Some(result)
@@ -260,10 +278,9 @@ impl Reader {
         };
         if self.retry > 0 {
             self.retry -= 1;
-            return None;
+            return current;
         }
         if self.ranges.is_empty() {
-            self.counts = [0; 6];
             self.ranges = game.regions();
             self.ranges.reverse();
         }
@@ -274,16 +291,12 @@ impl Reader {
         let scene_needle = (game.base() + scene::CLASS).to_le_bytes();
         let scene_find = memchr::memmem::Finder::new(&scene_needle);
         let mut block = vec![0; 256 * 1024];
-        let mut budget: usize = 32 << 20;
-        while budget > 0 {
+        let mut budget: usize = 96 << 20;
+        let start_poll = std::time::Instant::now();
+        while budget > 0 && start_poll.elapsed() < std::time::Duration::from_millis(32) {
             let Some(range) = self.ranges.last_mut() else {
-                if std::env::var_os("RW_BUDDY_DIAGNOSTICS").is_some() {
-                    eprintln!(
-                        "Bridge: hero/local/owner/health/group/progress {:?}",
-                        self.counts
-                    );
-                }
                 if current.is_some() {
+                    self.retry = 40;
                     return current;
                 }
                 self.local = None;
@@ -302,7 +315,9 @@ impl Reader {
                 continue;
             }
             for offset in scene_find.find_iter(&block[..n]) {
-                if let Some(scene) = scene::Scene::find(game, start + offset as u64) {
+                if let Some(scene) = scene::Scene::find(game, start + offset as u64)
+                    && scene.read(game, &mut crate::coach::Row::new())
+                {
                     self.scene = Some(scene);
                     if current.is_some() {
                         self.ranges.clear();
@@ -315,10 +330,8 @@ impl Reader {
             }
             for offset in xp_find.find_iter(&block[..n]) {
                 let addr = start + offset as u64;
-                self.counts[4] += 1;
                 if progress(game, addr).is_some() {
                     self.group = Some(addr);
-                    self.counts[5] += 1;
                 }
             }
             for offset in find.find_iter(&block[..n]) {
@@ -326,22 +339,10 @@ impl Reader {
                 if offset % 8 != 0 {
                     continue;
                 }
-                self.counts[0] += 1;
-                if game.bytes::<1>(addr + 0x1dc8) == Some([1]) {
-                    self.counts[1] += 1;
-                }
-                if let Some(entity) = owner(game, addr) {
+                // Character selection also creates a local hero with valid HP.
+                // Only a playable hero owns a live run score and HUD mirror.
+                if owner(game, addr).is_some() && score(game, addr).is_some() {
                     self.local = Some(addr);
-                    self.counts[2] += 1;
-                    if game
-                        .ptr(addr + 0x2f8)
-                        .and_then(|cc| game.ptr(cc + 0x78))
-                        .is_some_and(|hp| {
-                            game.typed(hp, HIT_POINT) && game.ptr(hp + 8) == Some(entity)
-                        })
-                    {
-                        self.counts[3] += 1;
-                    }
                 }
             }
             if let (Some(hero), Some(group)) = (self.local, self.group)
