@@ -1,6 +1,6 @@
 //! Click-through, non-activating window over the selected game's client area.
 use super::{Renderer, damage::EndScreen, surface_pixels};
-use crate::{LiveProfile, Result, Snapshot, library};
+use crate::{Result, Snapshot, bridge};
 use image::RgbaImage;
 use std::{
     ffi::OsString,
@@ -177,9 +177,13 @@ impl Window {
     }
 }
 
-fn display(game: HWND, state: &Path, mut renderer: Renderer, stop: &AtomicBool) -> Result<()> {
+fn display(
+    game: HWND,
+    read: &mut dyn FnMut() -> Snapshot,
+    mut renderer: Renderer,
+    stop: &AtomicBool,
+) -> Result<()> {
     let hud = Window::new()?;
-    let mut profile = LiveProfile::default();
     let mut results = EndScreen::default();
     let mut previous = None;
     let mut last_status = None;
@@ -200,7 +204,7 @@ fn display(game: HWND, state: &Path, mut renderer: Renderer, stop: &AtomicBool) 
                 && rect.right >= 500
                 && rect.bottom >= 300
         };
-        let snapshot = profile.sample(state).unwrap_or(Snapshot::Invalid);
+        let snapshot = read();
         collector_seen |= matches!(snapshot, Snapshot::Fresh(_) | Snapshot::Inactive);
         let status = match &snapshot {
             Snapshot::Fresh(_) => "active",
@@ -259,18 +263,22 @@ pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Resu
         thread::sleep(Duration::from_millis(500));
     };
     eprintln!("Found Ravenswatch, waiting for {}", state.display());
-    let renderer = Renderer::new(1920, font)?.with_game(Some(game));
     let stop = AtomicBool::new(false);
-    thread::scope(|s| {
-        if record {
-            s.spawn(|| {
-                if let Err(e) = library::capture_until(state, &stop) {
-                    eprintln!("Recording failed: {e}");
-                }
-            });
+    bridge::session(state, record, &stop, |read| {
+        let mut render = || {
+            let renderer = Renderer::new(1920, font)?.with_game(Some(game));
+            display(window, read, renderer, &stop)
+        };
+        let result = render();
+        if let Err(error) = &result
+            && record
+            && unsafe { IsWindow(window) } != 0
+        {
+            eprintln!("HUD unavailable, continuing recording: {error}");
+            while unsafe { IsWindow(window) } != 0 {
+                thread::sleep(Duration::from_millis(250));
+            }
         }
-        let result = display(window, state, renderer, &stop);
-        stop.store(true, Ordering::Relaxed);
         result
     })
 }
