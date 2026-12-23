@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **CLI** — Try `play` from a source build to record and display the HUD without RSMM on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental. Add `--backup` to opt into solo checkpoint backups.
+- **Desktop + In-game** — The independent Bridge reads your hero, talents, item stacks, modifiers, stats and damage from the running game. Local and SSH viewers can load icons from an unmodified game installation. Randomized choices, full co-op data and victory detection still use the existing integration.
+
 ### Changed
 
 - **Desktop + In-game** — Buddy Bridge feeds the overlay and recorder from one live snapshot. Recording continues if the HUD cannot open. On SteamOS the play wrapper waits for the recording to finish when the game closes.

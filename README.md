@@ -4,9 +4,22 @@ An unofficial in-game overlay and desktop run viewer for Ravenswatch. Get sugges
 
 ## Playing and watching
 
-Launch Ravenswatch with the installed SteamOS launch option or the Windows **Ravenswatch with Buddy** shortcut. The Rust Buddy Bridge runs alongside the game, feeds the HUD and archives runs independently of the desktop window. The game still needs the RSMM loader and Buddy collector. The viewer can stay closed, including on Steam Deck.
+Launch Ravenswatch with the installed SteamOS launch option or the Windows **Ravenswatch with Buddy** shortcut. The Rust Buddy Bridge runs alongside the game, feeds the HUD and archives runs independently of the desktop window. The 0.3.0 installers use the RSMM loader and Buddy collector. The viewer can stay closed, including on Steam Deck.
 
 To follow a Deck run from a Mac, add the Deck as a device in Desktop Buddy using its SSH host name. Keep the Deck reachable with SSH enabled. Select the device and open the newest run. Closing the viewer or losing the connection leaves the recorder running on the Deck.
+
+## Try the independent Bridge from source
+
+The experimental `play` command runs the HUD and recorder in the same Rust process. It needs no RSMM install, loader, Lua scripts, extra service or telemetry permissions for mods. The existing installers and launchers still use the 0.3.0 integration. Use only one launcher at a time.
+
+Build with `cargo build --release --locked --features desktop`. Use a clean game installation matching Ravenswatch **1.06.02.03.27532**. Bridge checks the executable hash and records only supported builds. It reads gameplay state from the selected game and watches its level log. It never writes to the game process. If access is denied, keep your normal system permissions and check the log.
+
+- **SteamOS / Linux** — Put `"/absolute/path/to/ravenswatch-buddy" play -- %command%` in the game's Steam launch options. Bridge uses the game in the launch command, including an installation on removable storage. To specify a folder, add `--game "/path/to/Ravenswatch"` before `--`. Add `--headless` for recording alone. Removing the launch option disables the integration.
+- **Windows x64** — From a source build, run `ravenswatch-buddy.exe play --game "D:\SteamLibrary\steamapps\common\Ravenswatch"` before starting the game in Steam. Bridge waits up to two minutes for its window. Windows gameplay testing is pending.
+- **Backups** — Optional. Pass `--backup` after `play` to archive matching solo Save & Quit checkpoints. Test restoration on a disposable profile first. Live checkpoint validation is pending.
+- **Mac** — Use the normal desktop viewer and the gaming device’s SSH library. The gaming device records independently.
+
+This preview reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. Opening advice uses the fixed starting pool. Randomized offers, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded. Use the existing integration if you need the full set of suggestions.
 
 ## Install on SteamOS
 
