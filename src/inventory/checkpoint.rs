@@ -210,6 +210,22 @@ impl Checkpoint {
             && self.matches_shards(row.get("shards"))
     }
 
+    #[cfg(any(target_os = "linux", windows, test))]
+    pub(crate) fn native_opening(&self, row: &Row) -> bool {
+        row.get("bridge_provider").is_some_and(|v| v == "native")
+            && row.get("game_session_size") == Some(&1.into())
+            && row.get("hero_count") == Some(&1.into())
+            && !crate::coach::party(row)
+            && row
+                .get("hero_name")
+                .and_then(Value::as_str)
+                .is_some_and(|v| hero_key(v) == self.hero)
+            && row.get("chapter").and_then(Value::as_u64) == Some(self.chapter.into())
+            && row.get("level").and_then(Value::as_u64) == Some(self.level.into())
+            && self.matches_shards(row.get("shards"))
+            && row.get("item_stacks") == Some(&self.items)
+    }
+
     pub fn mark_resume(&self, row: &mut Row) {
         row.insert("grant_history".into(), "resumed".into());
         row.insert("resume_chapter".into(), self.chapter.into());
@@ -757,5 +773,28 @@ pub(crate) mod tests {
             .unwrap();
         b[index..index + 16].copy_from_slice(&0xc8de1682dbc70349b45df89f77073dd5u128.to_be_bytes());
         assert!(Checkpoint::parse(&b).is_none());
+    }
+}
+
+#[test]
+fn native_resume_requires_a_matching_local_build() {
+    let cp = Checkpoint::parse(&tests::chapter_profile(500., 1, 5)).unwrap();
+    let mut row = cp.summary();
+    row.insert("bridge_provider".into(), "native".into());
+    row.insert("game_session_size".into(), 1.into());
+    row.insert("hero_count".into(), 1.into());
+    assert!(cp.native_opening(&row));
+    for (key, value) in [
+        ("hero_name", json!("Scarlet")),
+        ("chapter", json!(0)),
+        ("shards", json!(499)),
+        ("level", json!(4)),
+        ("game_session_size", json!(2)),
+        ("hero_count", json!(2)),
+        ("item_stacks", json!({})),
+    ] {
+        let mut other = row.clone();
+        other.insert(key.into(), value);
+        assert!(!cp.native_opening(&other), "{key}");
     }
 }

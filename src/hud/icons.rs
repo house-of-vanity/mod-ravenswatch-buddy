@@ -38,10 +38,29 @@ fn style(path: &str) -> Option<Round> {
     }
 }
 
+// Lookup paths only. The pixels always come from the player’s installation.
+pub(crate) fn stock_paths() -> HashMap<String, String> {
+    let names: HashMap<String, String> =
+        serde_json::from_str(include_str!("../../data/texture_paths.json"))
+            .expect("embedded texture paths");
+    names
+        .into_iter()
+        .map(|(path, stem)| (path, format!("Ui/{stem}.png.Texture.dxt")))
+        .collect()
+}
+
 impl Icons {
     pub fn load(game: &Path) -> Result<Self> {
-        let map: HashMap<String, String> =
-            serde_json::from_reader(std::fs::File::open(game.join("asset_map.json"))?)?;
+        let map: HashMap<String, String> = match std::fs::File::open(game.join("asset_map.json")) {
+            Ok(f) => serde_json::from_reader(f)?,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && game.join("Ravenswatch.exe").is_file() =>
+            {
+                stock_paths()
+            }
+            Err(e) => return Err(e.into()),
+        };
         let root = game.join("DarkTalesResources/_Cooking");
         let files: HashMap<_, _> = map
             .into_iter()
@@ -439,5 +458,21 @@ mod tests {
             data[153] = 1;
             assert!(decode(&data).is_none());
         }
+    }
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn stock_game_can_supply_every_catalog_texture() {
+    let paths = stock_paths();
+    for path in paths.keys() {
+        assert!(crate::paths::artwork::safe(path));
+    }
+    let names: std::collections::HashSet<_> = paths.into_values().collect();
+    for name in catalog().values() {
+        assert!(
+            names.contains(&format!("Ui/{name}.png.Texture.dxt")),
+            "missing {name}"
+        );
     }
 }

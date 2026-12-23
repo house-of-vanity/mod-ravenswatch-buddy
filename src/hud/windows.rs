@@ -23,7 +23,7 @@ use windows_sys::{
 };
 
 // Titles can include a build or mod suffix. Require the selected executable.
-fn find_game(exe: &Path) -> Option<HWND> {
+pub(crate) fn find_game(exe: &Path) -> Option<HWND> {
     let mut window = null_mut();
     loop {
         window = unsafe { FindWindowExW(null_mut(), window, null(), null()) };
@@ -208,11 +208,11 @@ fn display(
         collector_seen |= matches!(snapshot, Snapshot::Fresh(_) | Snapshot::Inactive);
         let status = match &snapshot {
             Snapshot::Fresh(_) => "active",
-            Snapshot::Missing => "waiting for the RSMM collector",
+            Snapshot::Missing => "waiting for the game collector",
             Snapshot::Inactive => "no active run",
-            Snapshot::Stale => "stale RSMM state",
+            Snapshot::Stale => "stale game state",
             Snapshot::Future => "future timestamp",
-            Snapshot::Invalid => "invalid or unreadable RSMM state",
+            Snapshot::Invalid => "invalid or unreadable game state",
         };
         if last_status != Some(status) {
             eprintln!("HUD {status}");
@@ -244,12 +244,33 @@ fn display(
         thread::sleep(Duration::from_millis(200));
     }
     if !collector_seen {
-        return Err("No live Buddy data arrived. Apply the active RSMM profile and restart Ravenswatch with Buddy.".into());
+        return Err("No live Buddy data arrived. Check the selected game folder and start Buddy before Ravenswatch.".into());
     }
     Ok(())
 }
 
 pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Result<()> {
+    run_with(game, state, font, record, None)
+}
+
+pub(crate) fn independent(game: &Path, backup: bool) -> Result<()> {
+    let source = bridge::LiveProfile::independent(game, backup)?;
+    run_with(
+        game,
+        &game.join("_Logs/Buddy/native"),
+        None,
+        true,
+        Some(source),
+    )
+}
+
+fn run_with(
+    game: &Path,
+    state: &Path,
+    font: Option<&Path>,
+    record: bool,
+    source: Option<bridge::LiveProfile>,
+) -> Result<()> {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let exe = game.join("Ravenswatch.exe").canonicalize()?;
     let start = Instant::now();
@@ -262,9 +283,9 @@ pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Resu
         }
         thread::sleep(Duration::from_millis(500));
     };
-    eprintln!("Found Ravenswatch, waiting for {}", state.display());
+    eprintln!("Found Ravenswatch, waiting for game data");
     let stop = AtomicBool::new(false);
-    bridge::session(state, record, &stop, |read| {
+    let show = |read: &mut dyn FnMut() -> Snapshot| {
         let mut render = || {
             let renderer = Renderer::new(1920, font)?.with_game(Some(game));
             display(window, read, renderer, &stop)
@@ -280,7 +301,12 @@ pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Resu
             }
         }
         result
-    })
+    };
+    if let Some(source) = source {
+        bridge::with_profile(state, record, &stop, source, show)
+    } else {
+        bridge::session(state, record, &stop, show)
+    }
 }
 
 #[cfg(test)]

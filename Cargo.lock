@@ -2054,6 +2054,7 @@ dependencies = [
  "fontdue",
  "image",
  "libloading",
+ "memchr",
  "objc2-foundation 0.3.2",
  "objc2-game-controller",
  "rustix 1.1.6",

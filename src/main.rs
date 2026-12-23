@@ -69,6 +69,29 @@ struct DesktopArgs {
 enum Command {
     /// Print resolved per-user storage directories without modifying them.
     Paths,
+    /// Experimental independent recorder. Pass the original Steam command after --.
+    #[cfg(target_os = "linux")]
+    Play {
+        /// Defaults to the game in the Steam invocation or its install directory.
+        #[arg(long)]
+        game: Option<PathBuf>,
+        #[arg(long)]
+        headless: bool,
+        /// Archive matching solo checkpoints after Save & Quit.
+        #[arg(long)]
+        backup: bool,
+        #[arg(last = true, required = true)]
+        command: Vec<std::ffi::OsString>,
+    },
+    /// Start before launching Ravenswatch in Steam. Wait for the selected game.
+    #[cfg(windows)]
+    Play {
+        #[arg(long)]
+        game: PathBuf,
+        /// Archive matching solo checkpoints after Save & Quit.
+        #[arg(long)]
+        backup: bool,
+    },
     /// Record every run in the current game session.
     Capture {
         #[arg(long)]
@@ -356,7 +379,7 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     #[cfg(all(feature = "desktop", windows))]
-    if paths::portable()? {
+    if paths::portable()? && !std::env::args_os().nth(1).is_some_and(|s| s == "play") {
         let args = DesktopArgs::parse();
         paths::current()?.prepare()?;
         std::fs::create_dir_all(library::root()?.join("recordings"))?;
@@ -367,6 +390,15 @@ fn run() -> Result<()> {
         return desktop::open(None, false);
     }
     match Cli::parse().command {
+        #[cfg(target_os = "linux")]
+        Command::Play {
+            game,
+            headless,
+            backup,
+            command,
+        } => std::process::exit(bridge::play(game.as_deref(), command, headless, backup)?),
+        #[cfg(windows)]
+        Command::Play { game, backup } => hud::windows::independent(&game, backup)?,
         Command::Paths => println!("{}", serde_json::to_string(paths::current()?)?),
         Command::Capture { state } => library::capture(&state_path(state)?)?,
         #[cfg(feature = "desktop")]

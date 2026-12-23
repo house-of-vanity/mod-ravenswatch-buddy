@@ -1,0 +1,179 @@
+//! Typed, read-only view of the current level's scene values.
+use super::{Image, valid};
+use crate::coach::Row;
+use std::collections::BTreeMap;
+
+pub(super) const CLASS: u64 = 0xf79e00;
+const SETTINGS: u64 = 0xf128d0;
+const FIELDS: &[(u32, &str, u32)] = &[
+    (0x181d17fd, "chapter", 3),
+    (0x18700873, "game_difficulty", 3),
+    (0x1599ae4c, "hero_count", 4),
+    (0x186c0ec3, "game_session_size", 4),
+    (0x1a124d8d, "deathdoor_hero_count", 4),
+    (0x1633db76, "revives", 99),
+    (0x1e408ac5, "paused", 1),
+    (0x162b18c8, "skill_menu", 1),
+    (0x1b4aab3e, "item_menu", 1),
+    (0xd53e08e5, "shop", 1),
+    (0x18ab42db, "defeat_sequence", 1),
+    (0x18ab42d9, "victory_sequence", 1),
+];
+const MODIFIERS: &[(u32, &str, f32)] = &[
+    (0x2bc7662e, "DashLowCooldown", 1.),
+    (0xb7d68cb3, "DreamShardsAtStart", 1.),
+    (0x1a77e2e4, "MoreExperience", 0.5),
+    (0xcd8ac2af, "MoreStartingHp", 1.),
+    (0x1a7945fc, "NoBossTimer", 1.),
+    (0x634a1d8f, "OneLegendaryMOAtStart", 1.),
+    (0x3eaa8a31, "OneMoreAbilityCharge", 1.),
+    (0x0c1d13d8, "OneFreeReroll", 1.),
+    (0x1a8b53b4, "DayOnly", 1.),
+    (0x1a8b53bc, "NightOnly", 1.),
+    (0x1a8a3688, "OneChapter", 1.),
+    (0x794deeab, "EnemiesHealAtDeath", 1.),
+    (0x187310ec, "HigherPrices", 2.),
+    (0x672dce50, "LessChoices", 1.),
+    (0x70e7a97a, "NoFountains", 1.),
+    (0x2d53c153, "AllEnemiesTainted", 1.),
+    (0xa789edfc, "LessHealing", 1.),
+    (0xd99e7da9, "LoseHpWhenNotInCombat", 1.),
+    (0x1a793d1a, "NoFeathers", 1.),
+    (0x99f27eac, "NoMinimap", 1.),
+    (0x1a77d42d, "OneLessDayNightCycle", 2.),
+    (0x11496661, "StrongerLowLifeEnemies", 1.),
+];
+
+#[derive(Default)]
+pub(super) struct Scene {
+    object: u64,
+    slots: u64,
+    entries: BTreeMap<u32, (u64, u64)>,
+}
+
+fn value(g: &impl Image, entry: u64, key: u32) -> Option<f32> {
+    if g.word(entry) != Some(key) || !g.typed(g.ptr(entry + 8)?, SETTINGS) {
+        return None;
+    }
+    let tag = u64::from_le_bytes(g.bytes(entry + 0x40)?);
+    let data = match tag {
+        4 => entry + 0x48,
+        n if valid(n & !1) => n & !1,
+        _ => return None,
+    };
+    match g.bytes::<1>(entry + 0x50)?[0] {
+        0 => g.float(data),
+        1 => Some(g.word(data)? as i32 as f32),
+        2 => match g.bytes::<1>(data)?[0] {
+            n @ 0..=1 => Some(n.into()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl Scene {
+    pub fn find(g: &impl Image, object: u64) -> Option<Self> {
+        if !g.typed(object, CLASS) {
+            return None;
+        }
+        let mask = u64::from_le_bytes(g.bytes(object + 0xb0)?);
+        if !(31..=4095).contains(&mask) || !(mask + 1).is_power_of_two() {
+            return None;
+        }
+        let slots = g.ptr(object + 0xa0)?;
+        let flags = g.ptr(object + 0x98)?;
+        let mut entries = BTreeMap::new();
+        for i in 0..mask {
+            if g.bytes::<1>(flags + i)?[0] >= 128 {
+                continue;
+            }
+            let Some(entry) = g.ptr(slots + i * 8) else {
+                continue;
+            };
+            let Some(key) = g.word(entry) else { continue };
+            if (FIELDS.iter().any(|f| f.0 == key)
+                || MODIFIERS.iter().any(|f| f.0 == key)
+                || matches!(
+                    key,
+                    0x189e4b06 | 0x189512bc | 0x18ab6b3b | 0x181d17fe | 0x181d17ff
+                ))
+                && entries.insert(key, (slots + i * 8, entry)).is_some()
+            {
+                return None;
+            }
+        }
+        let scene = Self {
+            object,
+            slots,
+            entries,
+        };
+        if std::env::var_os("RW_BUDDY_DIAGNOSTICS").is_some() {
+            eprintln!(
+                "Bridge: scene {}/{} recognized values",
+                scene
+                    .entries
+                    .iter()
+                    .filter(|(k, p)| value(g, p.1, **k).is_some())
+                    .count(),
+                scene.entries.len()
+            );
+        }
+        (scene.entries.contains_key(&0x181d17fd) && scene.entries.contains_key(&0x189e4b06))
+            .then_some(scene)
+    }
+    pub fn read(&self, g: &impl Image, row: &mut Row) -> bool {
+        if !g.typed(self.object, CLASS) || g.ptr(self.object + 0xa0) != Some(self.slots) {
+            return false;
+        }
+        let read = |k| {
+            let &(slot, entry) = self.entries.get(&k)?;
+            if g.ptr(slot) != Some(entry) {
+                return None;
+            }
+            value(g, entry, k)
+        };
+        if read(0x181d17fe) == Some(1.) || read(0x181d17ff) == Some(1.) {
+            return false;
+        }
+        let Some(chapter) = read(0x181d17fd) else {
+            return false;
+        };
+        if chapter.fract() != 0.
+            || !(0.0..=3.0).contains(&chapter)
+            || row
+                .get("chapter")
+                .is_some_and(|c| c.as_f64() != Some(chapter as f64))
+        {
+            return false;
+        }
+        for &(k, name, limit) in FIELDS {
+            if let Some(n) = read(k)
+                && (0.0..=limit as f32).contains(&n)
+                && n.fract() == 0.
+            {
+                row.insert(name.into(), (n as u32).into());
+            }
+        }
+        if let Some(t) = read(0x189e4b06)
+            && (0.0..=86400.).contains(&t)
+        {
+            row.insert("play_ms".into(), ((t * 1000.).round() as u64).into());
+        }
+        let active = MODIFIERS
+            .iter()
+            .filter_map(|&(key, name, n)| (read(key) == Some(n)).then_some(name))
+            .collect::<Vec<_>>();
+        if !active.is_empty() {
+            row.insert("run_modifiers".into(), active.join("|").into());
+        }
+        if read(0x189512bc) == Some(1.)
+            && !active.contains(&"NoBossTimer")
+            && let Some(n) = read(0x18ab6b3b)
+            && (0.0..=86400.).contains(&n)
+        {
+            row.insert("chapter_seconds".into(), n.into());
+        }
+        true
+    }
+}

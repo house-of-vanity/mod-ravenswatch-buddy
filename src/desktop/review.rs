@@ -453,6 +453,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "transformed_hero"
                 | "hero_unresolved"
                 | "hero_binding_lost"
+                | "bridge_provider"
                 | "combat_run"
                 | "recording_parent"
                 | "recording_resume"
@@ -1903,6 +1904,35 @@ mod tests {
             (5000, json!({"paused":0})),
         ]);
         assert_eq!(run.end(), 5000);
+    }
+
+    #[test]
+    fn independent_clock_excludes_safe_zone_menus_and_map_loading() {
+        let run = timed(&[
+            (0, json!({"bridge_provider":"native","play_ms":0})),
+            (
+                11000,
+                json!({"bridge_provider":"native","play_ms":0,"shards":400}),
+            ),
+            (
+                89000,
+                json!({"bridge_provider":"native","play_ms":0,"shards":250}),
+            ),
+        ]);
+        assert_eq!((run.end(), run.timing), (2, Timing::Game));
+        let run = timed(&[
+            (0, json!({"bridge_provider":"native","play_ms":0})),
+            (10000, json!({"bridge_provider":"native","play_ms":8500})),
+            (
+                40000,
+                json!({"bridge_provider":"native","play_ms":0,"chapter":1}),
+            ),
+            (
+                45000,
+                json!({"bridge_provider":"native","play_ms":3500,"chapter":1}),
+            ),
+        ]);
+        assert_eq!((run.end(), run.timing), (12001, Timing::Game));
     }
 
     #[test]

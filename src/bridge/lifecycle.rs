@@ -1,0 +1,324 @@
+//! Consume only gameplay lifecycle records. Never persist raw platform logs.
+use std::{
+    fs::{self, File},
+    io::{self, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Signal {
+    Lobby,
+    Load(Option<u8>),
+    Enter,
+    Leave,
+    Exit,
+    Seed(u32),
+}
+
+fn parse(line: &[u8]) -> Option<Signal> {
+    let line = std::str::from_utf8(line).ok()?.trim_end();
+    let (time, msg) = line.split_once(" INFO     | ")?;
+    if time.len() != 8
+        || !time
+            .split('-')
+            .all(|v| v.len() == 2 && v.parse::<u8>().is_ok())
+    {
+        return None;
+    }
+    Some(match msg {
+        "LevelGs::StateLoadingResource - Loading level Baba_Yaga_Map_Update3.level.ot" => {
+            Signal::Load(Some(3))
+        }
+        "LevelGs::StateInGame" => Signal::Enter,
+        "LevelGs::_Unload" | "LevelGs::StateSpawnUiTransition" => Signal::Leave,
+        "LevelGs::StateSpawnUiOut" => Signal::Exit,
+        s if s.starts_with("Lobby | Host: ")
+            && (s.ends_with("| Enter | StateHeroSelection")
+                || s.ends_with("| Enter | StateInGame | In Game")) =>
+        {
+            Signal::Lobby
+        }
+        s if s.starts_with("Seed : ") => Signal::Seed(s[7..].parse().ok()?),
+        s => {
+            let name = s
+                .strip_prefix("LevelGs::StateLoadingResource - Loading level Map_")?
+                .strip_suffix(".level.ot")?;
+            Signal::Load(match name.split("_LiveOps").next()? {
+                "Dark_Hills" => Some(0),
+                "Storm_Island" => Some(1),
+                "Avalon" => Some(2),
+                _ => None,
+            })
+        }
+    })
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Phase {
+    pub run: u64,
+    pub chapter: Option<u8>,
+    pub seed: Option<u32>,
+    pub playing: bool,
+    pub exited: bool,
+    pub opening: bool,
+    pub generation: u64,
+    loading: bool,
+    new_run: bool,
+    lobby: bool,
+}
+
+impl Phase {
+    pub fn in_lobby(&self) -> bool {
+        self.lobby
+    }
+    fn apply(&mut self, signal: Signal) {
+        match signal {
+            Signal::Lobby => {
+                self.lobby = true;
+                self.playing = false;
+                self.loading = false;
+                self.new_run = true;
+            }
+            Signal::Load(chapter) => {
+                self.lobby = false;
+                self.exited = false;
+                self.opening = self.run == 0
+                    || self.new_run
+                    || matches!((self.chapter, chapter), (Some(old), Some(new)) if new <= old);
+                if self.opening {
+                    self.run += 1;
+                }
+                self.generation += 1;
+                self.new_run = false;
+                self.loading = true;
+                self.playing = false;
+                self.chapter = chapter;
+                self.seed = None;
+            }
+            Signal::Enter if self.loading => {
+                self.playing = true;
+                self.loading = false;
+            }
+            Signal::Exit => {
+                self.exited = true;
+                self.new_run = true;
+                self.playing = false;
+                self.loading = false;
+            }
+            Signal::Leave => {
+                self.playing = false;
+                self.loading = false;
+            }
+            Signal::Seed(seed) if self.playing => self.seed = Some(seed),
+            _ => {}
+        }
+    }
+}
+
+// An exit also occurs after Save & Quit. Require uninterrupted solo death
+// with an advancing game clock and no possible feather revival before exit.
+#[derive(Default)]
+pub(super) struct Ending {
+    zero: Option<(u64, u64)>,
+    party: bool,
+}
+impl Ending {
+    pub fn observe(&mut self, row: &crate::coach::Row) {
+        self.party |= crate::coach::party(row);
+        let n = |key: &str| row.get(key).and_then(|v| v.as_u64());
+        let Some(now) = n("play_ms").filter(|_| {
+            !self.party
+                && n("hero_count") == Some(1)
+                && n("game_session_size") == Some(1)
+                && n("revives") == Some(0)
+                && n("victory_sequence") == Some(0)
+                && row.get("hp").and_then(|v| v.as_f64()) == Some(0.)
+        }) else {
+            self.zero = None;
+            return;
+        };
+        let since = self
+            .zero
+            .filter(|&(_, last)| now >= last && now - last <= 1000)
+            .map_or(now, |(start, _)| start);
+        self.zero = Some((since, now));
+    }
+    pub fn defeat(&self) -> bool {
+        self.zero.is_some_and(|(start, end)| end - start >= 3000)
+    }
+}
+
+pub(super) struct Journal {
+    dir: PathBuf,
+    since: SystemTime,
+    path: Option<PathBuf>,
+    offset: u64,
+    pending: Vec<u8>,
+    pub phase: Phase,
+}
+
+impl Journal {
+    pub fn new(game: &Path, since: SystemTime) -> Self {
+        Self {
+            dir: game.join("_Logs"),
+            since,
+            path: None,
+            offset: 0,
+            pending: Vec::new(),
+            phase: Phase::default(),
+        }
+    }
+
+    fn ingest(&mut self, data: &[u8]) {
+        for chunk in data.split_inclusive(|&c| c == b'\n') {
+            if self.pending.len() < 512 {
+                self.pending
+                    .extend_from_slice(&chunk[..chunk.len().min(512 - self.pending.len())]);
+            }
+            if chunk.ends_with(b"\n") {
+                if self.pending.len() < 512
+                    && let Some(s) = parse(&self.pending)
+                {
+                    self.phase.apply(s);
+                }
+                self.pending.clear();
+            }
+        }
+    }
+
+    pub fn poll(&mut self) -> io::Result<()> {
+        if self.path.is_none() {
+            self.path = fs::read_dir(&self.dir)?
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name();
+                    let name = name.to_str()?;
+                    if !name.starts_with("logs_")
+                        || !name.ends_with(".txt")
+                        || !e.file_type().ok()?.is_file()
+                    {
+                        return None;
+                    }
+                    let modified = e.metadata().ok()?.modified().ok()?;
+                    (modified >= self.since).then_some((modified, e.path()))
+                })
+                .max()
+                .map(|(_, p)| p);
+        }
+        let Some(path) = self.path.as_ref() else {
+            return Ok(());
+        };
+        let mut file = File::open(path)?;
+        if file.metadata()?.len() < self.offset {
+            self.offset = 0;
+            self.pending.clear();
+            self.phase.apply(Signal::Lobby);
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut block = [0; 8192];
+        for _ in 0..64 {
+            let n = file.read(&mut block)?;
+            if n == 0 {
+                break;
+            }
+            self.ingest(&block[..n]);
+            self.offset += n as u64;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn follows_partial_lines_handoff_and_restarts_without_replaying_old_logs() {
+        let home = crate::library::tests::Temp::new();
+        let logs = home.0.join("_Logs");
+        fs::create_dir(&logs).unwrap();
+        let mut f = File::create(logs.join("logs_1.txt")).unwrap();
+        let mut reader = Journal::new(&home.0, SystemTime::UNIX_EPOCH);
+        for (area, run, chapter) in [
+            ("Dark_Hills", 1, Some(0)),
+            ("Storm_Island", 1, Some(1)),
+            ("Avalon", 1, Some(2)),
+            ("Dark_Hills", 2, Some(0)),
+            ("Unknown", 2, None),
+        ] {
+            writeln!(f,"00-00-05 INFO     | LevelGs::StateLoadingResource - Loading level Map_{area}_LiveOps_Update5.level.ot").unwrap();
+            write!(f, "00-00-06 INFO     | LevelGs::StateIn").unwrap();
+            reader.poll().unwrap();
+            assert!(!reader.phase.playing);
+            write!(f, "Game\r\n00-00-06 INFO     | Seed : 42\r\n").unwrap();
+            reader.poll().unwrap();
+            reader.poll().unwrap();
+            assert!(reader.phase.playing);
+            assert_eq!(
+                (reader.phase.chapter, reader.phase.run, reader.phase.seed),
+                (chapter, run, Some(42))
+            );
+            writeln!(f, "00-00-08 INFO     | LevelGs::_Unload").unwrap();
+            reader.poll().unwrap();
+            assert!(!reader.phase.playing);
+        }
+        let mut future = Journal::new(
+            &home.0,
+            SystemTime::now() + std::time::Duration::from_secs(60),
+        );
+        future.poll().unwrap();
+        assert_eq!(future.phase.generation, 0);
+    }
+    #[test]
+    fn ignores_chat_and_overlong_lines() {
+        let mut j = Journal::new(Path::new("."), SystemTime::UNIX_EPOCH);
+        j.ingest(&[b'x'; 5000]);
+        j.ingest(b"00-00-06 INFO     | LevelGs::_Unload\n00-00-08 INFO     | EOS: LevelGs::StateInGame\n");
+        assert_eq!(j.phase.generation, 0);
+        assert!(j.pending.is_empty());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exit_and_direct_transition_have_different_boundaries() {
+    let mut phase = Phase::default();
+    phase.apply(Signal::Load(Some(0)));
+    phase.apply(Signal::Enter);
+    phase.apply(Signal::Leave);
+    phase.apply(Signal::Load(Some(1)));
+    assert_eq!(phase.run, 1);
+    assert!(!phase.opening && !phase.exited);
+    phase.apply(Signal::Enter);
+    phase.apply(Signal::Exit);
+    phase.apply(Signal::Leave);
+    assert!(phase.exited && !phase.playing && !phase.in_lobby());
+    phase.apply(Signal::Lobby);
+    assert!(phase.in_lobby());
+    phase.apply(Signal::Load(Some(2)));
+    assert_eq!(phase.run, 2);
+    assert!(phase.opening && !phase.exited);
+}
+
+#[test]
+fn solo_exit_needs_sustained_zero_health_without_revives() {
+    use serde_json::json;
+    for (field, value, expected) in [
+        ("hp", 0, true),
+        ("revives", 1, false),
+        ("hp", 1, false),
+        ("victory_sequence", 1, false),
+        ("game_session_size", 2, false),
+    ] {
+        let mut ending = Ending::default();
+        for ms in (0..=3500).step_by(250) {
+            let mut row = json!({"hero_count":1,"game_session_size":1,"play_ms":ms,"hp":0,"revives":0,"victory_sequence":0});
+            if ms == 1500 {
+                row[field] = json!(value);
+            }
+            ending.observe(row.as_object().unwrap());
+        }
+        assert_eq!(ending.defeat(), expected, "{field}={value}");
+    }
+}

@@ -256,12 +256,13 @@ pub fn capture(state: &Path) -> Result<()> {
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
-    capture_until(state, &stop, |_| {})
+    capture_until(state, &stop, LiveProfile::default(), |_| {})
 }
 
 pub fn capture_until(
     state: &Path,
     stop: &AtomicBool,
+    mut profile: LiveProfile,
     mut publish: impl FnMut(&Snapshot),
 ) -> Result<()> {
     crate::paths::current()?.prepare()?;
@@ -270,7 +271,6 @@ pub fn capture_until(
     let lock = File::create(root.join("capture.lock"))?;
     lock.try_lock().map_err(|_| "Another recorder is active")?;
     eprintln!("Automatic run recording ready");
-    let mut profile = LiveProfile::default();
     let mut active: Option<Session> = None;
     let mut closing: Option<(Session, Event)> = None;
     let mut previous = None;

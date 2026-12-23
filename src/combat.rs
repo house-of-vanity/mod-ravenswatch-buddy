@@ -235,8 +235,10 @@ pub(crate) fn damage_totals(row: &Row) -> DamageTotals<'_> {
     let prefix = if classified { "enemy_damage" } else { "dealt" };
     let amounts = KINDS.map(|kind| n(&format!("{prefix}_{kind}")));
     let observed: f64 = amounts.iter().sum();
+    // The native score array and its total already share the same run scope.
     let saved = row
         .get("checkpoint_damage")
+        .filter(|_| row.get("bridge_provider").is_none_or(|v| v != "native"))
         .and_then(|v| v.as_object())
         .filter(|_| row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed"));
     let prior = saved.and_then(|s| number(s, "total")).unwrap_or_default();

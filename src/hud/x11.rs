@@ -27,22 +27,44 @@ pub fn run(path: &Path, font: Option<&Path>, gamescope: bool, record: bool) -> R
         signal_hook::flag::register(signal, stop.clone())?;
     }
     bridge::session(path, record, &stop, |read| {
-        // Keep results and the writer across Gamescope surface changes.
-        let mut results = super::damage::EndScreen::default();
-        while !stop.load(Ordering::Acquire) {
-            if let Err(error) = run_display(path, font, gamescope, read, &mut results, &stop) {
-                if !record {
-                    return Err(error);
-                }
-                eprintln!("HUD unavailable, continuing recording: {error}");
-                while !stop.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_millis(100));
-                }
+        render(path, font, gamescope, record, &stop, read)
+    })
+}
+
+pub(crate) fn independent(
+    path: &Path,
+    gamescope: bool,
+    stop: &AtomicBool,
+    profile: bridge::LiveProfile,
+) -> Result<()> {
+    bridge::with_profile(path, true, stop, profile, |read| {
+        render(path, None, gamescope, true, stop, read)
+    })
+}
+
+fn render(
+    path: &Path,
+    font: Option<&Path>,
+    gamescope: bool,
+    record: bool,
+    stop: &AtomicBool,
+    read: &mut dyn FnMut() -> Snapshot,
+) -> Result<()> {
+    // Keep results and the writer across Gamescope surface changes.
+    let mut results = super::damage::EndScreen::default();
+    while !stop.load(Ordering::Acquire) {
+        if let Err(error) = run_display(path, font, gamescope, read, &mut results, stop) {
+            if !record {
                 return Err(error);
             }
+            eprintln!("HUD unavailable, continuing recording: {error}");
+            while !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(100));
+            }
+            return Err(error);
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // Gamescope positions external overlays in physical output pixels, even when
@@ -82,7 +104,13 @@ fn run_display(
     results: &mut super::damage::EndScreen,
     stop: &AtomicBool,
 ) -> Result<()> {
-    let (conn, index) = x11rb::connect(None)?;
+    let (conn, index) = x11rb::connect(
+        if gamescope && std::env::var_os("STEAM_GAME_DISPLAY_0").is_some() {
+            Some(":0")
+        } else {
+            None
+        },
+    )?;
     let screen = &conn.setup().roots[index];
     // Gamescope presents external overlays at the output origin. Put the panel
     // inside an ARGB surface, using its own coordinates for both paint and input.

@@ -52,19 +52,23 @@ pub fn diagnostics(path: &Path, now: f64) -> io::Result<String> {
 
 // Compare the executable installed beside the mod with the verified catalog build.
 const GAME_BUILD: &str = "e04db5c457dd301016e2f22d18bd780b368ae9e3a34653fa363457b42dd17a68";
-pub fn game_build(state: &Path) -> Option<&'static str> {
+pub(crate) fn verified(path: &Path) -> io::Result<bool> {
     use sha2::{Digest, Sha256};
+    let mut exe = fs::File::open(path)?;
+    if !exe.metadata()?.is_file() {
+        return Ok(false);
+    }
+    let mut hash = Sha256::new();
+    io::copy(&mut exe, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()) == GAME_BUILD)
+}
+
+pub fn game_build(state: &Path) -> Option<&'static str> {
     let mods = state.parent()?.parent()?;
     if mods.file_name()? != "mods" || state.file_name()? != ".rsmm_state" {
         return None;
     }
-    let mut exe = fs::File::open(mods.parent()?.join("Ravenswatch.exe")).ok()?;
-    if !exe.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut hash = Sha256::new();
-    io::copy(&mut exe, &mut hash).ok()?;
-    Some(if format!("{:x}", hash.finalize()) == GAME_BUILD {
+    Some(if verified(&mods.parent()?.join("Ravenswatch.exe")).ok()? {
         "verified"
     } else {
         "unverified"
