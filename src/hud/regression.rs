@@ -1,4 +1,5 @@
 mod files;
+mod markers;
 mod native;
 mod signals;
 use super::Panel;
@@ -17,6 +18,8 @@ use std::{
 
 #[derive(Default, Serialize)]
 struct Report {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    marker_events: BTreeMap<&'static str, usize>,
     frames: usize,
     fresh: usize,
     signals: BTreeSet<&'static str>,
@@ -587,6 +590,7 @@ fn menu_confirmation_uses_recording_time_and_resets_on_reopen() {
 }
 
 fn audit(input: impl BufRead) -> Result<Report> {
+    let mut markers = markers::Markers::default();
     let mut active_menu = None;
     let mut replay = Replay::default();
     let mut player = heroes::Player::default();
@@ -617,6 +621,7 @@ fn audit(input: impl BufRead) -> Result<Report> {
             &mut replay.report.menus,
         );
         player.observe(&mut row);
+        markers.observe(&row, &mut replay.report.marker_events);
         signals::observe(&row, &mut replay.report.signals);
         if combat::missing_counter(&row) {
             replay.report.signals.insert("unavailable_damage_counter");

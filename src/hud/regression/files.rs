@@ -48,6 +48,8 @@ fn discover(root: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
 
 #[derive(Default, Serialize)]
 struct Summary {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    marker_events: BTreeMap<&'static str, usize>,
     files: usize,
     duplicates: usize,
     recordings: usize,
@@ -72,6 +74,9 @@ struct Summary {
 impl Summary {
     fn include(&mut self, path: &Path, report: Report) {
         self.recordings += 1;
+        for (k, v) in report.marker_events {
+            *self.marker_events.entry(k).or_default() += v;
+        }
         for signal in report.signals {
             *self.recordings_with_signal.entry(signal).or_default() += 1;
         }
