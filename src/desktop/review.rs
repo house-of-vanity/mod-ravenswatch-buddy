@@ -387,6 +387,9 @@ impl Run {
         {
             party::build_changes(previous, &frame, &mut changes);
         }
+        if let Some(duration) = num(r, "review_boss_ms") {
+            changes.push((Kind::Boss, format!("Boss fight · {}", clock(duration))));
+        }
         if self.new_offers(&frame) {
             changes.push((Kind::Choice, format!("Choice · {}", frame.offers)));
         }
@@ -917,14 +920,11 @@ impl Progress {
             }
         }
         let duration = self.fight.observe(&row);
-        run.observe(snapshot(row, self.end - run.offset, &mut self.recovery));
+        let mut frame = snapshot(row, self.end - run.offset, &mut self.recovery);
         if let Some(duration) = duration {
-            run.mark(
-                self.end - run.offset,
-                Kind::Boss,
-                format!("Boss fight · {}", clock(duration)),
-            );
+            Arc::make_mut(&mut frame.party)[0].insert("review_boss_ms".into(), duration.into());
         }
+        run.observe(frame);
     }
     // Finalization remaps timestamps and can infer legacy identity. Keep
     // the live accumulator in wall-clock time until the next sample.
