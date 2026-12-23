@@ -1,6 +1,20 @@
 // Reconstruct transactions only from confirmed solo observations.
 use crate::{coach::Row, items};
 
+#[derive(Debug, PartialEq)]
+pub(crate) enum Transaction {
+    Upgrade(String),
+    Other(String),
+}
+
+impl Transaction {
+    pub(crate) fn label(&self) -> &str {
+        match self {
+            Self::Upgrade(label) | Self::Other(label) => label,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Interactions {
     shop: Option<Stock>,
@@ -11,6 +25,7 @@ struct Stock {
     chapter: u64,
     hero: String,
     slots: String,
+    tiers: Option<String>,
     shards: u32,
     free: bool,
 }
@@ -23,12 +38,44 @@ impl Stock {
             chapter: row.get("chapter")?.as_u64()?,
             hero: row.get("hero_name")?.as_str()?.to_owned(),
             slots: row.get("shop_slots")?.as_str()?.to_owned(),
+            tiers: row
+                .get("talent_tiers")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
             shards: items::balance(row)?,
             free: row.get("reduce_sandman_dream_shard_prices")?.as_f64()? == 0.,
         })
     }
 
-    fn purchase(&self, next: &Self) -> Option<String> {
+    fn upgrade(&self, next: &Self, row: &Row) -> Option<String> {
+        let before = self.tiers.as_deref()?;
+        let after = next.tiers.as_deref()?;
+        let mut old = before.split('|');
+        let mut changed = None;
+        for entry in after.split('|') {
+            let (id, tier) = entry.trim().rsplit_once('=')?;
+            let (prev, rank) = old.next()?.trim().rsplit_once('=')?;
+            if prev != id {
+                return None;
+            }
+            if tier != rank {
+                let new = tier.parse::<u8>().ok()?;
+                if changed.is_some() || new > 3 || new.checked_sub(1)? != rank.parse::<u8>().ok()? {
+                    return None;
+                }
+                changed = Some((id, new));
+            }
+        }
+        if old.next().is_some() {
+            return None;
+        }
+        let (id, tier) = changed?;
+        let name = crate::heroes::display(row, id)?;
+        let rarity = ["Common", "Rare", "Epic", "Legendary"][tier as usize];
+        Some(format!("{name} · {rarity}"))
+    }
+
+    fn purchase(&self, next: &Self, row: &Row) -> Option<Transaction> {
         if self.serial != next.serial || self.chapter != next.chapter || self.hero != next.hero {
             return None;
         }
@@ -44,17 +91,22 @@ impl Stock {
                 return None;
             }
         }
-        let name = items::name(bought?);
+
         let price = match self.shards.checked_sub(next.shards)? {
             0 if self.free && !next.free => "Free".into(),
             n if n > 0 && !self.free => format!("{n} shards"),
             _ => return None,
         };
-        Some(format!("Sandman · {name} · {price}"))
+        Some(match bought {
+            Some(id) => Transaction::Other(format!("Sandman · {} · {price}", items::name(id))),
+            None => {
+                Transaction::Upgrade(format!("Sandman · {} · {price}", self.upgrade(next, row)?))
+            }
+        })
     }
 }
 impl Interactions {
-    pub(crate) fn observe(&mut self, row: &Row) -> Option<String> {
+    pub(crate) fn observe(&mut self, row: &Row) -> Option<Transaction> {
         if row
             .get("bridge_provider")
             .and_then(|v| v.as_str())
@@ -75,7 +127,7 @@ impl Interactions {
                 self.camp = Some(row.clone());
             } else if row.get("paused") == Some(&0.into()) || row.contains_key("selection_screen") {
                 let before = self.camp.take()?;
-                return camp_effect(&before, row);
+                return camp_effect(&before, row).map(Transaction::Other);
             }
             return None;
         }
@@ -86,7 +138,7 @@ impl Interactions {
         }
         let old = self.shop.take();
         self.shop = Stock::read(row);
-        old?.purchase(self.shop.as_ref()?)
+        old?.purchase(self.shop.as_ref()?, row)
     }
 }
 
@@ -97,17 +149,22 @@ fn one_sale_needs_correlated_stock_and_balance() {
         chapter: 1,
         hero: "Pied Piper".into(),
         slots: format!("Damage_Attack={sold}|Damage_Power=0|a=0|b=0|c=0|d=0"),
+        tiers: None,
         shards,
         free,
     };
+    let row = Row::new();
     let before = stock(1, 0, 970, false);
     let after = stock(1, 1, 822, false);
     assert_eq!(
-        before.purchase(&after).unwrap(),
+        before.purchase(&after, &row).unwrap().label(),
         "Sandman · Ace of Spades Card · 148 shards"
     );
     assert_eq!(
-        stock(1, 0, 822, true).purchase(&after).unwrap(),
+        stock(1, 0, 822, true)
+            .purchase(&after, &row)
+            .unwrap()
+            .label(),
         "Sandman · Ace of Spades Card · Free"
     );
     for invalid in [
@@ -115,9 +172,34 @@ fn one_sale_needs_correlated_stock_and_balance() {
         stock(1, 0, 800, false),
         stock(2, 1, 822, false),
     ] {
-        assert_eq!(before.purchase(&invalid), None);
+        assert_eq!(before.purchase(&invalid, &row), None);
     }
-    assert_eq!(after.purchase(&before), None);
+    assert_eq!(after.purchase(&before, &row), None);
+}
+
+#[test]
+fn ambiguous_tier_deltas_are_not_individual_purchases() {
+    let row = serde_json::json!({"hero_name":"Melusine"});
+    let stock = |shards, tiers: &str| Stock {
+        serial: 48,
+        chapter: 0,
+        hero: "Melusine".into(),
+        slots: "a=0|b=0|c=0|d=0|e=0|f=0".into(),
+        tiers: Some(tiers.into()),
+        shards,
+        free: false,
+    };
+    let before = stock(200, "PowerChill=1|AttackShield=2");
+    for after in [
+        stock(200, "PowerChill=2|AttackShield=2"),
+        stock(103, "PowerChill=2|AttackShield=3"),
+        stock(103, "PowerChill=3|AttackShield=2"),
+        stock(103, "PowerChill=2"),
+        stock(103, "AttackShield=2|PowerChill=2"),
+        stock(103, "PowerChill=1|AttackShield=2"),
+    ] {
+        assert_eq!(before.purchase(&after, row.as_object().unwrap()), None);
+    }
 }
 
 // A conversation alone is not evidence that a player took a deal.
@@ -134,6 +216,9 @@ fn camp_effect(before: &Row, after: &Row) -> Option<String> {
         return None;
     }
     let id = before.get("selection_context")?.as_str()?;
+    if let Some(offer) = super::corpse::Corpse::parse(id) {
+        return offer.outcome(before, after);
+    }
     let name = super::scenario_name(id)?;
     let delta = |k: &str| Some(after.get(k)?.as_f64()? - before.get(k)?.as_f64()?);
     let mut effects = vec![];
@@ -179,6 +264,31 @@ fn camp_effect(before: &Row, after: &Row) -> Option<String> {
 }
 
 #[test]
+fn corpse_only_attributes_the_matching_effect_once_on_close() {
+    let open = serde_json::json!({"hero_name":"Melusine","game_session_size":1,"hero_count":1,
+        "bridge_provider":"native","chapter":1,"paused":1,"selection_kind":"refugee",
+        "selection_screen":"SelectionMenu","selection_context":"Refugee_Scenario_Corpse_Reward_Rand_Reroll_Lose_Health",
+        "play_ms":30600,"rerolls":3,"hp":386,"max_hp":386});
+    for (stars, hp, ms, label) in [
+        (4, 386, 30784, Some("Corpse · +1 Star of Fate")),
+        (3, 251, 30784, Some("Corpse · -135 HP")),
+        (3, 386, 30784, None),
+        (3, 379, 30784, None),
+        (4, 251, 30784, None),
+        (4, 386, 31500, None),
+    ] {
+        let closed = serde_json::json!({"hero_name":"Melusine","game_session_size":1,"hero_count":1,
+            "bridge_provider":"native","chapter":1,"paused":0,"play_ms":ms,
+            "rerolls":stars,"hp":hp,"max_hp":386});
+        let mut history = Interactions::default();
+        assert_eq!(history.observe(open.as_object().unwrap()), None);
+        let event = history.observe(closed.as_object().unwrap());
+        assert_eq!(event.as_ref().map(Transaction::label), label);
+        assert_eq!(history.observe(closed.as_object().unwrap()), None);
+    }
+}
+
+#[test]
 fn camp_history_requires_a_local_change_on_close() {
     let mut observations = Interactions::default();
     let mut row = serde_json::json!({"hero_name":"Pied Piper","game_session_size":1,"hero_count":1,"bridge_provider":"native","chapter":2,"paused":1,"selection_kind":"refugee","selection_context":"Refugee_Scenario_Man_4","play_ms":714310,"shards":1524,"armor":108});
@@ -190,7 +300,10 @@ fn camp_history_requires_a_local_change_on_close() {
     row["shards"] = 1724.into();
     row["armor"] = 98.into();
     assert_eq!(
-        observations.observe(row.as_object().unwrap()).as_deref(),
+        observations
+            .observe(row.as_object().unwrap())
+            .as_ref()
+            .map(Transaction::label),
         Some("King’s Man · +200 shards · -10 armor")
     );
     assert_eq!(observations.observe(row.as_object().unwrap()), None);

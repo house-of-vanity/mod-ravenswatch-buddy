@@ -1,3 +1,4 @@
+pub(crate) mod corpse;
 pub(crate) mod interactions;
 mod mirror;
 
@@ -104,7 +105,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         let sec = event.elapsed_ms / 1000;
         let stamp = format!("{:02}:{:02}", sec / 60, sec % 60);
         if let Some(label) = interactions.observe(&row) {
-            writeln!(out, "{stamp}  {label}")?;
+            writeln!(out, "{stamp}  {}", label.label())?;
         }
         if row.get("bridge_provider").and_then(Value::as_str) == Some("native") {
             for melody in crate::melodies::completed(&row) {

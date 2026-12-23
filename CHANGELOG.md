@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Desktop** — Open a recordings folder directly. Incomplete SSH archives are retried while the previous recording remains available.
+
 - **Desktop + In-game** — Settings shows recording, telemetry and overlay status locally or over SSH, including what Bridge is waiting for.
 
 - **Desktop + In-game** — Start recording from Windows Settings even if Ravenswatch is open. Duplicate launches no longer open competing recorders or empty overlays.
@@ -34,6 +36,10 @@
 - **Desktop** — Align device management with Bridge settings at all window widths. Controller navigation skips Apply and supports forgetting inactive devices with confirmation.
 
 ### Fixed
+
+- **Desktop + In-game** — Recognize solo corpse gambles, show the reward and risk above the minimap and record observed stat changes when the interaction closes.
+
+- **Desktop + CLI** — Sandman history now includes individual talent upgrades, their new rarity and the observed price in existing and new Bridge recordings.
 
 - **In-game** — Start menu searches near the last confirmed interface and reuse the search buffer. Reopened menus still require fresh confirmation.
 - **Desktop + In-game** — A partially loaded melody slot no longer hides other confirmed melodies.

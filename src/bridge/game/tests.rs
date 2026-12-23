@@ -491,6 +491,37 @@ fn native_camp_requires_a_live_dialogue_and_known_scenario() {
         panic!("missing camp hint")
     };
     assert!(advice.detail.contains("Duplicate"));
+    g.q(MENU + 0x88, 1);
+    g.put(
+        0x25000,
+        b"Refugee_Scenario_Corpse_Reward_Rand_Reroll_Lose_Health.entity.ot\0",
+    );
+    assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
+    let mut row = observe(&g, 1, 1);
+    let crate::screens::Screen::Hint(advice) = crate::screens::classify(&row) else {
+        panic!("missing corpse hint")
+    };
+    assert_eq!(advice.title, "Corpse · Star of Fate");
+    assert!(advice.detail.contains("health"));
+    row.insert("revives".into(), 0.into());
+    assert!(
+        matches!(crate::screens::classify(&row), crate::screens::Screen::Hint(a) if a.detail.contains("Skip"))
+    );
+    g.put(
+        0x25000,
+        b"Refugee_Scenario_Corpse_Reward_Rand_Unknown_Lose_Health.entity.ot\0",
+    );
+    for _ in 0..2 {
+        assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
+    }
+    g.put(
+        0x25000,
+        b"Refugee_Scenario_Corpse_Reward_Rand_Armor_Vulnerable.entity.ot\0",
+    );
+    observe(&g, 1, 1);
+    assert!(
+        matches!(crate::screens::classify(&observe(&g, 1, 1)), crate::screens::Screen::Hint(a) if a.detail.contains("Vulnerable"))
+    );
     g.q(MENU + 0x158, 0);
     assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
     g.q(MENU + 0x158, g.base() + 0x2f11b0);
