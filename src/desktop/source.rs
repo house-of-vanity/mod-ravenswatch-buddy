@@ -243,6 +243,48 @@ impl SyncReport {
     }
 }
 
+// Normalize only explicit folder picks. Never search for other libraries.
+fn selected_library(root: PathBuf) -> PathBuf {
+    if root.ends_with("recordings")
+        && root.is_dir()
+        && !root.is_symlink()
+        && let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty())
+    {
+        return parent.to_owned();
+    }
+    for candidate in [
+        root.clone(),
+        root.join("library"),
+        root.join("Data/library"),
+    ] {
+        if !candidate.is_symlink()
+            && ["recordings", "checkpoints"]
+                .iter()
+                .any(|name| candidate.join(name).is_dir())
+        {
+            return candidate;
+        }
+    }
+    root
+}
+
+#[test]
+fn explicit_folder_accepts_portable_data_and_recordings() {
+    let tmp = library::tests::Temp::new();
+    let lib = tmp.0.join("Data/library");
+    fs::create_dir_all(lib.join("recordings")).unwrap();
+    for dir in [
+        tmp.0.clone(),
+        tmp.0.join("Data"),
+        lib.clone(),
+        lib.join("recordings"),
+    ] {
+        assert_eq!(selected_library(dir), lib);
+    }
+    fs::create_dir(tmp.0.join("recordings")).unwrap();
+    assert_eq!(selected_library(tmp.0.clone()), tmp.0);
+}
+
 impl Source {
     pub fn can_restore(&self) -> bool {
         self.local && cfg!(target_os = "linux")
@@ -275,7 +317,7 @@ impl Source {
                 all_devices: false,
             });
         }
-        let root = paths.resolve_import(PathBuf::from(value));
+        let root = selected_library(paths.resolve_import(PathBuf::from(value)));
         if !root.is_dir() {
             return Err("Library folder not found".into());
         }
