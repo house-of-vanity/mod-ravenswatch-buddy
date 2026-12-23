@@ -19,6 +19,7 @@
 
 ### Changed
 
+- **Desktop** — Align device management with Bridge settings at all window widths. Controller navigation skips Apply and supports forgetting inactive devices with confirmation.
 - **Desktop + CLI** — Show confirmed Sandman purchases, including free purchases, and observed resource changes after refugee conversations in standalone solo history. Sold slots no longer appear as fresh rolls.
 - **CLI** — Live recording uses `play`. File-based diagnostics now require an explicit JSON snapshot. Existing JSONL recordings remain readable.
 - **In-game** — Center suggestion names and explanations even when there’s no artwork, including wrapped text and refugee choices.
