@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Installer** — Windows finds moved games in secondary Steam libraries without reinstalling Buddy.
+
 - **CLI** — Replay diagnostics show time to confirmed menu contents and the last reason Bridge waited for data.
 - **In-game** — The overlay estimates permanent Attack speed bonuses from Virtuoso, Blademaster and the Ace of Spades set. Low Notes adds an estimate of note frequency. Temporary effects are excluded.
 - **Desktop + In-game** — The independent Bridge identifies completed melodies from the local hero’s melody icons. Run History and the CLI show the first observation of each melody. Advice uses confirmed effects without announcing pickups.
