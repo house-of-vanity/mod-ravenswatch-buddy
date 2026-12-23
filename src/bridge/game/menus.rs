@@ -378,6 +378,16 @@ impl Menus {
             publish_menu(row);
         }
         let Some(sample) = self.find(g, hero, row) else {
+            if kind != Kind::Dialogue {
+                let reason = if self.located.is_some() || kind == Kind::Talent {
+                    "unverified"
+                } else if self.cooldown > 0 {
+                    "retry"
+                } else {
+                    "searching"
+                };
+                row.insert("menu_wait".into(), reason.into());
+            }
             self.pending = None;
             return;
         };
@@ -388,6 +398,9 @@ impl Menus {
             .as_ref()
             .is_some_and(|(prev, n)| prev == &sample && *n == stars)
         {
+            if kind != Kind::Dialogue {
+                row.insert("menu_wait".into(), "confirming".into());
+            }
             self.pending = Some((sample, stars));
             return;
         }

@@ -20,6 +20,8 @@ struct Report {
     fresh: usize,
     signals: BTreeSet<&'static str>,
     advice_frames: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    menus: Vec<MenuRead>,
     star_spends: usize,
     selections: usize,
     compared: usize,
@@ -467,18 +469,100 @@ impl Replay {
     }
 }
 
+#[derive(Serialize)]
+struct MenuRead {
+    kind: &'static str,
+    opened_ms: u64,
+    confirmed_ms: Option<u64>,
+    last_wait: Option<String>,
+}
+
+fn menu_read(
+    row: &Row,
+    elapsed: u64,
+    active: &mut Option<(&'static str, Option<u64>)>,
+    reads: &mut Vec<MenuRead>,
+) {
+    let (kind, ready) =
+        if text(row, "bridge_provider") != Some("native") || crate::coach::party(row) {
+            *active = None;
+            return;
+        } else if number(row, "shop") == Some(1) {
+            ("shop", row.contains_key("shop_slots"))
+        } else if number(row, "skill_menu") == Some(1) {
+            (
+                "talent",
+                row.contains_key("offer_count") || row.contains_key("candidate_count"),
+            )
+        } else if number(row, "item_menu") == Some(1) {
+            ("item", row.contains_key("stock_probe"))
+        } else {
+            *active = None;
+            return;
+        };
+    let key = Some((kind, number(row, "selection_serial")));
+    if *active != key {
+        reads.push(MenuRead {
+            kind,
+            opened_ms: elapsed,
+            confirmed_ms: None,
+            last_wait: None,
+        });
+        *active = key;
+    }
+    if let Some(read) = reads.last_mut()
+        && read.confirmed_ms.is_none()
+    {
+        if ready {
+            read.confirmed_ms = elapsed.checked_sub(read.opened_ms);
+        } else {
+            read.last_wait = text(row, "menu_wait").map(str::to_owned);
+        }
+    }
+}
+
+#[test]
+fn menu_confirmation_uses_recording_time_and_resets_on_reopen() {
+    let mut reads = Vec::new();
+    let mut active = None;
+    for (time, serial, ready) in [
+        (12, 1, false),
+        (62, 1, true),
+        (70, 1, true),
+        (100, 2, false),
+    ] {
+        let mut r = serde_json::json!({"bridge_provider":"native","shop":1,"selection_serial":serial,"menu_wait":"confirming"});
+        if ready {
+            r["shop_slots"] = "sample".into();
+        }
+        menu_read(r.as_object().unwrap(), time, &mut active, &mut reads);
+    }
+    assert_eq!(reads.len(), 2);
+    assert_eq!(reads[0].confirmed_ms, Some(50));
+    assert_eq!(reads[1].confirmed_ms, None);
+    assert_eq!(reads[1].last_wait.as_deref(), Some("confirming"));
+}
+
 fn audit(input: impl BufRead) -> Result<Report> {
+    let mut active_menu = None;
     let mut replay = Replay::default();
     let mut player = heroes::Player::default();
     for event in events(input) {
         let event = event?;
         replay.report.frames += 1;
         let Snapshot::Fresh(mut row) = event.snapshot else {
+            active_menu = None;
             player.gap(&event.snapshot);
             replay.flush();
             continue;
         };
         replay.report.fresh += 1;
+        menu_read(
+            &row,
+            event.elapsed_ms,
+            &mut active_menu,
+            &mut replay.report.menus,
+        );
         player.observe(&mut row);
         signals::observe(&row, &mut replay.report.signals);
         if let Some(status) = text(&row, "buddy_status") {
