@@ -79,6 +79,49 @@ impl Fixture {
 }
 
 #[test]
+fn hero_overrides_mask_defaults_even_when_invalid() {
+    let mut g = Fixture::new();
+    for (p, n) in [
+        (CC + 0x4c8, 0x20000),
+        (0x20080, 0x21000),
+        (0x21030, 0x22000),
+        (0x21038, 0x23000),
+        (0x21048, 31),
+        (0x200c0, 0x24000),
+        (0x200c8, 2),
+        (0x24000, 0x188671a6),
+        (0x24010, 4),
+        (0x24038, 0x15b45d84),
+        (0x24048, 4),
+        (0x23000, 0x15b45d84),
+        (0x23008, 0x25000),
+        (0x25050, 4),
+        (0x23010, 0x18827f5c),
+        (0x23018, 0x26000),
+        (0x26050, 4),
+    ] {
+        g.q(p, n);
+    }
+    g.f(0x24018, 3.);
+    g.f(0x24050, 0.75);
+    g.f(0x25058, 1.);
+    g.f(0x26058, 0.25);
+    let read = |g: &Fixture| {
+        let mut row = crate::coach::Row::new();
+        stats::observe(g, LOCAL, &mut row);
+        row
+    };
+    assert_eq!(read(&g)["power_cooldown_multiplier"], 0.75);
+    assert_eq!(read(&g)["damage_to_boss_bonus"], 0.25);
+    g.f(0x24050, f32::NAN);
+    assert!(!read(&g).contains_key("power_cooldown_multiplier"));
+    g.q(0x200c8, 1);
+    assert_eq!(read(&g)["power_cooldown_multiplier"], 1.);
+    g.q(0x200c8, 513);
+    assert!(read(&g).is_empty());
+}
+
+#[test]
 fn local_frame_is_revalidated_and_inconsistent_totals_are_omitted() {
     let mut g = Fixture::new();
     let mut reader = Reader::default();

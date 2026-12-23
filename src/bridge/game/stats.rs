@@ -6,6 +6,20 @@ use std::collections::BTreeMap;
 
 const KEYS: &[(u32, &str)] = &[
     (0x188671a6, "vitality"),
+    (0x044dadde, "move_speed_ratio"),
+    (0x15c028c2, "life_steal"),
+    (0x16907b9d, "increase_healing_received"),
+    (0x16907b9e, "decrease_healing_received"),
+    (0x1883dcdb, "healing_effect_done"),
+    (0x173bd806, "health_globe_drop_rate_bonus"),
+    (0x1c43dd4f, "health_globe_healing_bonus"),
+    (0x18827f5c, "damage_to_boss_bonus"),
+    (0x170329af, "damage_at_critical_health"),
+    (0x17032652, "damage_per_debuff"),
+    (0x173900d6, "dream_shard_collect_ratio"),
+    (0x1d788952, "dream_shard_tax_ratio"),
+    (0x1887e5ac, "shards_lost_instead_of_life"),
+    (0x1ab19456, "shards_on_damage"),
     (0x15a486c4, "attack_power"),
     (0x15c7d482, "crit_chance"),
     (0x15c82d13, "crit_damage"),
@@ -48,8 +62,7 @@ const KEYS: &[(u32, &str)] = &[
     (0x18a8b361, "life_on_hit_ultimate"),
 ];
 
-fn inline(g: &impl Image, p: u64) -> Option<f32> {
-    let bytes = g.bytes::<17>(p + 8)?;
+fn decode(bytes: &[u8]) -> Option<f32> {
     if u64::from_le_bytes(bytes[..8].try_into().ok()?) != 4 || bytes[16] != 0 {
         return None;
     }
@@ -72,13 +85,21 @@ pub(super) fn observe(g: &impl Image, hero: u64, row: &mut Row) -> Option<()> {
         return None;
     }
     let mut entries = BTreeMap::new();
-    if count > 0 {
-        let base = g.ptr(store + 0xc0)?;
-        for i in 0..count {
-            let p = base + u64::from(i) * 56;
-            entries.entry(g.word(p)?).or_insert(p + 8);
+    let mut overrides = vec![0u8; count as usize * 56];
+    let base = if count > 0 {
+        let start = g.ptr(store + 0xc0)?;
+        if !g.copy(start, &mut overrides) {
+            return None;
         }
-    }
+        for slot in overrides.as_chunks::<56>().0 {
+            let key = u32::from_le_bytes(slot[..4].try_into().ok()?);
+            // An unsupported override still masks the base value.
+            entries.entry(key).or_insert_with(|| decode(&slot[16..33]));
+        }
+        Some(start)
+    } else {
+        None
+    };
     let mut used = vec![0; mask as usize];
     let mut slots = vec![0; used.len() * 16];
     if !g.copy(flags, &mut used) || !g.copy(data, &mut slots) {
@@ -90,22 +111,27 @@ pub(super) fn observe(g: &impl Image, hero: u64, row: &mut Row) -> Option<()> {
         }
         let key = u32::from_le_bytes(slot[..4].try_into().ok()?);
         let v = u64::from_le_bytes(slot[8..].try_into().ok()?);
-        if valid(v) {
-            entries.entry(key).or_insert(v + 0x48);
+        if valid(v) && KEYS.iter().any(|k| k.0 == key) {
+            entries
+                .entry(key)
+                .or_insert_with(|| decode(&g.bytes::<17>(v + 0x50)?));
         }
     }
-    let vit = inline(g, *entries.get(&0x188671a6)?)?;
+    let vit = (*entries.get(&0x188671a6)?)?;
     if !(-1.0..=1000.).contains(&vit)
+        || g.ptr(hero + 0x2f8) != Some(cc)
         || g.ptr(cc + 0x4c8) != Some(store)
+        || g.ptr(store + 0x80) != Some(dict)
+        || g.ptr(dict + 0x30) != Some(flags)
+        || u64::from_le_bytes(g.bytes(dict + 0x48)?) != mask
+        || base.is_some_and(|p| g.ptr(store + 0xc0) != Some(p))
         || g.word(store + 0xc8) != Some(count)
         || g.ptr(dict + 0x38) != Some(data)
     {
         return None;
     }
     for &(key, name) in KEYS {
-        if let Some(&addr) = entries.get(&key)
-            && let Some(n) = inline(g, addr)
-        {
+        if let Some(&Some(n)) = entries.get(&key) {
             row.entry(name).or_insert(n.into());
         }
     }
