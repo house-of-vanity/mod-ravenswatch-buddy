@@ -13,6 +13,7 @@ mod native;
 mod play;
 #[cfg(any(feature = "desktop", windows, target_os = "linux", test))]
 pub(crate) mod preferences;
+pub(crate) mod runtime;
 #[cfg(windows)]
 mod windows;
 #[cfg(target_os = "linux")]

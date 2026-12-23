@@ -229,6 +229,7 @@ fn run_display(
     let mut rect = Rectangle::default();
     let mut mask = Vec::new();
     let mut previous = None;
+    let health = crate::bridge::runtime::Display;
     let mut last_status = None;
     let mut shots = super::shots::Watcher::start((width_px, height_px));
     let mut next = Instant::now();
@@ -422,6 +423,7 @@ fn run_display(
                 pointer = None;
                 conn.shape_rectangles(SO::SET, SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[])?;
             }
+            health.report(panel.is_some());
             previous = panel;
         }
         if redraw && previous.is_some() {

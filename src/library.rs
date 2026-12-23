@@ -267,14 +267,16 @@ pub fn capture(state: &Path) -> Result<()> {
 
 // Briefly poll faster during menu discovery. A missing or unsupported menu
 // must never keep the recorder at its fast rate indefinitely.
-fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
-    let waiting = matches!(sample,Some(Snapshot::Fresh(row)) if row.get("bridge_provider").is_some_and(|s|s=="native") && match row.get("selection_kind").and_then(|v|v.as_str()){
+fn awaiting_choices(sample: Option<&Snapshot>) -> bool {
+    matches!(sample,Some(Snapshot::Fresh(row)) if row.get("bridge_provider").is_some_and(|s|s=="native") && match row.get("selection_kind").and_then(|v|v.as_str()){
         Some("shop")=>!row.contains_key("shop_slots"),
         Some("item_or_reward")=>!row.contains_key("stock_probe"),
         Some("talent")=>!row.contains_key("offer_count")&&!row.contains_key("candidate_count"),
         _=>false,
-    });
-    if !waiting {
+    })
+}
+fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
+    if !awaiting_choices(sample) {
         *attempts = 0;
     } else if *attempts < 32 {
         *attempts += 1;
@@ -336,6 +338,7 @@ pub(crate) fn capture_until(
     let mut active: Option<Session> = None;
     let mut closing: Option<(Session, Event)> = None;
     let mut previous = None;
+    let mut heartbeat = crate::bridge::runtime::Heartbeat::new(&root);
     let mut attempts = 0;
     let mut watcher = vault::Watcher::new(state);
     let mut last_seen = None;
@@ -351,6 +354,7 @@ pub(crate) fn capture_until(
     loop {
         let done = stop.load(Ordering::Relaxed);
         let mut sample = profile.sample_recording(state, true)?;
+        let waiting = awaiting_choices(sample.as_ref());
         let interval = menu_interval(sample.as_ref(), &mut attempts);
         if let Some(snapshot) = &sample {
             publish(snapshot);
@@ -403,6 +407,7 @@ pub(crate) fn capture_until(
             }
             watcher.observe(row);
         }
+        heartbeat.update(sample.as_ref(), active.is_some() && !status, waiting);
         if let Some(a) = &mut active
             && let Some(mut ev) = Event::changed(a.start, &previous, sample)
         {

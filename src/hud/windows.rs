@@ -186,6 +186,7 @@ fn display(
     let hud = Window::new()?;
     let mut results = EndScreen::default();
     let mut previous = None;
+    let health = crate::bridge::runtime::Display;
     let mut last_status = None;
     let mut collector_seen = false;
     while !stop.load(Ordering::Relaxed) && unsafe { IsWindow(game) } != 0 {
@@ -239,6 +240,7 @@ fn display(
             } else {
                 unsafe { ShowWindow(hud.0, SW_HIDE) };
             }
+            health.report(next.is_some());
             previous = next;
         }
         thread::sleep(Duration::from_millis(200));
