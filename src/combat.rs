@@ -261,7 +261,7 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
     let n = |key: &str| row.get(key).and_then(|v| v.as_f64()).unwrap_or_default();
     let enemy = |kind: &str| n(&format!("enemy_damage_{kind}"));
     let total: f64 = KINDS.iter().map(|kind| enemy(kind)).sum();
-    writeln!(out, "Run {run} · {total:.0} confirmed enemy damage")?;
+
     let DamageTotals {
         amounts,
         saved,
@@ -270,6 +270,30 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
         verified,
         ..
     } = damage_totals(row);
+    if row.get("bridge_provider").is_some_and(|v| v == "native") {
+        let label = if verified.is_some() {
+            "game"
+        } else {
+            "recorded"
+        };
+        writeln!(
+            out,
+            "Run {run} · {:.0} {label} damage",
+            verified.unwrap_or(combined).trunc()
+        )?;
+        for (kind, amount) in KINDS.into_iter().zip(amounts) {
+            if amount > 0. {
+                writeln!(
+                    out,
+                    "{kind:<12} {:>8.0}  {:>5.1}%",
+                    amount.trunc(),
+                    100. * amount / combined
+                )?;
+            }
+        }
+        return Ok(());
+    }
+    writeln!(out, "Run {run} · {total:.0} confirmed enemy damage")?;
     if let (Some(s), Some(value)) = (saved, verified) {
         writeln!(
             out,
@@ -371,6 +395,19 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
         n("unknown_target_damage")
     )?;
     Ok(())
+}
+
+#[test]
+fn native_report_uses_run_scores_without_inventing_enemy_counters() {
+    for (damage, label) in [(100.3, "game"), (900., "recorded")] {
+        let row = serde_json::json!({"bridge_provider":"native","dealt_attack":75.2,"dealt_power":25.1,"damage":damage,"grant_history":"resumed","checkpoint_damage":{"total":500}});
+        let mut out = vec![];
+        report(1, row.as_object().unwrap(), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains(&format!("100 {label} damage")));
+        assert!(text.contains("attack") && text.contains("75.0%"));
+        assert!(!text.contains("enemy"));
+    }
 }
 
 fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> Result<()> {
