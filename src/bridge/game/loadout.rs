@@ -202,3 +202,70 @@ pub(super) fn melodies(g: &impl Image, hero: u64) -> Option<String> {
     }
     (!ids.is_empty() && g.bytes::<32>(base)? == header).then(|| ids.join("|"))
 }
+
+// An active effect checks the local note balance against its own threshold.
+// Never promote a full counter to a completed effect without the displayed icon.
+pub(super) fn progress(g: &impl Image, hero: u64) -> Option<(&'static str, u16, u32)> {
+    let base = hero + 0x13d0;
+    let header = g.bytes::<16>(base)?;
+    let list = g.ptr(base)?;
+    let count = g.word(base + 8)?;
+    if !(1..=16).contains(&count) || !(count..=32).contains(&g.word(base + 12)?) {
+        return None;
+    }
+    let mut pending = None;
+    for i in 0..u64::from(count) {
+        let slot = list + 8 * i;
+        let effect = g.ptr(slot)?;
+        if !g.typed(effect, 0xed8f10)
+            || g.ptr(effect + 0x70) != Some(hero)
+            || g.word(effect + 0x68) != Some(1)
+        {
+            continue;
+        }
+        let entity = g.ptr(effect + 8)?;
+        if !g.typed(entity, ENTITY) {
+            return None;
+        }
+        let name = resource(g, entity)?;
+        let id = crate::melodies::RESOURCES.iter().find(|r| r.1 == name)?.2;
+        let def = g.ptr(effect + 0x168)?;
+        let required = g.word(def + 0x320)?;
+        if !(1..=16).contains(&required) || pending.is_some() {
+            return None;
+        }
+        pending = Some((slot, effect, def, id, required));
+    }
+    let (slot, effect, def, id, required) = pending?;
+    let purse = g.ptr(hero + 0x1dc0)?;
+    let start = purse + 0x48;
+    let resources = g.bytes::<16>(start)?;
+    let entries = g.ptr(start)?;
+    let size = g.word(start + 8)?;
+    if !(1..=128).contains(&size) || !(size..=256).contains(&g.word(start + 12)?) {
+        return None;
+    }
+    let mut notes = None;
+    for i in 0..u64::from(size) {
+        let p = entries + 24 * i + 8;
+        if g.word(p)? == 0xc978d974 {
+            if notes.is_some() {
+                return None;
+            }
+            notes = Some((p, u16::from_le_bytes(g.bytes(p + 4)?)));
+        }
+    }
+    let (p, current) = notes?;
+    (u32::from(current) <= required
+        && g.bytes::<16>(base)? == header
+        && g.ptr(slot)? == effect
+        && g.ptr(effect + 0x70)? == hero
+        && g.word(effect + 0x68)? == 1
+        && g.ptr(effect + 0x168)? == def
+        && g.word(def + 0x320)? == required
+        && g.ptr(hero + 0x1dc0)? == purse
+        && g.bytes::<16>(start)? == resources
+        && g.word(p)? == 0xc978d974
+        && u16::from_le_bytes(g.bytes(p + 4)?) == current)
+        .then_some((id, current, required))
+}

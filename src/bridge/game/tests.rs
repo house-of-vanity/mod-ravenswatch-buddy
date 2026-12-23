@@ -206,6 +206,10 @@ fn scene_values_require_matching_chapter_type_and_stable_table() {
         (1, 0x189e4b06, 1.25),
         (2, 0x2bc7662e, 1.),
         (3, 0x187310ec, 1.),
+        (4, 0x25c606ac, 0.25),
+        (5, 0x1e533557, 1080.),
+        (6, 0x1e5c3007, 1.1),
+        (7, 0x18ab57ca, 1.),
     ] {
         let entry = 0x23000 + i * 256;
         g.q(0x22000 + i * 8, entry);
@@ -218,6 +222,10 @@ fn scene_values_require_matching_chapter_type_and_stable_table() {
     let mut row = crate::coach::Row::new();
     assert!(scene.read(&g, &mut row));
     assert_eq!(row["play_ms"], 1250);
+    assert_eq!(row["last_map_hourglass_time_ratio"], 0.25);
+    assert_eq!(row["current_hourglass_time"], 1080.);
+    assert_eq!(row["is_in_safe_zone"], 1);
+    assert!(!row.contains_key("current_hourglass_time_ratio"));
     assert_eq!(row["dream_shard_costs_modifier"], 1);
     assert_eq!(row["run_modifiers"], "DashLowCooldown");
     row.insert("chapter".into(), 0.into());
@@ -492,6 +500,51 @@ fn only_owned_displayed_melodies_count() {
         let old = g.bytes::<8>(p).unwrap();
         g.q(p, n);
         assert!(loadout::melodies(&g, LOCAL).is_none());
+        g.put(p, &old);
+    }
+}
+
+#[test]
+fn notes_are_local_and_never_award_an_effect() {
+    let mut g = Fixture::new();
+    for (p, n) in [
+        (LOCAL + 0x13d0, 0x21100),
+        (LOCAL + 0x13d8, 1 + (8 << 32)),
+        (0x21100, 0x21500),
+        (0x21500, g.base() + 0xed8f10),
+        (0x21508, 0x21a00),
+        (0x21568, 1),
+        (0x21570, LOCAL),
+        (0x21a00, g.base() + ENTITY),
+        (0x21a28, 0x21b00),
+        (0x21b08, 0x21c00),
+        (0x21668, 0x22000),
+        (0x22320, 6),
+        (LOCAL + 0x1dc0, 0x23000),
+        (0x23048, 0x24000),
+        (0x23050, 1 + (4 << 32)),
+        (0x24008, 0xc978d974 + (2 << 32)),
+    ] {
+        g.q(p, n);
+    }
+    g.put(0x21c00, b"Reveal_Map\0");
+    assert_eq!(
+        loadout::progress(&g, LOCAL),
+        Some(("Long_John_Silver_Melody", 2, 6))
+    );
+    g.q(0x24008, 0xc978d974 + (6 << 32));
+    assert!(loadout::melodies(&g, LOCAL).is_none());
+    for (p, n) in [
+        (0x21570, BODY),
+        (0x21568, 2),
+        (0x24008, 0xc978d974 + (7 << 32)),
+        (0x22320, 0),
+        (0x23050, 129),
+        (0x24008, 0),
+    ] {
+        let old = g.bytes::<8>(p).unwrap();
+        g.q(p, n);
+        assert!(loadout::progress(&g, LOCAL).is_none());
         g.put(p, &old);
     }
 }

@@ -9,6 +9,7 @@
 - **Desktop + In-game** — The independent Bridge identifies completed melodies from the local hero’s melody icons. Run History and the CLI show the first observation of each melody. Advice uses confirmed effects without announcing pickups.
 - **Desktop** — Bridge settings group overlay and screenshot options separately from recordings and backups. Focus a row for a larger illustration sized to its description, including a preview rendered by the in-game overlay, or open Manage devices for connection settings.
 - **Desktop + In-game** — Configure the independent overlay, optional solo backups, retention and Linux screenshot copies with a controller or mouse. Apply changes to one device locally or over SSH. Restart Ravenswatch for changes to take effect.
+- **In-game** — Record a single verified pending melody and its note balance separately from completed effects, without a new notification.
 - **In-game** — The independent preview checks solo talent cards, magical object rolls, Sandman’s six visible slots and recognized refugee dialogues. It waits for matching samples before giving advice and clears old picks when the cards change.
 - **Installer** — SteamOS and Windows setup now launch the standalone Bridge directly. Uninstall the earlier integration with its original tools before updating. Replace the old Steam launch options with the command shown. Disable any existing mod loader separately.
 - **CLI** — Try `play` from a source build to record and display the HUD on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental.
@@ -16,6 +17,7 @@
 
 ### Changed
 
+- **Desktop + CLI** — Show confirmed Sandman purchases, including free purchases, and observed resource changes after refugee conversations in standalone solo history. Sold slots no longer appear as fresh rolls.
 - **CLI** — Live recording uses `play`. File-based diagnostics now require an explicit JSON snapshot. Existing JSONL recordings remain readable.
 - **In-game** — Center suggestion names and explanations even when there’s no artwork, including wrapped text and refugee choices.
 - **Desktop + In-game** — Buddy Bridge feeds the overlay and recorder from one live snapshot. Recording continues if the HUD cannot open. On SteamOS the play wrapper waits for the recording to finish when the game closes.
@@ -29,6 +31,7 @@
 - **Desktop + In-game** — Keep solo chapters together after Save & Quit when the saved inventory differs from the live one but both chapter boundaries match. Restored saves remain separate.
 - **CLI** — Check cumulative damage across resumed standalone chapters.
 - **Desktop** — Bridge settings and previews appear immediately. Pending values show an ellipsis and cannot be changed until the device responds.
+- **In-game** — Read Hourglass time, safe zone, overtime and boss state. Skip the reminder when the previous map awarded no time.
 - **In-game** — Bridge reminds you to check the Hourglass near Sandman during the first 12 seconds of later timed chapters when reward status is unknown.
 - **In-game** — Sandman recommends an unsold item even at zero shards when Bridge confirms a free Dreamcatcher purchase. Regular discounted prices return when the free purchase is spent.
 - **Desktop** — Click a Bridge setting to preview it without changing its value. Use the arrows, keyboard or controller to make changes.
