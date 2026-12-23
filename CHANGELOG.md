@@ -2,85 +2,32 @@
 
 ## [Unreleased]
 
+Private co-op comes to Buddy. Open the map to see how much damage your teammates dealt this chapter, then review the fight from your recording in Run History. We tested a SteamOS host with a Windows teammate. Windows co-op still needs a live test with the release installer.
+
 ### Added
 
-- **In-game** — Remind players to use the Hourglass of Dreams near Sandman after an early boss victory. The reminder clears on activation or when leaving the starting area.
-- **CLI** — Compare host and guest telemetry with `party <recording>`. The report shows observed co-op signals without player names, account IDs or file paths.
-- **Desktop** — Switch between your hero and observed allies in Run History. Review each ally’s damage at the selected moment and distinguish shared feather use from a revival.
-- **In-game** — Show observed ally damage for the current chapter only while the map is open. Keep party-wide Death’s Door alerts visible during combat.
-- **In-game** — Track observed teammate hits and enemy damage by chapter. Record co-op display names and lobby picks locally without account IDs. Only link them to combat slots when RSMM identifies their owner.
-- **In-game** — Record map reveals and interactions separately from choice events. On supported builds, advanced telemetry also samples marker activity for the full map and minimap. These readings stay off the overlay.
+- **In-game** — See observed ally damage on the map and party Death’s Door alerts during combat. Each player who wants a recording launches Buddy locally. [#74](https://github.com/pegasd/mod-ravenswatch-buddy/pull/74)
+- **Desktop** — Switch players in Run History with **P** or the controller’s View, Share or − button. Ally totals can miss hits. The build and Chronicle follow your own hero. [#76](https://github.com/pegasd/mod-ravenswatch-buddy/pull/76)
+- **CLI** — Compare observations with `ravenswatch-buddy party <recording>`. **Keep raw and synced recordings private.** They can contain lobby display names, including those of teammates without Buddy. The report omits names and account IDs. [#74](https://github.com/pegasd/mod-ravenswatch-buddy/pull/74)
+- **In-game** — After an early boss victory, look for a blue Hourglass of Dreams reminder near Sandman. Reroll advice also stands out in blue. [#83](https://github.com/pegasd/mod-ravenswatch-buddy/pull/83) [#87](https://github.com/pegasd/mod-ravenswatch-buddy/pull/87)
 
 ### Changed
 
-- **Desktop + In-game** — Move libraries, settings and logs to native per-user folders on Windows, macOS and Linux. Close the game and old viewer before upgrading. The first launch verifies the move before removing the old files. Portable Windows libraries stay beside the app.
-- **Desktop** — Share one artwork cache across SSH devices. Forgetting a device removes its private library and keeps shared icons available offline.
-- **Installer** — Add a Linux command in `~/.local/bin` when the name is free. Existing commands stay untouched.
-- **CLI** — Show the resolved storage directories with `ravenswatch-buddy paths`.
-- **Desktop** — Dock offers below the build so stepping through choices keeps damage and inventory in place. Match the panel headings, align the offered choices and separate the advice below them. Place the tabs directly beside the crest at every window size. Show the time source on hover instead of marking estimated durations in the run list.
-- **Desktop** — Move the device picker and settings into the header. Replace the shortcut footer with page-specific help under **?** and click the end of the timeline to follow the latest event.
-- **In-game** — Highlight Hourglass of Dreams reminders and reroll advice in Rare blue. Show the game’s hourglass illustration when available and keep the action visible without artwork. Shorten room hints and show a single unlocked ultimate by name.
-- **In-game** — Label the overlay breakdown “Damage” throughout a run, including after a checkpoint.
-- **Desktop** — Run History shows the difficulty and all recorded modifiers in one tooltip with game icons and full descriptions. Hover over the badges or select a run with the D-pad.
-- **Desktop + In-game** — Read the same choice events during live play and replay. Flag incomplete event windows in new recordings while retaining support for older logs.
-- **Desktop** — Resume parsing growing recordings after checking the previous bytes. Keep long solo timelines in compressed blocks and reduce idle redraws when no controller is connected.
-- **Desktop + In-game** — Limit repeated talent matches, weigh rarity and specific interactions against competing offers, and account for nearby allies when ranking healing and shields.
-- **Desktop + In-game** — Scale defensive item scores with missing health and feather reserves while retaining damage evidence. Shared feathers carry less weight in co-op.
+- **Desktop + In-game** — **Close the game and viewer before upgrading.** Buddy moves managed data into [native per-user folders](https://github.com/pegasd/mod-ravenswatch-buddy/blob/v0.3.0/README.md#where-buddy-stores-your-data) and verifies copies before removing originals. Allow space for a second copy. Portable Windows data stays beside the app. [#92](https://github.com/pegasd/mod-ravenswatch-buddy/pull/92)
+- **Desktop** — Find devices and settings in the header and shortcuts under **?**. View difficulty and modifiers together. Stepping through offers keeps your build in place. [#73](https://github.com/pegasd/mod-ravenswatch-buddy/pull/73) [#89](https://github.com/pegasd/mod-ravenswatch-buddy/pull/89)
+- **Desktop** — Remote libraries share artwork. Forgetting a device removes its local cache. Large transfers have limits, and partial refreshes leave other devices accessible. [#64](https://github.com/pegasd/mod-ravenswatch-buddy/pull/64) [#72](https://github.com/pegasd/mod-ravenswatch-buddy/pull/72)
+- **Desktop + In-game** — Suggestions weigh talent rarity, specific combinations, health and feather reserves. Co-op spending and picks require clearer evidence before Buddy credits them to you. [#68](https://github.com/pegasd/mod-ravenswatch-buddy/pull/68) [#76](https://github.com/pegasd/mod-ravenswatch-buddy/pull/76)
+- **Installer** — On Windows, select both components and use **Ravenswatch with Buddy** to play and record. The portable ZIP is viewer-only. Windows uses standard telemetry, so some randomized choices and shop advice may be missing. Linux enhanced telemetry grants native access to every loaded mod. Enable it only with trusted mods. [#95](https://github.com/pegasd/mod-ravenswatch-buddy/pull/95)
 
 ### Fixed
 
-- **Installer** — Launch the Windows viewer, Setup helpers and SSH refreshes without a console window. Distinguish the play shortcut from the viewer and keep script output available through the installed CLI.
-- **In-game** — Recognize Windows game windows with title suffixes, check the selected installation before attaching and point failed launches to the log.
+- **Desktop + In-game** — Keep more solo runs together across chapter loads, resumed levels and the epilogue. Recover item stacks and talent order without counting restored pickups twice. [#77](https://github.com/pegasd/mod-ravenswatch-buddy/pull/77) [#84](https://github.com/pegasd/mod-ravenswatch-buddy/pull/84) [#86](https://github.com/pegasd/mod-ravenswatch-buddy/pull/86) [#91](https://github.com/pegasd/mod-ravenswatch-buddy/pull/91)
+- **Desktop + In-game** — Handle later-level checkpoints and keep solo restore and backup logic out of co-op. **Backups are opt-in. Restoring on Linux replaces the entire profile, including permanent progression.** Buddy keeps a recovery copy. [#75](https://github.com/pegasd/mod-ravenswatch-buddy/pull/75) [#76](https://github.com/pegasd/mod-ravenswatch-buddy/pull/76) [#77](https://github.com/pegasd/mod-ravenswatch-buddy/pull/77)
+- **Desktop + In-game** — Keep Wukong’s build through Transfiguration and recognize Scarlet’s Evisceration in choices and older recordings. [#85](https://github.com/pegasd/mod-ravenswatch-buddy/pull/85) [#93](https://github.com/pegasd/mod-ravenswatch-buddy/pull/93)
+- **In-game** — Keep local ability icons when Gamescope changes resolution, show a lock before Ultimate unlocks and accept Steam captures with two extra scanlines. [#94](https://github.com/pegasd/mod-ravenswatch-buddy/pull/94) [#96](https://github.com/pegasd/mod-ravenswatch-buddy/pull/96)
+- **Desktop** — Windows viewers open without a console, support XInput controllers and use the system OpenSSH client. [#62](https://github.com/pegasd/mod-ravenswatch-buddy/pull/62) [#63](https://github.com/pegasd/mod-ravenswatch-buddy/pull/63) [#95](https://github.com/pegasd/mod-ravenswatch-buddy/pull/95)
 
-- **In-game** — Keep local ability icons on results when Gamescope changes resolution. Accept Steam screenshots with up to two extra scanlines when creating Buddy copies.
-- **Desktop** — Center party labels and the switch hint alongside the player buttons.
-- **In-game** — Show the game’s skill lock on the results screen for a still-locked Ultimate before level 5.
-
-- **Desktop + In-game** — Recognize Scarlet’s Evisceration in Run History and restore talent suggestions when it appears in a choice.
-- **Desktop + In-game** — Keep the saved inventory, damage and run link when a solo hero gains a level as the next chapter loads. Sandman can suggest purchases again without hiding the new level.
-- **Desktop + In-game** — Recognize Kintarō’s Berserk in live choices and recorded runs. Buddy can rank both offers again and describes Berserk as an internal damage talent instead of a heal.
-- **Desktop** — Use the same folders for local, remote and All Devices history. Archived copies stay out of the list, and moving a recording out of the active folder hides it after the next successful sync.
-- **Desktop** — Show library and sync notices beside the device selector, with details in Settings. Profile backups without a playable chapter are listed separately from unreadable files.
-- **CLI** — Recognize a Magic Mirror purchase after a solo transformation when a single matching grant and verified shard spend agree despite missing registration counters.
-- **In-game** — Preserve solo Sun Wukong’s inventory, talent roster and verified shard balance when Transfiguration leaves the game tracking a temporary hero.
-- **Desktop + In-game** — Keep a resumed run together when loading briefly shows level 32 or the player spends several minutes on the chapter results screen. Include checkpoint damage when the final score confirms it.
-- **Desktop** — Keep checkpoint items in the build without listing them as fresh pickups when a resumed chapter loads. Extra copies picked up during loading still appear in the Chronicle.
-- **Desktop + In-game** — Keep a verified solo Wukong inventory owner when the hero name briefly disappears. Treat missing counters during Transfiguration as unavailable instead of assuming zero.
-- **Desktop + In-game** — Recover solo item stacks after advancing from a resumed chapter when the inventory sample confirms every checkpoint and pickup count.
-- **Desktop** — Show talents in pick order across upgrades and resumes. Recover confirmed picks from older Wukong recordings after a stuck transformation and fill missing inventory at chapter load when independent counts agree, without logging carried items as new pickups.
-- **Desktop** — Run History accounts for damage cards traded to Dodger when both the stack and ability bonus drop. A stale checkpoint no longer adds the traded card back to a linked run.
-- **Desktop + In-game** — Recognize epilogue checkpoints and keep the House of Nightmares in the same run when the game briefly reports level 32. Preserve the final result, hero icons and verified full-run damage when the menu appears before the score screen.
-- **Desktop** — Use the saved game clock to remove excess loading time between chapters in resumed runs.
-- **Desktop + In-game** — Keep co-op safeguards active through temporary disconnects. Reject conflicting teammate identities when matching combat damage or checking partner-only talents.
-- **In-game** — Keep a local reward or talent choice visible when another player interacts at the same time. Refresh Sandman stock without assigning unowned purchases, key use or stat gains to your hero.
-- **Desktop** — Keep stale chest cards hidden when the map covers a reroll in Run History.
-- **Desktop** — Match final ally damage by map and combat slot, including an ally whose first hit lands just before the results screen.
-- **In-game** — Keep pending talent cards after spending a Star of Fate on Hua’s three map reveals.
-- **CLI** — Report observed Star balances for gains and spends, and collapse duplicate melody starts in history.
-- **CLI** — Estimate consecutive upgrades of the same Sandman talent in a single sample when the shop and discounts stay unchanged.
-- **CLI** — Keep unattributed co-op events out of personal purchase and pick comparisons. Distinguish inventory readings that agree with a resumed checkpoint and subsequent grants despite a registration mismatch.
-
-- **Desktop + In-game** — Recognize saved chapters above level 10 for automatic backups, restoration and inventory tracking after a resume.
-- **In-game** — Keep the confirmed Light Feet bonus visible when a temporary Wukong form reports default cooldowns.
-- **In-game** — Keep Sun Wukong’s solo talents and item grants with their owner when RSMM keeps reporting a temporary hero after Transfiguration. Use local combat and talent selections to detect his return.
-- **Desktop + In-game** — Ignore unattributed Sandman spending when scoring Golden Egg in co-op, even when only one hero has spawned.
-- **In-game** — Keep overlapping co-op interactions separate so another player’s request or cancellation cannot replace your pending reward context.
-- **Desktop + In-game** — Keep solo checkpoints, restore markers, pickup recovery and reroll assumptions out of co-op. Party menus no longer pause the estimated clock when the game clock is missing.
-- **Desktop** — Forgetting a server clears its local cache and removes it from All Devices. Combine artwork from available libraries so older caches cannot hide difficulty and modifier icons.
-- **Desktop** — Show partial SSH refreshes and their limits while keeping reachable hosts online. Report malformed recordings and keep a readable live copy available when its archive is corrupt.
-- **Desktop + In-game** — Check the telemetry version and event window before using live data. Preserve older recordings and report unknown item grants even when the collector cannot name them.
-- **Desktop + In-game** — Flag unverified game builds in Run History and diagnostics. Reuse item and skill catalogs across checkpoint reads.
-- **Desktop + In-game** — Show when an unrecognized item prevents Buddy from verifying the inventory against its catalog.
-- **Desktop** — Bound SSH responses, per-refresh downloads, and the size of remote library and artwork caches.
-- **Desktop** — Use the Windows system OpenSSH client for remote libraries.
-- **Desktop** — Use Windows XInput for compatible controllers and load its DLL from the Windows system directory.
-- **Desktop + In-game** — Ignore a single unreadable telemetry sample so a partial state-file write does not create a gap in a recording.
-- **Desktop + In-game** — Lead ranked talent suggestions with the strongest specific interaction and keep item conflicts visible when completing a set.
-- **Desktop + In-game** — Validate checkpoint profile filenames before verification or retention cleanup.
-- **Desktop** — Run History reports unreadable library files and retries them after they change, while keeping readable runs available.
-- **Desktop** — Limit decompressed recording size and individual line length while reading Run History files.
-- **CLI** — `history` recovers missing map reveal counts from chapter totals when several events arrive together.
-- **Desktop** — Switching to a controller or keyboard clears lingering mouse highlights and tooltips, including the Favorite hint.
+[Full comparison](https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.2.0...v0.3.0)
 
 ## [0.2.0] - 2026-12-20
 
