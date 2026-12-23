@@ -366,6 +366,9 @@ impl Run {
                 }
             }
         }
+        if let Some(label) = r.get("review_transaction").and_then(Value::as_str) {
+            changes.push((Kind::Item, label.into()));
+        }
         if self.new_offers(&frame) {
             changes.push((Kind::Choice, format!("Choice · {}", frame.offers)));
         }
@@ -411,6 +414,21 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
             .unwrap_or_default()
     };
     recovery.update(&mut row);
+    row.remove("review_transaction");
+    if let Some(label) = recovery.interactions.observe(&row) {
+        row.insert("review_transaction".into(), label.into());
+    }
+    if row.get("bridge_provider").is_some_and(|v| v == "native")
+        && let Some(slots) = row
+            .get("shop_slots")
+            .and_then(Value::as_str)
+            .and_then(items::slots)
+    {
+        row.insert(
+            "shop_revision".into(),
+            slots.iter().filter(|s| s.1).count().into(),
+        );
+    }
     if row
         .get("party_rows")
         .and_then(Value::as_array)
@@ -430,6 +448,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
             "chapter"
                 | "selection_serial"
                 | "shop_revision"
+                | "review_transaction"
                 | "game_session_size"
                 | "reported_players"
                 | "local_confirmed"

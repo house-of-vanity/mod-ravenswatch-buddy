@@ -1,3 +1,4 @@
+pub(crate) mod interactions;
 mod mirror;
 
 use crate::{Result, Snapshot, coach, player_events};
@@ -78,6 +79,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut feathers = None;
     let mut stars = None;
     let mut melody_start = None;
+    let mut interactions = interactions::Interactions::default();
     let mut native_melodies = HashSet::new();
     let mut previous_menu = None;
     let mut mirror_before = None;
@@ -88,6 +90,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     for event in player_events(input) {
         let event = event?;
         let Snapshot::Fresh(row) = event.snapshot else {
+            interactions = Default::default();
             feathers = None;
             stars = None;
             melody_start = None;
@@ -100,6 +103,9 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         let multiplayer = crate::coach::party(&row);
         let sec = event.elapsed_ms / 1000;
         let stamp = format!("{:02}:{:02}", sec / 60, sec % 60);
+        if let Some(label) = interactions.observe(&row) {
+            writeln!(out, "{stamp}  {label}")?;
+        }
         if row.get("bridge_provider").and_then(Value::as_str) == Some("native") {
             for melody in crate::melodies::completed(&row) {
                 let info = melody.for_run(&row);
