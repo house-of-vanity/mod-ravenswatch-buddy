@@ -20,7 +20,7 @@ impl Corpse {
             "Armor" => ("Armor", Some(("armor", 1., "Armor"))),
             "Dmg" => ("Damage", Some(("attack_power", 100., "% damage"))),
             "Vitality" => ("Vitality", Some(("vitality", 100., "Vitality"))),
-            "PowerUp" if !health_cost => ("Consumable", None),
+            "PowerUp" => ("Consumable", None),
             _ => return None,
         };
         Some(Self {
@@ -58,5 +58,24 @@ impl Corpse {
             gain?
         };
         Some(format!("Corpse · {effect}"))
+    }
+}
+
+#[test]
+fn archived_corpse_rewards_preserve_both_risk_types() {
+    for (id, label) in [
+        ("Armor", "Armor"),
+        ("DS", "Dream Shards"),
+        ("Dmg", "Damage"),
+        ("PowerUp", "Consumable"),
+        ("Reroll", "Star of Fate"),
+        ("Vitality", "Vitality"),
+    ] {
+        for (risk, health) in [("Lose_Health", true), ("Vulnerable", false)] {
+            let resource = format!("Refugee_Scenario_Corpse_Reward_Rand_{id}_{risk}");
+            let offer = Corpse::parse(&resource).unwrap();
+            assert_eq!(offer.reward, label);
+            assert_eq!(offer.health_cost, health);
+        }
     }
 }

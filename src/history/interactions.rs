@@ -273,6 +273,7 @@ fn corpse_only_attributes_the_matching_effect_once_on_close() {
         (4, 386, 30784, Some("Corpse · +1 Star of Fate")),
         (3, 251, 30784, Some("Corpse · -135 HP")),
         (3, 386, 30784, None),
+        (3, 379, 30784, None),
         (4, 251, 30784, None),
         (4, 386, 31500, None),
     ] {
