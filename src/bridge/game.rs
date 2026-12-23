@@ -1,6 +1,7 @@
 //! Ravenswatch 1.06.02.03.27532 only. Layouts are relative to the verified image.
 //! Validate entity membership, local ownership and health before accepting a frame.
 mod loadout;
+mod scene;
 use serde::Serialize;
 use std::ops::Range;
 
@@ -13,7 +14,7 @@ const LEVEL: u64 = 0xf24888;
 const REPORT: u64 = 0x143dd28;
 
 fn valid(p: u64) -> bool {
-    (0x10000..0x7fff_ffff_0000).contains(&p) && p % 8 == 0
+    (0x10000..0x7fff_ffff_0000).contains(&p) && p.is_multiple_of(8)
 }
 pub(super) trait Image {
     fn base(&self) -> u64;
@@ -228,6 +229,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
 // increments at chapter entry. Keep only a validated controller between polls.
 #[derive(Default)]
 pub(super) struct Reader {
+    scene: Option<scene::Scene>,
     local: Option<u64>,
     group: Option<u64>,
     ranges: Vec<Region>,
@@ -236,13 +238,26 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    pub fn poll(&mut self, game: &impl Image) -> Option<Hero> {
-        if let (Some(hero), Some(group)) = (self.local, self.group) {
-            if let Some(result) = sample(game, hero, group) {
-                return Some(result);
-            }
-            *self = Self::default();
+    pub fn enrich(&self, game: &impl Image, row: &mut crate::coach::Row) {
+        if let Some(scene) = &self.scene {
+            scene.read(game, row);
         }
+    }
+
+    pub fn poll(&mut self, game: &impl Image) -> Option<Hero> {
+        let current = if let (Some(hero), Some(group)) = (self.local, self.group) {
+            if let Some(result) = sample(game, hero, group) {
+                if self.scene.is_some() || self.ranges.is_empty() {
+                    return Some(result);
+                }
+                Some(result)
+            } else {
+                *self = Self::default();
+                None
+            }
+        } else {
+            None
+        };
         if self.retry > 0 {
             self.retry -= 1;
             return None;
@@ -256,6 +271,8 @@ impl Reader {
         let find = memchr::memmem::Finder::new(&needle);
         let xp_needle = (game.base() + LEVEL).to_le_bytes();
         let xp_find = memchr::memmem::Finder::new(&xp_needle);
+        let scene_needle = (game.base() + scene::CLASS).to_le_bytes();
+        let scene_find = memchr::memmem::Finder::new(&scene_needle);
         let mut block = vec![0; 256 * 1024];
         let mut budget: usize = 32 << 20;
         while budget > 0 {
@@ -265,6 +282,9 @@ impl Reader {
                         "Bridge: hero/local/owner/health/group/progress {:?}",
                         self.counts
                     );
+                }
+                if current.is_some() {
+                    return current;
                 }
                 self.local = None;
                 self.group = None;
@@ -279,6 +299,18 @@ impl Reader {
             }
             budget = budget.saturating_sub(n);
             if !game.copy(start, &mut block[..n]) {
+                continue;
+            }
+            for offset in scene_find.find_iter(&block[..n]) {
+                if let Some(scene) = scene::Scene::find(game, start + offset as u64) {
+                    self.scene = Some(scene);
+                    if current.is_some() {
+                        self.ranges.clear();
+                        return current;
+                    }
+                }
+            }
+            if current.is_some() {
                 continue;
             }
             for offset in xp_find.find_iter(&block[..n]) {
@@ -324,10 +356,12 @@ impl Reader {
                         frame.damage.is_some()
                     );
                 }
-                self.ranges.clear();
+                if self.scene.is_some() {
+                    self.ranges.clear();
+                }
                 return Some(frame);
             }
         }
-        None
+        current
     }
 }

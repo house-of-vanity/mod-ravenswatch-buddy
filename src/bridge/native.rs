@@ -78,6 +78,7 @@ impl Collector {
         if let Some(seed) = phase.seed {
             row.insert("random_seed".into(), seed.into());
         }
+        self.reader.enrich(game, &mut row);
         Ok(Snapshot::Fresh(row))
     }
 }

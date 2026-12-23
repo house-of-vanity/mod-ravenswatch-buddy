@@ -13,7 +13,7 @@ pub(super) fn talents(game: &impl Image, hero: u64, entity: u64) -> Option<Talen
     let slots = game.bytes::<320>(base)?;
     let mut names = vec![];
     let mut tiers = vec![];
-    for slot in slots.chunks_exact(32) {
+    for slot in slots.as_chunks::<32>().0 {
         let c = u64::from_le_bytes(slot[..8].try_into().ok()?);
         if c == 0 {
             continue;
