@@ -177,7 +177,11 @@ fn keep_only_one_previous_launch_log() {
     use std::fs;
     let tmp = crate::library::tests::Temp::new();
     let dir = tmp.0.join("logs");
-    launch_log(&dir).unwrap().set_len(1024 * 1024).unwrap();
+    use std::io::Write;
+    launch_log(&dir)
+        .unwrap()
+        .write_all(&vec![0; 1024 * 1024])
+        .unwrap();
     let old = dir.join("bridge.previous.log");
     fs::write(&old, "older").unwrap();
     assert_eq!(launch_log(&dir).unwrap().metadata().unwrap().len(), 0);
