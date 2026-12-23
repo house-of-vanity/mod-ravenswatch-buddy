@@ -42,9 +42,19 @@ fn number(row: &Row, key: &str) -> Option<f64> {
     (n.is_finite() && n >= 0.).then_some(n)
 }
 
+// Legacy actor swaps can expose an uninitialized score word.
+const INVALID_COUNTER: f64 = 0xcccc_cccc_u32 as f64;
+
+pub(crate) fn missing_counter(row: &Row) -> bool {
+    row.get("damage").and_then(|v| v.as_f64()) == Some(INVALID_COUNTER)
+}
+
 // Some SDK builds read the game's float counter as a u32. Only accept that
 // interpretation when the independently accumulated hit amounts agree.
 pub(crate) fn game_total(raw: f64, observed: f64) -> Option<f64> {
+    if raw == INVALID_COUNTER {
+        return None;
+    }
     let matches =
         |n: f64| n.is_finite() && n >= 0. && (n - observed).abs() <= 1.0_f64.max(observed * 0.02);
     if matches(raw) {
@@ -371,7 +381,9 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
     }
     let raw: f64 = KINDS.iter().map(|k| n(&format!("dealt_{k}"))).sum();
     write!(out, "Recorded {raw:.0}")?;
-    if let Some(game) = row.get("damage").and_then(|v| v.as_f64()) {
+    if missing_counter(row) {
+        write!(out, " · Game total unavailable")?;
+    } else if let Some(game) = row.get("damage").and_then(|v| v.as_f64()) {
         if let Some(value) = verified {
             write!(out, " · Game total {value:.0}")?;
             if game != value {

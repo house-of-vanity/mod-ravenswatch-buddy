@@ -32,6 +32,8 @@ struct Report {
     picked_suggestion: usize,
     absent_at_confirmation: usize,
     unchanged_after_spend: usize,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    first_inventory_gap: BTreeMap<String, signals::InventoryGap>,
     inventory_frames: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     inventory_probe_frames: BTreeMap<&'static str, usize>,
@@ -191,19 +193,21 @@ impl Menu {
         if !complete {
             return;
         }
-        report.compared += 1;
-        if self
-            .selected
-            .is_some_and(|pick| self.advice.contains(&pick))
-        {
-            report.picked_suggestion += 1;
-        }
-        if self
+        // Preserve stale-card warnings but exclude impossible picks from agreement rates.
+        let absent = self
             .advice
             .iter()
-            .any(|name| !self.proposals.contains(name))
-        {
+            .any(|name| !self.proposals.contains(name));
+        if absent {
             report.absent_at_confirmation += 1;
+        } else {
+            report.compared += 1;
+            if self
+                .selected
+                .is_some_and(|pick| self.advice.contains(&pick))
+            {
+                report.picked_suggestion += 1;
+            }
         }
         for name in &self.advice {
             if !self.proposals.contains(name) {
@@ -262,6 +266,7 @@ impl Replay {
         let verified_total = damage.and(total.verified).filter(|_| !since_resume);
         if damage.is_some()
             && row.contains_key("damage")
+            && !combat::missing_counter(&row)
             && verified_total.is_none()
             && !since_resume
         {
@@ -419,7 +424,10 @@ impl Replay {
                 .or_default() += 1;
         }
         if let Some(status) = text(row, "inventory_status") {
-            let status = if status == "registration_mismatch" && self.legacy_chapter_reload(row) {
+            let recovered = signals::recovered_partial(row);
+            let status = if recovered {
+                "recovered_partial"
+            } else if status == "registration_mismatch" && self.legacy_chapter_reload(row) {
                 "legacy_chapter_reload"
             } else {
                 status
@@ -429,6 +437,15 @@ impl Replay {
                 .inventory_frames
                 .entry(status.to_owned())
                 .or_default() += 1;
+            if matches!(
+                status,
+                "owner_unavailable" | "registration_mismatch" | "invalid"
+            ) && !report.first_inventory_gap.contains_key(status)
+            {
+                report
+                    .first_inventory_gap
+                    .insert(status.into(), signals::InventoryGap::new(row, elapsed));
+            }
             if status == "owner_unavailable" {
                 report
                     .warnings
@@ -448,6 +465,7 @@ impl Replay {
                     .insert(format!("inventory {status}{context}"));
             }
             if status != "reconciled"
+                && !recovered
                 && (text(row, "active_items").is_some_and(|s| !s.is_empty())
                     || row
                         .get("item_stacks")
@@ -600,6 +618,9 @@ fn audit(input: impl BufRead) -> Result<Report> {
         );
         player.observe(&mut row);
         signals::observe(&row, &mut replay.report.signals);
+        if combat::missing_counter(&row) {
+            replay.report.signals.insert("unavailable_damage_counter");
+        }
         if let Some(status) = text(&row, "buddy_status") {
             replay.finish(if replay.finale.recovered_victory(&row) {
                 "victory"
@@ -893,6 +914,7 @@ mod tests {
         assert_eq!((repeated.unchanged_after_spend, repeated.compared), (1, 1));
         assert!(repeated.warnings.is_empty());
         let stale = roll("Damage_Power");
+        assert_eq!(stale.compared, 0);
         assert_eq!((stale.absent_at_confirmation, stale.warnings.len()), (1, 1));
     }
 
@@ -966,6 +988,47 @@ mod tests {
             "victory"
         );
         assert_eq!(check(&[a, b, Value::Null, end]).runs[0].outcome, "unknown");
+    }
+
+    #[test]
+    fn first_counter_gap_preserves_the_original_disagreement() {
+        let mut row = json!({"chapter":0,"hero_name":"Pied Piper","grant_history":"first_chapter","grant_observer":true,
+            "grant_totals":"Damage_Attack=2|Damage_Power=1","item_registrations":3,"item_registrations_flagged":3});
+        let first = row.clone();
+        row["item_registrations"] = json!(4);
+        let gap = row.clone();
+        row["item_registrations"] = json!(5);
+        let r = check(&[first, gap, row]);
+        let evidence = json!(r.first_inventory_gap);
+        let sample = &evidence["registration_mismatch"];
+        assert_eq!(sample["elapsed_ms"], 1);
+        assert_eq!(sample["grants"], 3);
+        assert_eq!(sample["registrations"], 4);
+        assert_eq!(sample["flagged"], 3);
+        assert_eq!(r.inventory_frames["registration_mismatch"], 2);
+    }
+
+    #[test]
+    fn reconstructed_stacks_are_partial_and_cannot_exempt_live_inventory() {
+        let mut row = json!({"inventory_status":"partial","recovered_event":"Selected","recovered_kind":"item","item_stacks":{"Damage_Attack":1}});
+        let r = check(&[row.clone()]);
+        assert_eq!(r.inventory_frames["recovered_partial"], 1);
+        assert!(r.warnings.is_empty());
+        row["active_items"] = json!("Damage_Attack");
+        assert_eq!(check(&[row.clone()]).warnings.len(), 1);
+        row.as_object_mut().unwrap().remove("active_items");
+        row["item_stacks"]["Damage_Attack"] = json!(0);
+        assert_eq!(check(&[row]).warnings.len(), 1);
+    }
+
+    #[test]
+    fn uninitialized_score_is_missing_evidence_and_never_a_verified_total() {
+        let r = check(&[json!({"combat_run":1,"enemy_damage_power":37,"damage":3435973836_u64})]);
+        assert!(r.signals.contains("unavailable_damage_counter"));
+        assert_eq!(r.runs[0].verified_total, None);
+        assert_eq!(r.runs[0].damage, Some(37.));
+        assert!(r.warnings.is_empty());
+        assert_eq!(combat::game_total(3435973836., 3435973836.), None);
     }
 
     #[test]
