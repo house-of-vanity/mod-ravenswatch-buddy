@@ -271,7 +271,10 @@ impl Run {
             let solo = num(r, "hero_count") == Some(1)
                 && !multiplayer
                 && num(r, "game_session_size").is_none_or(|n| n == 1);
-            if down {
+            let partner = || party::standing_partner(last?, &frame);
+            if down && let Some(name) = partner() {
+                changes.push((Kind::Loss, format!("{name} entered Death’s Door")));
+            } else if down {
                 changes.push((
                     Kind::Loss,
                     if solo {
@@ -292,7 +295,14 @@ impl Run {
             }
             let token = increased("token_revives");
             let altar = increased("altar_revives");
-            if increased("hero_revives") && !token && !altar {
+            if increased("hero_revives")
+                && !token
+                && !altar
+                && !down
+                && let Some(name) = partner()
+            {
+                changes.push((Kind::Loss, format!("{name} revived")));
+            } else if increased("hero_revives") && !token && !altar {
                 let label = if multiplayer {
                     "Party member revived"
                 } else {
@@ -370,6 +380,11 @@ impl Run {
         }
         if let Some(label) = r.get("review_transaction").and_then(Value::as_str) {
             changes.push((Kind::Item, label.into()));
+        }
+        if frame.party.len() > 1
+            && let Some(previous) = last
+        {
+            party::build_changes(previous, &frame, &mut changes);
         }
         if self.new_offers(&frame) {
             changes.push((Kind::Choice, format!("Choice · {}", frame.offers)));
@@ -790,7 +805,11 @@ impl Progress {
                 // Stop at the last gameplay sample, before the loading screen.
                 run.trim_tail_gap();
                 if matches!(status, "victory" | "defeat") && row.contains_key("final_run") {
-                    let players = &mut run.frames.last_mut().unwrap().party;
+                    let (last_frame, previous) = run.frames.split_last_mut().unwrap();
+                    if let Some(prev) = previous.last() {
+                        party::ending_identity(last_frame, prev, &row);
+                    }
+                    let players = &mut last_frame.party;
                     party::finish(players, &row);
                     let last = &mut Arc::make_mut(players)[0];
                     // A late hit invalidates the engine total, not the verified chapter baseline.
@@ -1893,6 +1912,85 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Entered Death’s Door", "Feather revival", "Hero revived"]
         );
+    }
+
+    #[test]
+    fn only_confirmed_ally_stacks_enter_the_timeline() {
+        let sample = |n, status: &str| {
+            json!({"hero_name":"Juliet","party_rows":[{},{
+            "hero_name":"Romeo","slot":2,"epoch":1,"inventory_status":status,
+            "item_stacks":{"Damage_Power":n}}]})
+        };
+        let run = timed(&[
+            (0, sample(1, "reconciled")),
+            (500, sample(2, "reconciled")),
+            (900, sample(0, "partial")),
+            (1100, sample(2, "reconciled")),
+        ]);
+        let items: Vec<_> = run.marks.iter().filter(|m| m.kind == Kind::Item).collect();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].label.starts_with("Romeo · "));
+        assert!(items[0].label.ends_with("×2"));
+    }
+
+    #[test]
+    fn only_a_standing_local_duo_can_identify_a_downed_partner() {
+        let sample = |hp, down, revives| {
+            json!({"hero_name":"Pied Piper","combat_run":2,
+            "hero_count":2,"game_session_size":2,"is_connected_to_session":1,"hp":hp,
+            "deathdoor_hero_count":down,"hero_revives":revives,"local_confirmed":true,
+            "roster_status":"matched","lobby_self":"Pied Piper","lobby_allies":"Scarlet",
+            "party_1_pick":"Scarlet","party_1_label":"Ally 1","party_1_slot":2,
+            "party_epoch":1,"party_1_epoch":1})
+        };
+        let run = timed(&[
+            (0, sample(10, 0, 0)),
+            (100, sample(10, 1, 0)),
+            (200, sample(10, 0, 1)),
+            (300, sample(0, 1, 1)),
+        ]);
+        let losses: Vec<_> = run
+            .marks
+            .iter()
+            .filter(|m| m.kind == Kind::Loss)
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(
+            losses,
+            [
+                "Scarlet entered Death’s Door",
+                "Scarlet revived",
+                "Party member entered Death’s Door"
+            ]
+        );
+    }
+
+    #[test]
+    fn scarlet_keeps_ability_art_only_across_a_verified_result_boundary() {
+        let prior = json!({"combat_run":2,"hero_name":"Pied Piper","hero_count":2,
+            "game_session_size":2,"local_confirmed":true,"roster_status":"matched",
+            "lobby_self":"Pied Piper","lobby_allies":"Scarlet","party_1_pick":"Scarlet",
+            "party_1_label":"Ally 1","party_1_slot":2,"party_1_epoch":1});
+        let last = json!({"combat_run":2,"hero_name":"Pied Piper","hero_count":1,
+            "game_session_size":2,"local_confirmed":true,"is_connected_to_session":1,
+            "roster_status":"uncertain","party_epoch":1,"party_1_slot":2,"party_1_epoch":1,
+            "party_1_label":"Ally 1","party_1_enemy_hits":378});
+        let result = json!({"buddy_status":"defeat","final_run":2,"final_party_epoch":1,
+            "final_party_1_slot":2,"final_party_1_epoch":1});
+        let replay = |row: Value| timed(&[(0, prior.clone()), (500, row), (900, result.clone())]);
+        let run = replay(last.clone());
+        assert_eq!(hero(&run.at(500).party[1]), "Scarlet");
+        assert_eq!(run.at(500).party[1]["enemy_hits"], 378);
+        for (k, v) in [
+            ("party_1_slot", json!(3)),
+            ("party_1_epoch", json!(2)),
+            ("is_connected_to_session", json!(0)),
+            ("party_1_pick", json!("Romeo")),
+        ] {
+            let mut changed = last.clone();
+            changed[k] = v;
+            assert_eq!(hero(&replay(changed).at(500).party[1]), "Ally 1");
+        }
     }
 
     #[test]
