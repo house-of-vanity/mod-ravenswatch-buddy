@@ -153,24 +153,41 @@ fn progress(game: &impl Image, group: u64) -> Option<(u32, u32)> {
     ((1..=32).contains(&level) && xp < 10_000_000).then_some((level, xp))
 }
 
+#[derive(PartialEq)]
+struct Owner {
+    entity: u64,
+    cc: u64,
+    stars: u64,
+    score: u64,
+}
+
 fn owner(game: &impl Image, hero: u64) -> Option<u64> {
+    Some(binding(game, hero)?.entity)
+}
+
+fn binding(game: &impl Image, hero: u64) -> Option<Owner> {
     if !game.typed(hero, HERO) || game.bytes::<1>(hero + 0x1dc8)? != [1] {
         return None;
     }
-    game.ptr(hero + 0x1dc0)?;
-    game.ptr(hero + 0x1df0)?;
+    let stars = game.ptr(hero + 0x1dc0)?;
+    let score = game.ptr(hero + 0x1df0)?;
     let entity = game.ptr(hero + 8)?;
     let cc = game.ptr(hero + 0x2f8)?;
     if !game.typed(entity, ENTITY) || !game.typed(cc, CHARACTER) || game.ptr(cc + 8) != Some(entity)
     {
         return None;
     }
-    Some(entity)
+    Some(Owner {
+        entity,
+        cc,
+        stars,
+        score,
+    })
 }
 
 // Per-ability totals immediately follow the score total. Reject torn updates.
-fn score(game: &impl Image, hero: u64) -> Option<(f32, [f32; 8])> {
-    let addr = game.ptr(hero + 0x1df0)? + 0xa8;
+fn score(game: &impl Image, source: u64) -> Option<(f32, [f32; 8])> {
+    let addr = source + 0xa8;
     let data = game.bytes::<36>(addr)?;
     let mut values = [0.; 9];
     for (v, bytes) in values.iter_mut().zip(data.as_chunks::<4>().0) {
@@ -185,8 +202,9 @@ fn score(game: &impl Image, hero: u64) -> Option<(f32, [f32; 8])> {
 }
 
 fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
-    let entity = owner(game, hero)?;
-    let hp_obj = game.ptr(game.ptr(hero + 0x2f8)? + 0x78)?;
+    let bound = binding(game, hero)?;
+    let entity = bound.entity;
+    let hp_obj = game.ptr(bound.cc + 0x78)?;
     if !game.typed(hp_obj, HIT_POINT) || game.ptr(hp_obj + 8) != Some(entity) {
         return None;
     }
@@ -201,7 +219,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
     }
     let (level, xp) = progress(game, group)?;
     let hero_name = resource(game, entity).as_deref().and_then(name);
-    let score = score(game, hero);
+    let score = score(game, bound.score);
     let sources = score
         .map(|(_, values)| {
             [
@@ -214,8 +232,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
         })
         .unwrap_or_default();
     let rerolls = game
-        .ptr(hero + 0x1dc0)
-        .and_then(|p| game.bytes(p + 0x16))
+        .bytes(bound.stars + 0x16)
         .map(u16::from_le_bytes)
         .filter(|n| *n <= 999);
     let frame = Hero {
@@ -227,7 +244,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
         hero_name,
         damage: score.map(|(total, _)| total),
         engine_best_hit: score.and_then(|(total, _)| {
-            game.float(game.ptr(hero + 0x1df0)? + 0xcc)
+            game.float(bound.score + 0xcc)
                 .filter(|n| *n > 0. && *n <= total)
         }),
         sources,
@@ -236,7 +253,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
         objects: loadout::objects(game, hero),
         stats: report(game),
     };
-    (owner(game, hero) == Some(entity)).then_some(frame)
+    (binding(game, hero) == Some(bound)).then_some(frame)
 }
 
 // No game calls. Search only for the local controller's exact class, in bounded
@@ -367,7 +384,10 @@ impl Reader {
                 }
                 // Character selection also creates a local hero with valid HP.
                 // Only a playable hero owns a live run score and HUD mirror.
-                if owner(game, addr).is_some() && score(game, addr).is_some() {
+                if binding(game, addr)
+                    .and_then(|b| score(game, b.score))
+                    .is_some()
+                {
                     self.local = Some(addr);
                 }
             }

@@ -622,3 +622,30 @@ fn notes_are_local_and_never_award_an_effect() {
         g.put(p, &old);
     }
 }
+
+struct CountReads {
+    image: Fixture,
+    calls: std::cell::Cell<usize>,
+}
+
+impl Image for CountReads {
+    fn base(&self) -> u64 {
+        self.image.base()
+    }
+    fn regions(&self) -> Vec<Region> {
+        self.image.regions()
+    }
+    fn copy(&self, address: u64, buffer: &mut [u8]) -> bool {
+        self.calls.set(self.calls.get() + 1);
+        self.image.copy(address, buffer)
+    }
+}
+#[test]
+fn sample_read_budget() {
+    let g = CountReads {
+        image: Fixture::new(),
+        calls: Default::default(),
+    };
+    sample(&g, LOCAL, GROUP).unwrap();
+    assert!(g.calls.get() <= 42);
+}
