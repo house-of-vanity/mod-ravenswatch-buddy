@@ -475,6 +475,12 @@ fn only_owned_displayed_melodies_count() {
         g.put(0x21c00, format!("{name}\0").as_bytes());
         assert_eq!(loadout::melodies(&g, LOCAL).as_deref(), Some(id));
         assert!(crate::melodies::Melody::parse(id).is_some());
+        // A second displayed slot is still loading and has no linked effect.
+        g.q(base + 8, 2 + (8 << 32));
+        g.q(base + 24, 1 + (8 << 32));
+        assert_eq!(loadout::melodies(&g, LOCAL).as_deref(), Some(id));
+        g.q(base + 8, 1 + (8 << 32));
+        g.q(base + 24, 2 + (8 << 32));
     }
     for (p, n) in [
         (0x21570, BODY),
