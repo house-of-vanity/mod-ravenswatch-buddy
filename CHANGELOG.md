@@ -20,6 +20,8 @@
 
 ### Fixed
 
+- **In-game** — Sandman recommends an unsold item even at zero shards when Bridge confirms a free Dreamcatcher purchase. Regular discounted prices return when the free purchase is spent.
+
 - **Desktop** — Click a Bridge setting to preview it without changing its value. Use the arrows, keyboard or controller to make changes.
 - **In-game** — Check pending choices more frequently during menu transitions. Sandman can still recommend affordable purchases when Dreamcatcher makes the final price uncertain.
 - **In-game** — The independent overlay now uses Steam’s display in Game Mode even when the game opens on a separate display. A connected Bridge shows its ready message at hero selection.
