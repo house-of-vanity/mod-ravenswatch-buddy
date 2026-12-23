@@ -193,9 +193,11 @@ fn each_legal_order_reaches_the_live_talent_scorer() {
             let other = h
                 .talents
                 .iter()
-                .find(|t| t.stage == 1 && t.partner.is_none() && t.name != a && t.name != b)
+                .find(|t| {
+                    t.stage == 1 && t.rank == 1 && t.partner.is_none() && t.name != a && t.name != b
+                })
                 .unwrap();
-            let row = json!({"hero_name":hero,"hero_rank":9,"skill_menu":1,
+            let mut row = json!({"hero_name":hero,"hero_rank":held.rank.max(offered.rank),"skill_menu":1,
                 "held_talents":held.key,"offer_count":2,"offer_1":offered.key,"offer_2":other.key,
                 "offer_tier_1":0,"offer_tier_2":0});
             let cards = super::ranked_offers(h, row.as_object().unwrap())
@@ -207,6 +209,14 @@ fn each_legal_order_reaches_the_live_talent_scorer() {
                     .any(|(_, t, why)| t.name == offered.name && why == reason),
                 "{hero} {a} {b}"
             );
+            if offered.rank > held.rank {
+                row["hero_rank"] = json!(offered.rank - 1);
+                assert!(
+                    super::ranked_offers(h, row.as_object().unwrap()).is_none(),
+                    "{hero} {} is locked",
+                    offered.name
+                );
+            }
         }
     }
 }
