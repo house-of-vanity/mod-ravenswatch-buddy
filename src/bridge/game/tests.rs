@@ -503,3 +503,48 @@ fn only_owned_displayed_melodies_count() {
         g.put(p, &old);
     }
 }
+
+#[test]
+fn notes_are_local_and_never_award_an_effect() {
+    let mut g = Fixture::new();
+    for (p, n) in [
+        (LOCAL + 0x13d0, 0x21100),
+        (LOCAL + 0x13d8, 1 + (8 << 32)),
+        (0x21100, 0x21500),
+        (0x21500, g.base() + 0xed8f10),
+        (0x21508, 0x21a00),
+        (0x21568, 1),
+        (0x21570, LOCAL),
+        (0x21a00, g.base() + ENTITY),
+        (0x21a28, 0x21b00),
+        (0x21b08, 0x21c00),
+        (0x21668, 0x22000),
+        (0x22320, 6),
+        (LOCAL + 0x1dc0, 0x23000),
+        (0x23048, 0x24000),
+        (0x23050, 1 + (4 << 32)),
+        (0x24008, 0xc978d974 + (2 << 32)),
+    ] {
+        g.q(p, n);
+    }
+    g.put(0x21c00, b"Reveal_Map\0");
+    assert_eq!(
+        loadout::progress(&g, LOCAL),
+        Some(("Long_John_Silver_Melody", 2, 6))
+    );
+    g.q(0x24008, 0xc978d974 + (6 << 32));
+    assert!(loadout::melodies(&g, LOCAL).is_none());
+    for (p, n) in [
+        (0x21570, BODY),
+        (0x21568, 2),
+        (0x24008, 0xc978d974 + (7 << 32)),
+        (0x22320, 0),
+        (0x23050, 129),
+        (0x24008, 0),
+    ] {
+        let old = g.bytes::<8>(p).unwrap();
+        g.q(p, n);
+        assert!(loadout::progress(&g, LOCAL).is_none());
+        g.put(p, &old);
+    }
+}
