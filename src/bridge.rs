@@ -1,14 +1,16 @@
 //! One live observation stream for recording and rendering.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, windows, target_os = "linux"))]
 mod game;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, windows, target_os = "linux"))]
 mod lifecycle;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 mod native;
 #[cfg(target_os = "linux")]
 mod play;
+#[cfg(windows)]
+mod windows;
 #[cfg(target_os = "linux")]
 pub(crate) use play::play;
 
@@ -20,7 +22,7 @@ use std::time::SystemTime;
 
 #[derive(Default)]
 pub(crate) struct LiveProfile {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     native: Option<Box<native::Collector>>,
     game_build: std::cell::OnceCell<Option<&'static str>>,
     player: heroes::Player,
@@ -30,6 +32,14 @@ pub(crate) struct LiveProfile {
 }
 
 impl LiveProfile {
+    #[cfg(windows)]
+    pub(crate) fn independent(game: &std::path::Path, backup: bool) -> Result<Self> {
+        Ok(Self {
+            native: Some(Box::new(native::Collector::new(game, backup)?)),
+            ..Default::default()
+        })
+    }
+
     fn read(path: &std::path::Path) -> Result<Snapshot> {
         Ok(inspect(
             path,
@@ -48,7 +58,7 @@ impl LiveProfile {
         path: &std::path::Path,
         tolerate_io_errors: bool,
     ) -> Result<Option<Snapshot>> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(provider) = &mut self.native {
             let frame = provider.sample(path)?;
             return Ok(Some(self.enrich(frame, path)));
@@ -151,9 +161,9 @@ mod session {
         profile: LiveProfile,
         display: impl FnOnce(&mut dyn FnMut() -> Snapshot) -> Result<()>,
     ) -> Result<()> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         let external = profile.native.is_some();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let external = false;
         let mut fallback = LiveProfile::default();
         let mut direct = || fallback.sample(state).unwrap_or(Snapshot::Invalid);
@@ -221,5 +231,5 @@ mod session {
 #[cfg(any(target_os = "linux", windows))]
 pub use session::session;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) use session::with_profile;

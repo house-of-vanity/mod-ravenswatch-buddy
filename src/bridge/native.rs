@@ -1,4 +1,8 @@
-use super::{game::Reader, lifecycle::Journal, linux::Game};
+#[cfg(target_os = "linux")]
+use super::linux::Game;
+#[cfg(windows)]
+use super::windows::Game;
+use super::{game::Reader, lifecycle::Journal};
 use crate::{Result, Snapshot};
 use std::{
     path::{Path, PathBuf},

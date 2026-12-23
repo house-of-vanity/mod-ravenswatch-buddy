@@ -210,7 +210,7 @@ impl Checkpoint {
             && self.matches_shards(row.get("shards"))
     }
 
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", windows, test))]
     pub(crate) fn native_opening(&self, row: &Row) -> bool {
         row.get("bridge_provider").is_some_and(|v| v == "native")
             && row.get("game_session_size") == Some(&1.into())
