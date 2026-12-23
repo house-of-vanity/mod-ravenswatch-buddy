@@ -557,6 +557,15 @@ fn audit(input: impl BufRead) -> Result<Report> {
             continue;
         };
         replay.report.fresh += 1;
+        if text(&row, "bridge_provider") == Some("native")
+            && replay
+                .previous
+                .as_ref()
+                .is_some_and(|prev| number(prev, "chapter") != number(&row, "chapter"))
+        {
+            replay.flush();
+            active_menu = None;
+        }
         menu_read(
             &row,
             event.elapsed_ms,
