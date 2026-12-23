@@ -1184,11 +1184,11 @@ fn screenshot_copies_require_explicit_device_apply() {
     app.src.host = Some("deck".into());
     app.editor.saved = Some(Default::default());
     app.editor.busy = false;
-    let mut frame = |row, step, accept| {
+    let mut frame = |row, step, action| {
         let mut input = Input {
             row,
             step,
-            accept,
+            action,
             ..Default::default()
         };
         let _ = ctx.run(
@@ -1213,6 +1213,7 @@ fn screenshot_copies_require_explicit_device_apply() {
     let Ok(Request::Bridge(Some(settings))) = requests.try_recv() else {
         panic!("missing Apply")
     };
+    assert_eq!(app.setting, app.bridge_rows());
     assert!(app.textures.contains_key("@settings/overlay"));
     assert_eq!(settings.screenshots, Some(false));
     assert!(!settings.backup_saves);
@@ -1284,11 +1285,14 @@ impl App {
                 "Manage devices"
             };
             let button = ui.button(title(name, 17.).color(if selected { GOLD } else { DUST }));
-            if selected && moving {
+            if selected && (moving || input.back) {
                 button.scroll_to_me(None);
             }
             if button.clicked() || (selected && input.accept) {
                 self.editor.devices = !self.editor.devices;
+                if self.editor.devices {
+                    button.scroll_to_me(Some(Align::Min));
+                }
                 self.setting = rows;
                 self.focus_address = false;
             }
@@ -1335,6 +1339,7 @@ impl App {
                 let selected = self.setting == address;
                 let edit = selected && input.accept && device.pad() && !r.has_focus();
                 if std::mem::take(&mut self.focus_address) || edit {
+                    r.scroll_to_me(Some(Align::Center));
                     r.request_focus();
                 } else if !selected {
                     r.surrender_focus();
@@ -1463,7 +1468,14 @@ impl App {
             self.tab(tabs[(idx as i32 + input.tab).rem_euclid(3) as usize]);
         }
         if input.back && self.tab != Tab::Runs {
-            self.tab(Tab::Runs);
+            if self.tab == Tab::Options && ctx.wants_keyboard_input() {
+                ctx.memory_mut(|m| m.stop_text_input());
+            } else if self.tab == Tab::Options && self.editor.devices && self.bridge_rows() > 0 {
+                self.editor.devices = false;
+                self.setting = self.bridge_rows();
+            } else {
+                self.tab(Tab::Runs);
+            }
         }
 
         let pick = if self.tab == Tab::Options {
