@@ -11,7 +11,7 @@
 - **Desktop + In-game** — Configure the independent overlay, optional solo backups, retention and Linux screenshot copies with a controller or mouse. Apply changes to one device locally or over SSH. Restart Ravenswatch for changes to take effect.
 - **In-game** — Record a single verified pending melody and its note balance separately from completed effects, without a new notification.
 - **In-game** — The independent preview checks solo talent cards, magical object rolls, Sandman’s six visible slots and recognized refugee dialogues. It waits for matching samples before giving advice and clears old picks when the cards change.
-- **Installer** — SteamOS and Windows setup now launch the standalone Bridge directly. Uninstall the earlier integration with its original tools before updating. Replace the old Steam launch options with the command shown. Disable any existing mod loader separately.
+- **Installer** — SteamOS and Windows setup now launch the standalone Bridge directly. Set the SteamOS launch command once. Updates use the same path and preferences stay in Desktop Buddy.
 - **In-game** — Record additional movement, healing, health orb, boss damage and shard modifiers. Skip invalid hero overrides instead of substituting base stats.
 - **CLI** — Show native run damage and ability shares in `damage`, including solo cooldown and critical chance modifiers beyond the overlay limit. Attack speed and note rate remain estimates.
 - **CLI** — Try `play` from a source build to record and display the HUD on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental.
