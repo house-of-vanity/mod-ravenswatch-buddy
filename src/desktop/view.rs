@@ -935,12 +935,12 @@ fn server_row(
     host: &str,
     active: bool,
     selected: bool,
-    removable: bool,
+    forget_key: Option<&str>,
 ) -> (Response, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
-    let action = Rect::from_center_size(rect.right_center() - vec2(48., 0.), vec2(80., 26.));
+    let action = Rect::from_center_size(rect.right_center() - vec2(72., 0.), vec2(128., 26.));
     let mut name = rect;
-    if removable && !active {
+    if forget_key.is_some() && !active {
         name.max.x = action.left() - 4.;
     }
     let row = ui
@@ -995,10 +995,10 @@ fn server_row(
             GOLD,
         );
         false
-    } else if removable {
+    } else if let Some(key) = forget_key {
         ui.place(
             action,
-            Button::new("Forget").stroke(Stroke::new(1_f32, EDGE)),
+            Button::new(if selected { format!("{key} · Forget") } else { "Forget".into() }).stroke(Stroke::new(1_f32, EDGE)),
         )
         .on_hover_text("Forget this server and delete its local cache and favorites. Remote files are untouched.")
         .clicked()
@@ -1014,6 +1014,125 @@ fn setting_index(current: usize, last: usize, input: &Input) -> usize {
     } else {
         current.saturating_add_signed(input.row as isize).min(last)
     }
+}
+
+#[test]
+fn settings_cards_share_one_column_at_handheld_and_wide_sizes() {
+    use eframe::egui;
+    let tmp = crate::library::tests::Temp::new();
+    let ctx = egui::Context::default();
+    let mut app = App::new(
+        &ctx,
+        false,
+        Source {
+            root: tmp.0.clone(),
+            host: None,
+            local: true,
+            all_devices: false,
+        },
+        None,
+        super::input::Controls::default(),
+        Default::default(),
+    );
+    app.src.local = false;
+    app.src.host = Some("deck".into());
+    app.editor.devices = true;
+    for width in [580., 900., 1600.] {
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1700.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.options(ui, &Input::default()));
+            },
+        );
+        let cards: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == PANEL && r.rect.height() > 90. => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let data = cards.last().unwrap();
+        assert!((cards[0].left() - data.left()).abs() < 1., "{cards:?}");
+        assert!(
+            (cards.iter().map(|r| r.right()).fold(0., f32::max) - data.right()).abs() < 1.,
+            "{cards:?}"
+        );
+        assert!(
+            data.width() <= 1041. && (data.center().x - width / 2.).abs() < 1.,
+            "{cards:?}"
+        );
+    }
+}
+
+#[test]
+fn settings_controller_reaches_libraries_and_confirms_only_inactive_removal() {
+    use eframe::egui;
+    let tmp = crate::library::tests::Temp::new();
+    let ctx = egui::Context::default();
+    let mut app = App::new(
+        &ctx,
+        false,
+        Source {
+            root: tmp.0.clone(),
+            host: None,
+            local: true,
+            all_devices: false,
+        },
+        None,
+        super::input::Controls::default(),
+        Default::default(),
+    );
+    app.src.local = false;
+    app.src.host = Some("deck".into());
+    app.controls.device = super::input::Device::Xbox;
+    app.servers.0 = vec!["deck".into(), "other".into()];
+    let (send, requests) = std::sync::mpsc::channel();
+    app.send = send;
+    let frame = |app: &mut App, row, accept, star, back| {
+        let input = Input {
+            row,
+            accept,
+            star,
+            back,
+            ..Default::default()
+        };
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            if app.confirm_forget.is_some() {
+                app.modal(ctx, &input);
+            } else {
+                egui::CentralPanel::default().show(ctx, |ui| app.options(ui, &input));
+            }
+        });
+    };
+    for i in 1..=5 {
+        frame(&mut app, 1, false, false, false);
+        assert_eq!(app.setting, i);
+    }
+    frame(&mut app, 0, true, false, false);
+    assert!(app.editor.devices);
+    frame(&mut app, 1, false, false, false);
+    frame(&mut app, 0, true, false, false);
+    assert!(ctx.wants_keyboard_input());
+    for i in 7..=9 {
+        frame(&mut app, 1, false, false, false);
+        assert_eq!(app.setting, i);
+    }
+    frame(&mut app, 0, false, true, false);
+    assert!(app.confirm_forget.is_none());
+    frame(&mut app, 1, false, false, false);
+    frame(&mut app, 0, false, true, false);
+    assert_eq!(app.confirm_forget.as_deref(), Some("other"));
+    frame(&mut app, 0, false, false, true);
+    assert!(app.confirm_forget.is_none());
+    assert!(requests.try_recv().is_err());
+    frame(&mut app, 0, false, true, false);
+    frame(&mut app, 0, true, false, false);
+    assert!(matches!(requests.try_recv(),Ok(Request::Forget(_,host)) if host=="other"));
+    assert!(requests.try_recv().is_err());
 }
 
 #[test]
@@ -1132,11 +1251,11 @@ fn screenshot_copies_require_explicit_device_apply() {
     app.src.host = Some("deck".into());
     app.editor.saved = Some(Default::default());
     app.editor.busy = false;
-    let mut frame = |row, step, accept| {
+    let mut frame = |row, step, action| {
         let mut input = Input {
             row,
             step,
-            accept,
+            action,
             ..Default::default()
         };
         let _ = ctx.run(
@@ -1161,6 +1280,7 @@ fn screenshot_copies_require_explicit_device_apply() {
     let Ok(Request::Bridge(Some(settings))) = requests.try_recv() else {
         panic!("missing Apply")
     };
+    assert_eq!(app.setting, app.bridge_rows());
     assert!(app.textures.contains_key("@settings/overlay"));
     assert_eq!(settings.screenshots, Some(false));
     assert!(!settings.backup_saves);
@@ -1189,6 +1309,17 @@ impl App {
     }
 
     fn options(&mut self, ui: &mut Ui, input: &Input) {
+        let width = ui.available_width().min(1040.);
+        ui.horizontal_top(|ui| {
+            ui.add_space(((ui.available_width() - width) / 2.).max(0.));
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                self.settings_content(ui, input);
+            });
+        });
+    }
+
+    fn settings_content(&mut self, ui: &mut Ui, input: &Input) {
         let local = if cfg!(target_os = "macos") {
             "This Mac"
         } else {
@@ -1220,17 +1351,15 @@ impl App {
             } else {
                 "Manage devices"
             };
-            let button = ui
-                .horizontal(|ui| {
-                    ui.add_space(((ui.available_width() - 1040.) / 2.).max(0.));
-                    ui.button(title(name, 17.).color(if selected { GOLD } else { DUST }))
-                })
-                .inner;
-            if selected && moving {
+            let button = ui.button(title(name, 17.).color(if selected { GOLD } else { DUST }));
+            if selected && (moving || input.back) {
                 button.scroll_to_me(None);
             }
             if button.clicked() || (selected && input.accept) {
                 self.editor.devices = !self.editor.devices;
+                if self.editor.devices {
+                    button.scroll_to_me(Some(Align::Min));
+                }
                 self.setting = rows;
                 self.focus_address = false;
             }
@@ -1275,8 +1404,9 @@ impl App {
                     self.setting = address;
                 }
                 let selected = self.setting == address;
-                let edit = selected && input.accept && device.pad() && !r.has_focus();
+                let edit = selected && input.accept && !r.has_focus();
                 if std::mem::take(&mut self.focus_address) || edit {
+                    r.scroll_to_me(Some(Align::Center));
                     r.request_focus();
                 } else if !selected {
                     r.surrender_focus();
@@ -1303,7 +1433,7 @@ impl App {
             ui.add_space(8.);
             let mut forget = None;
             ui.vertical(|ui| {
-                ui.set_max_width(ui.available_width().min(480.));
+                ui.set_width(ui.available_width());
                 section(ui, "Libraries", None);
                 let servers = self.servers.0.iter().map(|host| {
                     (host.as_str(), host.as_str(), self.src.host.as_ref() == Some(host))
@@ -1312,7 +1442,7 @@ impl App {
                 for (idx, (label, value, active)) in choices.enumerate() {
                     let server = idx.checked_sub(libraries.len());
                     let selected = self.setting == address + idx + 1;
-                    let (row, remove) = server_row(ui, label, active, selected, server.is_some());
+                    let (row, remove) = server_row(ui, label, active, selected, server.map(|_|device.labels()[3]));
                     if selected && moving {
                         row.scroll_to_me(None);
                     }
@@ -1324,14 +1454,14 @@ impl App {
                         };
                         connect = true;
                     }
-                    if remove {
+                    if remove || (selected && input.star && !active && server.is_some()) {
                         connect = false;
                         forget = server;
                     }
                 }
             });
             if let Some(idx) = forget && !self.forgetting {
-                self.request(Request::Forget(self.servers.clone(), self.servers.0[idx].clone()));
+                self.confirm_forget = Some(self.servers.0[idx].clone());
             }
             ui.add_space(5.);
             ui.label(small(self.src.root.display().to_string()));
@@ -1357,6 +1487,31 @@ impl App {
         let mut accept = false;
         let mut cancel = input.back;
         let device = self.controls.device;
+        if let Some(host) = self.confirm_forget.clone() {
+            Modal::new(Id::new("forget_device")).frame(paper(ctx).inner_margin(24)).show(ctx, |ui| {
+                ui.set_width(400.);
+                ui.spacing_mut().item_spacing.y = 10.;
+                ui.label(title("Forget this device?", 26.));
+                ui.label(title(&host, 19.).color(GOLD));
+                ui.label("Remove this device’s cached data and favorites from this computer. Files on the remote device stay intact.");
+                let sheet = self.texture(ui, "", device.sheet());
+                let texture = self.textures.get(&sheet).map(|t|t.id());
+                let [back, ok] = commands::confirm_buttons(ui, device, texture);
+                cancel |= back;
+                accept = ok || input.accept;
+            });
+            if cancel || accept {
+                self.confirm_forget = None;
+                if !cancel
+                    && !self.forgetting
+                    && self.src.host.as_ref() != Some(&host)
+                    && self.servers.0.contains(&host)
+                {
+                    self.request(Request::Forget(self.servers.clone(), host));
+                }
+            }
+            return;
+        }
         let Some(r) = self.confirm.clone() else {
             return;
         };
@@ -1373,7 +1528,7 @@ impl App {
             ui.add_space(6.);
             let sheet=self.texture(ui,"",device.sheet());
             let texture=self.textures.get(&sheet).map(|t|t.id());
-            let [back, ok] = commands::restore_buttons(ui, device, texture);
+            let [back, ok] = commands::confirm_buttons(ui, device, texture);
             cancel |= back;
             accept = ok || input.accept;
         });
@@ -1389,10 +1544,10 @@ impl App {
     }
     pub(super) fn show(&mut self, ctx: &Context) {
         let mut raw = self.controls.read(ctx, self.tab == Tab::Options);
-        if self.confirm.is_some() {
+        let modal = self.confirm.is_some() || self.confirm_forget.is_some();
+        if modal {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
-        let modal = self.confirm.is_some();
         let help_button = self.header(ctx);
         let visible = self.help.update(&help_button, &mut raw, modal);
         if raw.tab != 0 {
@@ -1405,7 +1560,14 @@ impl App {
             self.tab(tabs[(idx as i32 + input.tab).rem_euclid(3) as usize]);
         }
         if input.back && self.tab != Tab::Runs {
-            self.tab(Tab::Runs);
+            if self.tab == Tab::Options && ctx.wants_keyboard_input() {
+                ctx.memory_mut(|m| m.stop_text_input());
+            } else if self.tab == Tab::Options && self.editor.devices && self.bridge_rows() > 0 {
+                self.editor.devices = false;
+                self.setting = self.bridge_rows();
+            } else {
+                self.tab(Tab::Runs);
+            }
         }
 
         let pick = if self.tab == Tab::Options {

@@ -28,9 +28,9 @@ impl App {
         if !self.src.configurable() {
             0
         } else if cfg!(target_os = "linux") || self.src.host.is_some() {
-            6
-        } else {
             5
+        } else {
+            4
         }
     }
     pub(super) fn bridge_panel(&mut self, ui: &mut Ui, input: &Input, rows: usize) {
@@ -45,17 +45,6 @@ impl App {
             .host
             .clone()
             .unwrap_or_else(|| "This device".into());
-        let width = ui.available_width().min(1040.);
-        ui.horizontal(|ui| {
-            ui.add_space(((ui.available_width() - width) / 2.).max(0.));
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                self.bridge_content(ui, input, rows, device);
-            });
-        });
-    }
-
-    fn bridge_content(&mut self, ui: &mut Ui, input: &Input, rows: usize, device: String) {
         ui.horizontal(|ui| {
             ui.label(title("Buddy Bridge", 28.));
             if self.editor.busy {
@@ -83,7 +72,7 @@ impl App {
         }
         let editable = !self.editor.busy && self.editor.saved.is_some();
         let retry = !self.editor.busy && self.editor.saved.is_none();
-        let order: &[usize] = if rows == 6 {
+        let order: &[usize] = if rows == 5 {
             &[0, 4, 1, 2, 3]
         } else {
             &[0, 1, 2, 3]
@@ -101,8 +90,8 @@ impl App {
             let mut focus = None;
             let mut edit = |ui: &mut Ui| {
                 for (name, range) in [
-                    ("In-game experience", 0..rows - 4),
-                    ("Run history & saves", rows - 4..rows - 1),
+                    ("In-game experience", 0..rows - 3),
+                    ("Run history & saves", rows - 3..rows),
                 ] {
                     if range.start > 0 {
                         ui.add_space(5.);
@@ -166,7 +155,6 @@ impl App {
             });
         }
         let dirty = editable && Some(self.editor.draft) != self.editor.saved;
-        let selected = self.setting == rows - 1;
         let shortcut = self.controls.device.labels()[2];
         let caption = if retry {
             format!("{shortcut}  ·  Retry")
@@ -183,15 +171,9 @@ impl App {
                     Button::new(title(caption, 17.).color(if dirty { BG } else { DUST }))
                         .fill(if dirty { GOLD } else { PANEL })
                         .min_size(vec2(165., 35.))
-                        .stroke(Stroke::new(1.5_f32, if selected { PAPER } else { EDGE })),
+                        .stroke(Stroke::new(1.5_f32, EDGE)),
                 );
-                if selected && moving {
-                    button.scroll_to_me(None);
-                }
-                apply = (dirty || retry)
-                    && (button.clicked()
-                        || (selected && input.accept)
-                        || (self.setting < rows && input.action));
+                apply = (dirty || retry) && (button.clicked() || input.action);
                 ui.label(small("Restart Ravenswatch to use new settings."));
             },
         );

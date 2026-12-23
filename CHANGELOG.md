@@ -25,6 +25,7 @@
 - **CLI** — Live recording uses `play`. File-based diagnostics now require an explicit JSON snapshot. Existing JSONL recordings remain readable.
 - **In-game** — Center suggestion names and explanations even when there’s no artwork, including wrapped text and refugee choices.
 - **Desktop + In-game** — Buddy Bridge feeds the overlay and recorder from one live snapshot. Recording continues if the HUD cannot open. On SteamOS the play wrapper waits for the recording to finish when the game closes.
+- **Desktop** — Align device management with Bridge settings at all window widths. Controller navigation skips Apply and supports forgetting inactive devices with confirmation.
 
 ### Fixed
 
