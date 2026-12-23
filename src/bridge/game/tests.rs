@@ -433,13 +433,18 @@ fn native_chest_invalidates_on_free_reroll_and_close() {
     assert_eq!(crate::item_coach::verified_ids(&r).unwrap().len(), 2);
     g.q(0x22000, 0x25000);
     assert!(!hand(&g, 1).contains_key("stock_probe"));
+    let replacement = hand(&g, 1);
     assert_eq!(
-        hand(&g, 1)["stock_probe"],
+        replacement["stock_probe"],
         "Reduce_Dash_CD|Dash_Gain_Charge"
     );
+    assert_eq!(replacement["roll_index"], 2);
+    assert_eq!(replacement["roll_stars_before"], 2);
+    assert_eq!(replacement["roll_stars_after"], 2);
     hand(&g, 0);
     assert!(!hand(&g, 1).contains_key("stock_probe"));
     assert_ne!(hand(&g, 1)["selection_serial"], r["selection_serial"]);
+    assert_eq!(hand(&g, 1)["roll_index"], 1);
     g.q(0x21270, MENU + 8);
     assert!(!hand(&g, 1).contains_key("stock_probe"));
 }

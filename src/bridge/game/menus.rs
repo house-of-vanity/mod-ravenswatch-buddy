@@ -313,6 +313,7 @@ pub(super) struct Menus {
     ranges: Vec<Region>,
     located: Option<u64>,
     pending: Option<(Row, Option<u64>)>,
+    roll: Roll,
     cooldown: u8,
     exhausted: bool,
     // UI components tend to share the same heap across encounters.
@@ -462,6 +463,73 @@ impl Menus {
             }
             publish_menu(row);
         }
+        if matches!(kind, Kind::Talent | Kind::Item) {
+            let context = (
+                self.located.or(self.last_ui),
+                row.get("talent_count").and_then(|v| v.as_u64()),
+            );
+            if self.roll.context.is_some_and(|c| c != context) {
+                self.serial += 1;
+                row.insert("selection_serial".into(), self.serial.into());
+                self.roll = Roll::default();
+            }
+            self.roll.context = Some(context);
+            if !self.roll.publish(&sample, stars, row) {
+                row.insert("menu_wait".into(), "awaiting_reroll".into());
+                row.insert("selection_blocked".into(), true.into());
+                return;
+            }
+        }
         row.extend(sample);
+    }
+}
+
+// A replacement is a change of confirmed contents, never just a Star debit.
+#[derive(Default)]
+struct Roll {
+    context: Option<(Option<u64>, Option<u64>)>,
+    hand: Option<Row>,
+    index: u64,
+    stars: Option<u64>,
+    change: Option<(u64, u64)>,
+}
+
+impl Roll {
+    fn publish(&mut self, hand: &Row, stars: Option<u64>, row: &mut Row) -> bool {
+        if self.hand.as_ref() == Some(hand) {
+            if matches!((self.stars,stars),(Some(before),Some(after)) if after<before) {
+                return false;
+            }
+        } else {
+            self.change = self.stars.zip(stars);
+            self.index += 1;
+            self.hand = Some(hand.clone());
+            self.stars = stars;
+        }
+        row.insert("roll_index".into(), self.index.into());
+        if let Some((before, after)) = self.change {
+            row.insert("roll_stars_before".into(), before.into());
+            row.insert("roll_stars_after".into(), after.into());
+        }
+        true
+    }
+}
+
+#[test]
+fn a_debit_blocks_old_cards_until_a_replacement_is_confirmed() {
+    let mut roll = Roll::default();
+    let mut hand = Row::new();
+    hand.insert("offer_1".into(), "A".into());
+    let mut row = Row::new();
+    assert!(roll.publish(&hand, Some(3), &mut row));
+    assert_eq!(row["roll_index"], 1);
+    assert!(!roll.publish(&hand, Some(1), &mut Row::new()));
+    hand.insert("offer_1".into(), "B".into());
+    for _ in 0..2 {
+        let mut row = Row::new();
+        assert!(roll.publish(&hand, Some(1), &mut row));
+        assert_eq!(row["roll_index"], 2);
+        assert_eq!(row["roll_stars_before"], 3);
+        assert_eq!(row["roll_stars_after"], 1);
     }
 }
