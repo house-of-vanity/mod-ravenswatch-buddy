@@ -72,8 +72,9 @@ enum Command {
     /// Experimental independent recorder. Pass the original Steam command after --.
     #[cfg(target_os = "linux")]
     Play {
+        /// Defaults to the game in the Steam invocation or its install directory.
         #[arg(long)]
-        game: PathBuf,
+        game: Option<PathBuf>,
         #[arg(long)]
         headless: bool,
         #[arg(last = true, required = true)]
@@ -382,7 +383,7 @@ fn run() -> Result<()> {
             game,
             headless,
             command,
-        } => std::process::exit(bridge::play(&game, command, headless)?),
+        } => std::process::exit(bridge::play(game.as_deref(), command, headless)?),
         Command::Paths => println!("{}", serde_json::to_string(paths::current()?)?),
         Command::Capture { state } => library::capture(&state_path(state)?)?,
         #[cfg(feature = "desktop")]
