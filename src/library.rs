@@ -20,7 +20,9 @@ pub fn root() -> Result<PathBuf> {
 pub fn reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let file = File::open(path)?;
     if path.extension().is_some_and(|e| e == "zst") {
-        Ok(Box::new(BufReader::new(zstd::Decoder::new(file)?)))
+        let mut decoder = zstd::Decoder::new(file)?;
+        decoder.window_log_max(26)?;
+        Ok(Box::new(BufReader::new(decoder)))
     } else {
         Ok(Box::new(BufReader::new(file)))
     }

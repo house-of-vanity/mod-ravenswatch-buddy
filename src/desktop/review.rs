@@ -562,6 +562,36 @@ fn read_recording_line(
     Ok(read != 0)
 }
 
+// Validate before publishing a completed transfer. Live JSONL can end mid-row.
+pub(super) fn validate_archive(bytes: &[u8], raw: &Path) -> Result<()> {
+    let mut decoder = zstd::Decoder::new(bytes)?;
+    decoder.window_log_max(26)?;
+    let mut input = std::io::BufReader::new(decoder);
+    let mut line = String::new();
+    let mut remaining = MAX_RECORDING_BYTES;
+    let mut last = 0;
+    while read_recording_line(
+        &mut input,
+        &mut line,
+        &mut remaining,
+        MAX_RECORDING_LINE_BYTES,
+    )? {
+        if !line.ends_with('\n') {
+            return Err("Incomplete recording line".into());
+        }
+        last = Event::parse(&line, last)?.elapsed_ms;
+    }
+    let decoded = MAX_RECORDING_BYTES - remaining;
+    if decoded == 0
+        || raw
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > decoded)
+    {
+        return Err("Missing recording data".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 fn load(path: &Path, modified: SystemTime) -> Result<Vec<Arc<Run>>> {
     load_file(path, modified, &mut None, &mut None, false)

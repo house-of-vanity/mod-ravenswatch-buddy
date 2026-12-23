@@ -225,6 +225,7 @@ pub struct SyncReport {
     pub(super) full: usize,
     pub(super) deferred: usize,
     pub(super) changed: usize,
+    pub(super) invalid: usize,
 }
 
 impl SyncReport {
@@ -234,6 +235,7 @@ impl SyncReport {
             (self.full, "blocked by the 8 GiB cache limit"),
             (self.deferred, "deferred until the next refresh"),
             (self.changed, "changed during transfer"),
+            (self.invalid, "invalid archives · retrying on refresh"),
         ]
         .into_iter()
         .filter(|(count, _)| *count != 0)
@@ -607,6 +609,19 @@ impl Source {
             }) {
                 continue;
             }
+            // While a final archive is unavailable, keep the live copy in the index.
+            let fallback = rel
+                .strip_suffix(".jsonl.zst")
+                .and_then(|_| rel.strip_suffix(".zst"))
+                .filter(|raw| {
+                    self.root
+                        .join(raw)
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_file())
+                });
+            if let Some(raw) = fallback {
+                listed.push(raw);
+            }
             if size > MAX_SYNC_BYTES {
                 report.oversized += 1;
                 continue;
@@ -629,6 +644,16 @@ impl Source {
                 report.changed += 1;
                 continue;
             }
+            if rel.ends_with(".jsonl.zst") {
+                if let Err(e) = super::review::validate_archive(&data, &path.with_extension("")) {
+                    report.invalid += 1;
+                    eprintln!("Rejected recording {rel}: {e}");
+                    continue;
+                }
+                if fallback.is_some() {
+                    listed.pop();
+                }
+            }
             fs::create_dir_all(path.parent().unwrap())?;
             library::atomic(&path, &data)?;
             fs::File::options()
@@ -640,6 +665,7 @@ impl Source {
         }
         // A moved file may still be cached. Keep the last host listing for offline scans.
         listed.sort_unstable();
+        listed.dedup();
         let names = listed.join("\n");
         let index = self.root.join(SYNC_INDEX);
         if fs::read_to_string(&index).as_ref().ok() != Some(&names) {
@@ -918,6 +944,53 @@ mod tests {
         }
     }
 
+    const ROW:&[u8]=b"{\"version\":1,\"elapsed_ms\":1,\"snapshot\":{\"status\":\"fresh\",\"data\":{\"level\":2}}}\n";
+    fn sample_archive() -> Vec<u8> {
+        zstd::encode_all(ROW, 1).unwrap()
+    }
+
+    #[test]
+    fn damaged_transfer_keeps_live_and_completed_history_until_retry() {
+        let tmp = library::tests::Temp::new();
+        let remote = Source {
+            root: tmp.0.clone(),
+            host: Some("deck".into()),
+            local: false,
+            all_devices: false,
+        };
+        let raw = tmp.0.join("recordings/game.jsonl");
+        fs::create_dir_all(raw.parent().unwrap()).unwrap();
+        fs::write(&raw, ROW).unwrap();
+        let archive = sample_archive();
+        let download = |bytes: &[u8], time| {
+            remote
+                .download(
+                    format!("{time} {} recordings/game.jsonl.zst", bytes.len()).as_bytes(),
+                    |_, _| Ok(bytes.to_vec()),
+                )
+                .unwrap()
+        };
+        for bad in [
+            &archive[..archive.len() - 1],
+            &zstd::encode_all(&ROW[..ROW.len() - 1], 1).unwrap(),
+            &zstd::encode_all(b"{}\n".as_slice(), 1).unwrap(),
+        ] {
+            assert_eq!(download(bad, 1).invalid, 1);
+            assert_eq!(
+                review_files(&tmp.0, false).unwrap(),
+                std::slice::from_ref(&raw)
+            );
+        }
+        assert_eq!(download(&archive, 1).updated, 1);
+        let final_path = raw.with_extension("jsonl.zst");
+        assert_eq!(
+            review_files(&tmp.0, false).unwrap(),
+            std::slice::from_ref(&final_path)
+        );
+        assert_eq!(download(b"broken", 2).invalid, 1);
+        assert_eq!(fs::read(final_path).unwrap(), archive);
+    }
+
     #[test]
     fn local_remote_and_all_devices_only_list_active_library_files() {
         let local = library::tests::Temp::new();
@@ -930,6 +1003,7 @@ mod tests {
         };
         let mut list = String::new();
         let library = local.0.join("library");
+        let archive = sample_archive();
         for rel in [
             "recordings/run.jsonl.zst",
             "recordings/recovered-test.jsonl",
@@ -947,11 +1021,22 @@ mod tests {
         ] {
             let path = library.join(rel);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, b"x").unwrap();
-            list.push_str(&format!("1 1 {rel}\n"));
+            let bytes: &[u8] = if rel.ends_with(".zst") {
+                &archive
+            } else {
+                b"x"
+            };
+            fs::write(path, bytes).unwrap();
+            list.push_str(&format!("1 {} {rel}\n", bytes.len()));
         }
         let report = remote
-            .download(list.as_bytes(), |_, _| Ok(vec![b'x']))
+            .download(list.as_bytes(), |_, size| {
+                if size == 1 {
+                    Ok(vec![b'x'])
+                } else {
+                    Ok(archive.clone())
+                }
+            })
             .unwrap();
         assert_eq!(report.updated, 6);
         let mut expected = vec![
@@ -984,7 +1069,7 @@ mod tests {
         check(&expected);
         let moved = expected.pop().unwrap();
         fs::rename(library.join(moved), library.join("preserved/run.jsonl.zst")).unwrap();
-        let list = list.replace(&format!("1 1 {moved}\n"), "");
+        let list = list.replace(&format!("1 {} {moved}\n", archive.len()), "");
         remote.download(list.as_bytes(), |_, _| panic!()).unwrap();
         check(&expected);
         assert!(remote.root.join(moved).is_file());

@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Desktop** — Open a recordings folder directly. Incomplete SSH archives are retried while the previous recording remains available.
+
 - **Desktop + In-game** — Settings shows recording, telemetry and overlay status locally or over SSH, including what Bridge is waiting for.
 
 - **Desktop + In-game** — Start recording from Windows Settings even if Ravenswatch is open. Duplicate launches no longer open competing recorders or empty overlays.
