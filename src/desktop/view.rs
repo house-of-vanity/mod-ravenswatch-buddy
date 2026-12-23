@@ -79,7 +79,7 @@ fn color(tier: &str) -> Color32 {
 fn pin(k: Kind) -> Color32 {
     match k {
         Kind::Chapter | Kind::Result => GOLD,
-        Kind::Level => PAPER,
+        Kind::Level | Kind::Boss => PAPER,
         Kind::Item => MINT,
         Kind::Choice => VIOLET,
         Kind::Loss => RED,
@@ -480,7 +480,7 @@ impl App {
             let pos = pos2(x(m.ms), y);
             if matches!(
                 m.kind,
-                Kind::Level | Kind::Chapter | Kind::Result | Kind::Loss
+                Kind::Level | Kind::Boss | Kind::Chapter | Kind::Result | Kind::Loss
             ) {
                 diamond(p, pos, 5., pin(m.kind), BG);
             } else {
