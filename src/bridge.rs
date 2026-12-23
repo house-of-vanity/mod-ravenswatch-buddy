@@ -1,4 +1,17 @@
 //! One live observation stream for recording and rendering.
+#[cfg(target_os = "linux")]
+mod game;
+#[cfg(target_os = "linux")]
+mod lifecycle;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+mod native;
+#[cfg(target_os = "linux")]
+mod play;
+#[cfg(target_os = "linux")]
+pub(crate) use play::play;
+
 use crate::{
     Result, Snapshot, heroes, inventory,
     telemetry::{self, inspect},
@@ -7,6 +20,8 @@ use std::time::SystemTime;
 
 #[derive(Default)]
 pub(crate) struct LiveProfile {
+    #[cfg(target_os = "linux")]
+    native: Option<Box<native::Collector>>,
     game_build: std::cell::OnceCell<Option<&'static str>>,
     player: heroes::Player,
     ranks: Option<inventory::Ranks>,
@@ -33,6 +48,11 @@ impl LiveProfile {
         path: &std::path::Path,
         tolerate_io_errors: bool,
     ) -> Result<Option<Snapshot>> {
+        #[cfg(target_os = "linux")]
+        if let Some(provider) = &mut self.native {
+            let frame = provider.sample()?;
+            return Ok(Some(self.enrich(frame, path)));
+        }
         let snapshot = match Self::read(path) {
             Ok(snapshot) => snapshot,
             Err(_) if tolerate_io_errors => Snapshot::Invalid,
@@ -121,6 +141,20 @@ mod session {
         stop: &AtomicBool,
         display: impl FnOnce(&mut dyn FnMut() -> Snapshot) -> Result<()>,
     ) -> Result<()> {
+        with_profile(state, record, stop, LiveProfile::default(), display)
+    }
+
+    pub fn with_profile(
+        state: &Path,
+        record: bool,
+        stop: &AtomicBool,
+        profile: LiveProfile,
+        display: impl FnOnce(&mut dyn FnMut() -> Snapshot) -> Result<()>,
+    ) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        let external = profile.native.is_some();
+        #[cfg(not(target_os = "linux"))]
+        let external = false;
         let mut fallback = LiveProfile::default();
         let mut direct = || fallback.sample(state).unwrap_or(Snapshot::Invalid);
         if !record {
@@ -130,17 +164,16 @@ mod session {
         let failed = AtomicBool::new(false);
         std::thread::scope(|scope| {
             let writer = scope.spawn(|| {
-                crate::library::capture_until(state, stop, |frame| latest.publish(frame)).map_err(
-                    |error| {
+                crate::library::capture_until(state, stop, profile, |frame| latest.publish(frame))
+                    .map_err(|error| {
                         eprintln!("Recording failed: {error}");
                         failed.store(true, Ordering::Release);
                         error.to_string()
-                    },
-                )
+                    })
             });
             let shutdown = Shutdown(stop);
             let result = display(&mut || {
-                if failed.load(Ordering::Acquire) {
+                if !external && failed.load(Ordering::Acquire) {
                     direct()
                 } else {
                     latest.read()
@@ -187,3 +220,6 @@ mod session {
 
 #[cfg(any(target_os = "linux", windows))]
 pub use session::session;
+
+#[cfg(target_os = "linux")]
+pub(crate) use session::with_profile;

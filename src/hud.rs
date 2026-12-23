@@ -589,7 +589,7 @@ impl Renderer {
 }
 
 #[cfg(target_os = "linux")]
-pub use x11::run;
+pub(crate) use x11::{independent, run};
 
 #[cfg(any(target_os = "linux", windows))]
 fn surface_pixels(image: &RgbaImage, transparent: bool) -> Vec<u8> {

@@ -69,6 +69,16 @@ struct DesktopArgs {
 enum Command {
     /// Print resolved per-user storage directories without modifying them.
     Paths,
+    /// Experimental independent recorder. Pass the original Steam command after --.
+    #[cfg(target_os = "linux")]
+    Play {
+        #[arg(long)]
+        game: PathBuf,
+        #[arg(long)]
+        headless: bool,
+        #[arg(last = true, required = true)]
+        command: Vec<std::ffi::OsString>,
+    },
     /// Record every run in the current game session.
     Capture {
         #[arg(long)]
@@ -367,6 +377,12 @@ fn run() -> Result<()> {
         return desktop::open(None, false);
     }
     match Cli::parse().command {
+        #[cfg(target_os = "linux")]
+        Command::Play {
+            game,
+            headless,
+            command,
+        } => std::process::exit(bridge::play(&game, command, headless)?),
         Command::Paths => println!("{}", serde_json::to_string(paths::current()?)?),
         Command::Capture { state } => library::capture(&state_path(state)?)?,
         #[cfg(feature = "desktop")]

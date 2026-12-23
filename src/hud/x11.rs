@@ -27,22 +27,44 @@ pub fn run(path: &Path, font: Option<&Path>, gamescope: bool, record: bool) -> R
         signal_hook::flag::register(signal, stop.clone())?;
     }
     bridge::session(path, record, &stop, |read| {
-        // Keep results and the writer across Gamescope surface changes.
-        let mut results = super::damage::EndScreen::default();
-        while !stop.load(Ordering::Acquire) {
-            if let Err(error) = run_display(path, font, gamescope, read, &mut results, &stop) {
-                if !record {
-                    return Err(error);
-                }
-                eprintln!("HUD unavailable, continuing recording: {error}");
-                while !stop.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_millis(100));
-                }
+        render(path, font, gamescope, record, &stop, read)
+    })
+}
+
+pub(crate) fn independent(
+    path: &Path,
+    gamescope: bool,
+    stop: &AtomicBool,
+    profile: bridge::LiveProfile,
+) -> Result<()> {
+    bridge::with_profile(path, true, stop, profile, |read| {
+        render(path, None, gamescope, true, stop, read)
+    })
+}
+
+fn render(
+    path: &Path,
+    font: Option<&Path>,
+    gamescope: bool,
+    record: bool,
+    stop: &AtomicBool,
+    read: &mut dyn FnMut() -> Snapshot,
+) -> Result<()> {
+    // Keep results and the writer across Gamescope surface changes.
+    let mut results = super::damage::EndScreen::default();
+    while !stop.load(Ordering::Acquire) {
+        if let Err(error) = run_display(path, font, gamescope, read, &mut results, stop) {
+            if !record {
                 return Err(error);
             }
+            eprintln!("HUD unavailable, continuing recording: {error}");
+            while !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(100));
+            }
+            return Err(error);
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // Gamescope positions external overlays in physical output pixels, even when

@@ -1,0 +1,228 @@
+//! Consume only gameplay lifecycle records. Never persist raw platform logs.
+use std::{
+    fs::{self, File},
+    io::{self, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Signal {
+    Lobby,
+    Load(Option<u8>),
+    Enter,
+    Leave,
+    Seed(u32),
+}
+
+fn parse(line: &[u8]) -> Option<Signal> {
+    let line = std::str::from_utf8(line).ok()?.trim_end();
+    let (time, msg) = line.split_once(" INFO     | ")?;
+    if time.len() != 8
+        || !time
+            .split('-')
+            .all(|v| v.len() == 2 && v.parse::<u8>().is_ok())
+    {
+        return None;
+    }
+    Some(match msg {
+        "LevelGs::StateInGame" => Signal::Enter,
+        "LevelGs::_Unload" | "LevelGs::StateSpawnUiOut" => Signal::Leave,
+        s if s.starts_with("Lobby | Host: ")
+            && (s.ends_with("| Enter | StateHeroSelection")
+                || s.ends_with("| Enter | StateInGame | In Game")) =>
+        {
+            Signal::Lobby
+        }
+        s if s.starts_with("Seed : ") => Signal::Seed(s[7..].parse().ok()?),
+        s => {
+            let name = s
+                .strip_prefix("LevelGs::StateLoadingResource - Loading level Map_")?
+                .strip_suffix(".level.ot")?;
+            Signal::Load(match name.split("_LiveOps").next()? {
+                "Dark_Hills" => Some(1),
+                "Storm_Island" => Some(2),
+                "Avalon" => Some(3),
+                _ => None,
+            })
+        }
+    })
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Phase {
+    pub run: u64,
+    pub chapter: Option<u8>,
+    pub seed: Option<u32>,
+    pub playing: bool,
+    pub generation: u64,
+    loading: bool,
+    new_run: bool,
+}
+
+impl Phase {
+    fn apply(&mut self, signal: Signal) {
+        match signal {
+            Signal::Lobby => {
+                self.playing = false;
+                self.loading = false;
+                self.new_run = true;
+            }
+            Signal::Load(chapter) => {
+                if self.run == 0
+                    || self.new_run
+                    || matches!((self.chapter, chapter), (Some(old), Some(new)) if new <= old)
+                {
+                    self.run += 1;
+                }
+                self.generation += 1;
+                self.new_run = false;
+                self.loading = true;
+                self.playing = false;
+                self.chapter = chapter;
+                self.seed = None;
+            }
+            Signal::Enter if self.loading => {
+                self.playing = true;
+                self.loading = false;
+            }
+            Signal::Leave => {
+                self.playing = false;
+                self.loading = false;
+            }
+            Signal::Seed(seed) if self.playing => self.seed = Some(seed),
+            _ => {}
+        }
+    }
+}
+
+pub(super) struct Journal {
+    dir: PathBuf,
+    since: SystemTime,
+    path: Option<PathBuf>,
+    offset: u64,
+    pending: Vec<u8>,
+    pub phase: Phase,
+}
+
+impl Journal {
+    pub fn new(game: &Path, since: SystemTime) -> Self {
+        Self {
+            dir: game.join("_Logs"),
+            since,
+            path: None,
+            offset: 0,
+            pending: Vec::new(),
+            phase: Phase::default(),
+        }
+    }
+
+    fn ingest(&mut self, data: &[u8]) {
+        for chunk in data.split_inclusive(|&c| c == b'\n') {
+            if self.pending.len() < 512 {
+                self.pending
+                    .extend_from_slice(&chunk[..chunk.len().min(512 - self.pending.len())]);
+            }
+            if chunk.ends_with(b"\n") {
+                if self.pending.len() < 512
+                    && let Some(s) = parse(&self.pending)
+                {
+                    self.phase.apply(s);
+                }
+                self.pending.clear();
+            }
+        }
+    }
+
+    pub fn poll(&mut self) -> io::Result<()> {
+        if self.path.is_none() {
+            self.path = fs::read_dir(&self.dir)?
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name();
+                    let name = name.to_str()?;
+                    if !name.starts_with("logs_")
+                        || !name.ends_with(".txt")
+                        || !e.file_type().ok()?.is_file()
+                    {
+                        return None;
+                    }
+                    let modified = e.metadata().ok()?.modified().ok()?;
+                    (modified >= self.since).then_some((modified, e.path()))
+                })
+                .max()
+                .map(|(_, p)| p);
+        }
+        let Some(path) = self.path.as_ref() else {
+            return Ok(());
+        };
+        let mut file = File::open(path)?;
+        if file.metadata()?.len() < self.offset {
+            self.offset = 0;
+            self.pending.clear();
+            self.phase.apply(Signal::Lobby);
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut block = [0; 8192];
+        for _ in 0..64 {
+            let n = file.read(&mut block)?;
+            if n == 0 {
+                break;
+            }
+            self.ingest(&block[..n]);
+            self.offset += n as u64;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn follows_partial_lines_handoff_and_restarts_without_replaying_old_logs() {
+        let home = crate::library::tests::Temp::new();
+        let logs = home.0.join("_Logs");
+        fs::create_dir(&logs).unwrap();
+        let mut f = File::create(logs.join("logs_1.txt")).unwrap();
+        let mut reader = Journal::new(&home.0, SystemTime::UNIX_EPOCH);
+        for (area, run, chapter) in [
+            ("Dark_Hills", 1, Some(1)),
+            ("Storm_Island", 1, Some(2)),
+            ("Avalon", 1, Some(3)),
+            ("Dark_Hills", 2, Some(1)),
+            ("Unknown", 2, None),
+        ] {
+            writeln!(f,"00-00-05 INFO     | LevelGs::StateLoadingResource - Loading level Map_{area}_LiveOps_Update5.level.ot").unwrap();
+            write!(f, "00-00-06 INFO     | LevelGs::StateIn").unwrap();
+            reader.poll().unwrap();
+            assert!(!reader.phase.playing);
+            write!(f, "Game\r\n00-00-06 INFO     | Seed : 42\r\n").unwrap();
+            reader.poll().unwrap();
+            reader.poll().unwrap();
+            assert!(reader.phase.playing);
+            assert_eq!(
+                (reader.phase.chapter, reader.phase.run, reader.phase.seed),
+                (chapter, run, Some(42))
+            );
+            writeln!(f, "00-00-08 INFO     | LevelGs::_Unload").unwrap();
+            reader.poll().unwrap();
+            assert!(!reader.phase.playing);
+        }
+        let mut future = Journal::new(
+            &home.0,
+            SystemTime::now() + std::time::Duration::from_secs(60),
+        );
+        future.poll().unwrap();
+        assert_eq!(future.phase.generation, 0);
+    }
+    #[test]
+    fn ignores_chat_and_overlong_lines() {
+        let mut j = Journal::new(Path::new("."), SystemTime::UNIX_EPOCH);
+        j.ingest(&[b'x'; 5000]);
+        j.ingest(b"00-00-06 INFO     | LevelGs::_Unload\n00-00-08 INFO     | EOS: LevelGs::StateInGame\n");
+        assert_eq!(j.phase.generation, 0);
+        assert!(j.pending.is_empty());
+    }
+}
