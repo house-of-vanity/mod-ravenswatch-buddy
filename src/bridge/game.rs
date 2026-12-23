@@ -86,9 +86,12 @@ pub(super) struct Stats {
 fn report(game: &impl Image) -> Option<Stats> {
     let root = game.ptr(game.base() + REPORT)?;
     let owner = game.ptr(root + 0x20)?;
-    let vitality = game.float(owner + 0x304)?;
-    let attack_power = game.float(owner + 0x308)?;
-    let armor = game.float(owner + 0x30c)?;
+    let bytes = game.bytes::<12>(owner + 0x304)?;
+    let [vitality, attack_power, armor] = bytes
+        .as_chunks::<4>()
+        .0
+        .first_chunk::<3>()?
+        .map(f32::from_le_bytes);
     ((-1.0..=1000.).contains(&vitality)
         && (-1.0..=1000.).contains(&attack_power)
         && (-10000.0..=10000.).contains(&armor))
@@ -148,8 +151,12 @@ fn progress(game: &impl Image, group: u64) -> Option<(u32, u32)> {
         return None;
     }
     let data = game.ptr(group + 0x108)?;
-    let level = game.word(data)?;
-    let xp = game.word(data + 4)?;
+    let bytes = game.bytes::<8>(data)?;
+    let [level, xp] = bytes
+        .as_chunks::<4>()
+        .0
+        .first_chunk::<2>()?
+        .map(u32::from_le_bytes);
     ((1..=32).contains(&level) && xp < 10_000_000).then_some((level, xp))
 }
 
@@ -208,8 +215,12 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
     if !game.typed(hp_obj, HIT_POINT) || game.ptr(hp_obj + 8) != Some(entity) {
         return None;
     }
-    let hp = game.float(hp_obj + 0xe8)?;
-    let max_hp = game.float(hp_obj + 0xec)?;
+    let bytes = game.bytes::<8>(hp_obj + 0xe8)?;
+    let [hp, max_hp] = bytes
+        .as_chunks::<4>()
+        .0
+        .first_chunk::<2>()?
+        .map(f32::from_le_bytes);
     let shards = game.float(hero + 0x15e8)?;
     if !(1.0..=1_000_000.).contains(&max_hp)
         || !(0.0..=max_hp).contains(&hp)

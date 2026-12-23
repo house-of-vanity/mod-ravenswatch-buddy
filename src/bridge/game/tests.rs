@@ -626,6 +626,8 @@ fn notes_are_local_and_never_award_an_effect() {
 struct CountReads {
     image: Fixture,
     calls: std::cell::Cell<usize>,
+    replace: Option<u64>,
+    seen: std::cell::Cell<bool>,
 }
 
 impl Image for CountReads {
@@ -637,6 +639,10 @@ impl Image for CountReads {
     }
     fn copy(&self, address: u64, buffer: &mut [u8]) -> bool {
         self.calls.set(self.calls.get() + 1);
+        if self.replace == Some(address) && self.seen.replace(true) {
+            buffer.copy_from_slice(&0x27000u64.to_le_bytes());
+            return true;
+        }
         self.image.copy(address, buffer)
     }
 }
@@ -645,7 +651,18 @@ fn sample_read_budget() {
     let g = CountReads {
         image: Fixture::new(),
         calls: Default::default(),
+        replace: None,
+        seen: Default::default(),
     };
     sample(&g, LOCAL, GROUP).unwrap();
-    assert!(g.calls.get() <= 42);
+    assert!(g.calls.get() <= 40);
+    for offset in [0x1dc0, 0x1df0] {
+        let changed = CountReads {
+            replace: Some(LOCAL + offset),
+            image: Fixture::new(),
+            calls: Default::default(),
+            seen: Default::default(),
+        };
+        assert!(sample(&changed, LOCAL, GROUP).is_none());
+    }
 }
