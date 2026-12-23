@@ -223,8 +223,10 @@ impl Journal {
         }
     }
 
-    fn ingest(&mut self, data: &[u8]) {
+    fn ingest(&mut self, data: &[u8]) -> usize {
+        let mut used = 0;
         for chunk in data.split_inclusive(|&c| c == b'\n') {
+            used += chunk.len();
             if self.pending.len() < 512 {
                 self.pending
                     .extend_from_slice(&chunk[..chunk.len().min(512 - self.pending.len())]);
@@ -233,11 +235,18 @@ impl Journal {
                 if self.pending.len() < 512
                     && let Some(s) = parse(&self.pending)
                 {
+                    let emit_exit = s == Signal::Exit && !self.phase.exited && self.phase.run > 0;
                     self.phase.apply(s);
+                    if emit_exit {
+                        // Publish the ending before consuming a buffered lobby or new run.
+                        self.pending.clear();
+                        return used;
+                    }
                 }
                 self.pending.clear();
             }
         }
+        used
     }
 
     pub fn poll(&mut self) -> io::Result<()> {
@@ -275,8 +284,12 @@ impl Journal {
             if n == 0 {
                 break;
             }
-            self.ingest(&block[..n]);
-            self.offset += n as u64;
+            let exited = self.phase.exited;
+            let used = self.ingest(&block[..n]);
+            self.offset += used as u64;
+            if used < n || (!exited && self.phase.exited) {
+                break;
+            }
         }
         Ok(())
     }
@@ -323,6 +336,25 @@ mod tests {
         future.poll().unwrap();
         assert_eq!(future.phase.generation, 0);
     }
+    #[test]
+    fn buffered_lobby_does_not_swallow_solo_exit() {
+        let home = crate::library::tests::Temp::new();
+        let logs = home.0.join("_Logs");
+        fs::create_dir(&logs).unwrap();
+        fs::write(logs.join("logs_1.txt"),concat!(
+            "00-00-11 INFO     | LevelGs::StateLoadingResource - Loading level Map_Avalon_LiveOps_Update5.level.ot\r\n",
+            "00-00-13 INFO     | LevelGs::StateInGame\n",
+            "00-37-43 INFO     | LevelGs::StateSpawnUiOut\n",
+            "00-37-43 INFO     | LevelGs::_Unload\n",
+            "00-38-18 INFO     | Lobby | Host: true | Enter | StateHeroSelection\n")).unwrap();
+        let mut j = Journal::new(&home.0, SystemTime::UNIX_EPOCH);
+        j.poll().unwrap();
+        assert!(j.phase.exited && !j.phase.in_lobby());
+        j.poll().unwrap();
+        assert!(j.phase.in_lobby());
+        assert_eq!(j.phase.run, 1);
+    }
+
     #[test]
     fn ignores_chat_and_overlong_lines() {
         let mut j = Journal::new(Path::new("."), SystemTime::UNIX_EPOCH);
