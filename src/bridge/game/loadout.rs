@@ -70,12 +70,19 @@ pub(super) fn objects(game: &impl Image, hero: u64) -> Option<Objects> {
     if count > 0 && !super::valid(list) {
         return None;
     }
-    let mut ids = Vec::new();
+    let mut slots = [0u8; 104 * 8];
+    let slots = &mut slots[..count as usize * 8];
+    if count > 0 && !game.copy(list, slots) {
+        return None;
+    }
+    let mut ids = Vec::with_capacity(count as usize);
     let mut stacks = std::collections::BTreeMap::new();
-    let mut observed = Vec::new();
-    for i in 0..count {
-        let addr = list + 8 * u64::from(i);
-        let item = game.ptr(addr)?;
+    let mut observed = Vec::with_capacity(count as usize);
+    for slot in slots.as_chunks::<8>().0 {
+        let item = u64::from_le_bytes(*slot);
+        if !super::valid(item) {
+            return None;
+        }
         let entity = game.ptr(item + 8)?;
         if !game.typed(item, OBJECT) || !game.typed(entity, ENTITY) {
             return None;
@@ -94,13 +101,18 @@ pub(super) fn objects(game: &impl Image, hero: u64) -> Option<Objects> {
             return None;
         }
         ids.push(entry.id.as_str());
-        observed.push((addr, item, entity, n));
+        observed.push((item, entity, n));
     }
-    if observed.into_iter().any(|(addr, item, entity, n)| {
-        game.ptr(addr) != Some(item)
-            || game.ptr(item + 8) != Some(entity)
-            || copies(game, item) != Some(n)
-    }) || header != game.bytes::<16>(base)?
+    if observed.iter().any(|&(item, entity, n)| {
+        game.ptr(item + 8) != Some(entity) || copies(game, item) != Some(n)
+    }) || (count > 0 && !game.copy(list, slots))
+        || slots
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .zip(observed)
+            .any(|(slot, (item, _, _))| u64::from_le_bytes(*slot) != item)
+        || header != game.bytes::<16>(base)?
     {
         return None;
     }

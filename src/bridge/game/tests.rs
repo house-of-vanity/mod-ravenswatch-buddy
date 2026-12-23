@@ -180,6 +180,14 @@ fn shaping_changes_the_existing_stack_without_a_second_controller() {
         assert_eq!(row["item_stacks"], json!({"Primary_Gain_Charge":n}));
         assert_eq!(row["active_items"], "Primary_Gain_Charge");
     }
+    let swapped = CountReads {
+        image: g,
+        calls: Default::default(),
+        replace: Some(0x20000),
+        seen: Default::default(),
+    };
+    assert!(loadout::objects(&swapped, LOCAL).is_none());
+    let mut g = swapped.image;
     g.q(LOCAL + 0xdb8, 2 + (2 << 32));
     g.q(0x20008, 0x21000);
     assert!(loadout::objects(&g, LOCAL).is_none());
@@ -620,5 +628,49 @@ fn notes_are_local_and_never_award_an_effect() {
         g.q(p, n);
         assert!(loadout::progress(&g, LOCAL).is_none());
         g.put(p, &old);
+    }
+}
+
+struct CountReads {
+    image: Fixture,
+    calls: std::cell::Cell<usize>,
+    replace: Option<u64>,
+    seen: std::cell::Cell<bool>,
+}
+
+impl Image for CountReads {
+    fn base(&self) -> u64 {
+        self.image.base()
+    }
+    fn regions(&self) -> Vec<Region> {
+        self.image.regions()
+    }
+    fn copy(&self, address: u64, buffer: &mut [u8]) -> bool {
+        self.calls.set(self.calls.get() + 1);
+        if self.replace == Some(address) && self.seen.replace(true) {
+            buffer.copy_from_slice(&0x27000u64.to_le_bytes());
+            return true;
+        }
+        self.image.copy(address, buffer)
+    }
+}
+#[test]
+fn sample_read_budget() {
+    let g = CountReads {
+        image: Fixture::new(),
+        calls: Default::default(),
+        replace: None,
+        seen: Default::default(),
+    };
+    sample(&g, LOCAL, GROUP).unwrap();
+    assert!(g.calls.get() <= 40);
+    for offset in [0x1dc0, 0x1df0] {
+        let changed = CountReads {
+            replace: Some(LOCAL + offset),
+            image: Fixture::new(),
+            calls: Default::default(),
+            seen: Default::default(),
+        };
+        assert!(sample(&changed, LOCAL, GROUP).is_none());
     }
 }

@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **In-game** — Reduce repeated reads of health, progression and item data. Discard samples when the character, Stars or score source changes during collection.
+
 - **CLI** — Count menus separately after continuing into another chapter. Replay audits report solo inventory picks separately from explicit choice events.
 
 - **Desktop + In-game** — Keep the Adventure victory breakdown when the clock freezes after the final hit. Run History and CLI audits also recognize earlier solo recordings that captured the Avalon boss falling but ended with a menu marker.
