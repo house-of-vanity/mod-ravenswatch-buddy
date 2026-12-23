@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Desktop + In-game** — Talent advice recognizes 39 more combinations across all 13 heroes, including Geppetto’s explosive dummies, Piper’s extra waves and Melusine’s Sing Stance attacks.
+
 - **CLI** — Replay summaries count named map marker reveals and hides, including confirmed Magic Mirror reveals.
 - **In-game** — Co-op talent advice checks who owns the menu. Reroll advice tracks hand changes and clears stale offers when a Star is spent.
 
