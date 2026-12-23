@@ -22,6 +22,7 @@
 ### Fixed
 
 - **Desktop + In-game** — A partially loaded melody slot no longer hides other confirmed melodies.
+- **Desktop + In-game** — Preserve exits followed immediately by a lobby transition, check solo defeat signals against health and feathers, and wait briefly for inventory on resume.
 - **Desktop + In-game** — Recognize solo victories when the game reports its final sequence, with a fallback for Adventure runs that exit just after the final boss XP award and hit.
 - **Desktop + In-game** — Keep solo chapters together after Save & Quit when the saved inventory differs from the live one but both chapter boundaries match. Restored saves remain separate.
 - **CLI** — Check cumulative damage across resumed standalone chapters.
