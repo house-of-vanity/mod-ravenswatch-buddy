@@ -147,11 +147,9 @@ struct Wording<'a> {
 }
 
 // Opening reminders are HUD-only. They never enter pick or purchase history.
-fn hourglass_ready(row: &Row) -> bool {
+fn hourglass_prompt(row: &Row) -> Option<&'static str> {
     let n = |k: &str| row.get(k).and_then(|v| v.as_u64());
     if !matches!(n("chapter"), Some(1..=3))
-        || row.get("hourglass_used").and_then(|v| v.as_bool()) != Some(false)
-        || n("is_in_safe_zone") != Some(1)
         || n("is_in_boss_fighting") == Some(1)
         || row.contains_key("selection_screen")
         || row.contains_key("selection_kind")
@@ -164,7 +162,20 @@ fn hourglass_ready(row: &Row) -> bool {
             crate::screens::Screen::Normal
         )
     {
-        return false;
+        return None;
+    }
+    if row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+        && !row.contains_key("hourglass_used")
+        && !row.contains_key("last_map_hourglass_time_ratio")
+        && !row.contains_key("previous_hourglass_time")
+        && n("is_in_safe_zone") != Some(0)
+        && n("paused") == Some(0)
+        && n("play_ms")? < 12_000
+    {
+        return Some("Check near Sandman");
+    }
+    if row.get("hourglass_used")?.as_bool()? || n("is_in_safe_zone") != Some(1) {
+        return None;
     }
     match row.get("last_map_hourglass_time_ratio") {
         Some(value) => value
@@ -175,6 +186,7 @@ fn hourglass_ready(row: &Row) -> bool {
             .and_then(|v| v.as_f64())
             .is_some_and(|t| t > 0.),
     }
+    .then_some("Use it near Sandman")
 }
 
 impl Panel {
@@ -245,10 +257,12 @@ impl Panel {
             });
         }
         let mut panel = Self::content(snapshot)?;
-        if panel.title.is_empty() && hourglass_ready(row) {
+        if panel.title.is_empty()
+            && let Some(prompt) = hourglass_prompt(row)
+        {
             panel.kind = AdviceKind::Reminder;
             panel.title = "Hourglass of Dreams".into();
-            panel.detail = "Use it near Sandman".into();
+            panel.detail = prompt.into();
             panel.highlight = true;
         }
         panel.damage = damage::Breakdown::read(row);
@@ -651,6 +665,25 @@ fn surface_pixels(image: &RgbaImage, transparent: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_hourglass_prompt_only_during_opening_without_menu() {
+        let base = serde_json::json!({"chapter":2,"bridge_provider":"native","play_ms":0,"paused":0,"shop":0});
+        let prompt = |v: &serde_json::Value| hourglass_prompt(v.as_object().unwrap());
+        assert_eq!(prompt(&base), Some("Check near Sandman"));
+        for (k, v) in [
+            ("chapter", 0.into()),
+            ("shop", 1.into()),
+            ("play_ms", 12000.into()),
+            ("hourglass_used", true.into()),
+            ("last_map_hourglass_time_ratio", 0.into()),
+            ("paused", 1.into()),
+        ] {
+            let mut r = base.clone();
+            r[k] = v;
+            assert_eq!(prompt(&r), None, "{k}");
+        }
+    }
 
     #[test]
     fn hourglass_reminder_is_only_for_an_unclaimed_timed_start() {
