@@ -1900,6 +1900,34 @@ mod tests {
     }
 
     #[test]
+    fn scarlet_keeps_ability_art_only_across_a_verified_result_boundary() {
+        let prior = json!({"combat_run":2,"hero_name":"Pied Piper","hero_count":2,
+            "game_session_size":2,"local_confirmed":true,"roster_status":"matched",
+            "lobby_self":"Pied Piper","lobby_allies":"Scarlet","party_1_pick":"Scarlet",
+            "party_1_label":"Ally 1","party_1_slot":2,"party_1_epoch":1});
+        let last = json!({"combat_run":2,"hero_name":"Pied Piper","hero_count":1,
+            "game_session_size":2,"local_confirmed":true,"is_connected_to_session":1,
+            "roster_status":"uncertain","party_epoch":1,"party_1_slot":2,"party_1_epoch":1,
+            "party_1_label":"Ally 1","party_1_enemy_hits":378});
+        let result = json!({"buddy_status":"defeat","final_run":2,"final_party_epoch":1,
+            "final_party_1_slot":2,"final_party_1_epoch":1});
+        let replay = |row: Value| timed(&[(0, prior.clone()), (500, row), (900, result.clone())]);
+        let run = replay(last.clone());
+        assert_eq!(hero(&run.at(500).party[1]), "Scarlet");
+        assert_eq!(run.at(500).party[1]["enemy_hits"], 378);
+        for (k, v) in [
+            ("party_1_slot", json!(3)),
+            ("party_1_epoch", json!(2)),
+            ("is_connected_to_session", json!(0)),
+            ("party_1_pick", json!("Romeo")),
+        ] {
+            let mut changed = last.clone();
+            changed[k] = v;
+            assert_eq!(hero(&replay(changed).at(500).party[1]), "Ally 1");
+        }
+    }
+
+    #[test]
     fn party_slots_follow_hits_not_names_and_reset_on_new_maps() {
         let start = json!({"combat_run":2,"hero_name":"Juliet","hero_count":2,
             "game_session_size":2,"local_confirmed":true,"roster_status":"matched",
