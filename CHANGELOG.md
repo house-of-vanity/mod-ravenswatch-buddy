@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 Private co-op comes to Buddy. Open the map to see how much damage your teammates dealt this chapter, then review the fight from your recording in Run History. We tested a SteamOS host with a Windows teammate. Windows co-op still needs a live test with the release installer.
 
 ### Added
@@ -123,6 +125,7 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **Installer** — Drag-to-install disk image for Apple silicon Macs.
 - **Desktop + In-game** — Opt-in chapter backups, local whole-profile recovery, and separate retention settings for runs and saves.
 
-[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pegasd/mod-ravenswatch-buddy/releases/tag/v0.1.0
