@@ -254,6 +254,9 @@ pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Resu
 }
 
 pub(crate) fn independent(game: &Path, launch: bool) -> Result<()> {
+    let state = &crate::paths::current()?.state;
+    std::fs::create_dir_all(state)?;
+    let _launch = crate::library::lease(&state.join("launch.lock"))?;
     let preferences = bridge::preferences::Preferences::launch();
     let source = bridge::LiveProfile::independent(game, preferences);
     if launch

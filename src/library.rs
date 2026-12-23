@@ -256,7 +256,13 @@ pub fn capture(state: &Path) -> Result<()> {
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
-    capture_until(state, &stop, LiveProfile::default(), |_| {})
+    capture_until(
+        state,
+        &stop,
+        LiveProfile::default(),
+        |_| {},
+        claim_capture()?,
+    )
 }
 
 // Briefly poll faster during menu discovery. A missing or unsupported menu
@@ -277,17 +283,55 @@ fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
     Duration::from_millis(250)
 }
 
-pub fn capture_until(
+pub(crate) struct Claim {
+    root: PathBuf,
+    _lease: File,
+}
+
+pub(crate) fn lease(path: &Path) -> Result<File> {
+    let file = File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("Buddy is already running a recording session.".into())
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+pub(crate) fn claim_capture() -> Result<Claim> {
+    crate::paths::current()?.prepare()?;
+    let root = root()?;
+    fs::create_dir_all(root.join("recordings"))?;
+    Ok(Claim {
+        _lease: lease(&root.join("capture.lock"))?,
+        root,
+    })
+}
+
+#[test]
+fn lease_releases_when_owner_exits() {
+    let tmp = tests::Temp::new();
+    let path = tmp.0.join("capture.lock");
+    let owner = lease(&path).unwrap();
+    assert!(lease(&path).is_err());
+    drop(owner);
+    assert!(lease(&path).is_ok());
+}
+
+pub(crate) fn capture_until(
     state: &Path,
     stop: &AtomicBool,
     mut profile: LiveProfile,
     mut publish: impl FnMut(&Snapshot),
+    claim: Claim,
 ) -> Result<()> {
-    crate::paths::current()?.prepare()?;
-    let root = root()?;
-    fs::create_dir_all(root.join("recordings"))?;
-    let lock = File::create(root.join("capture.lock"))?;
-    lock.try_lock().map_err(|_| "Another recorder is active")?;
+    let Claim { root, _lease } = claim;
     eprintln!("Automatic run recording ready");
     let mut active: Option<Session> = None;
     let mut closing: Option<(Session, Event)> = None;
