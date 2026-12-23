@@ -62,7 +62,11 @@ fn refresh(p: &Painter, c: Pos2, color: Color32) {
 }
 
 impl App {
-    pub(super) fn header(&mut self, ctx: &Context) -> Response {
+    pub(super) fn header(
+        &mut self,
+        ctx: &Context,
+        switcher: Option<&mut dyn FnMut(&mut Ui)>,
+    ) -> Response {
         TopBottomPanel::top("crown")
             .frame(
                 Frame::new()
@@ -74,7 +78,9 @@ impl App {
                     ui.disable();
                 }
                 ui.horizontal(|ui| {
-                    crest(ui);
+                    if switcher.is_none() || ui.available_width() >= 880. {
+                        crest(ui);
+                    }
                     let (tabs, _) = ui.allocate_exact_size(vec2(244., 42.), Sense::hover());
                     ui.painter().rect_filled(tabs, 21., BG);
                     for (i, (tab, name)) in
@@ -101,6 +107,10 @@ impl App {
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let hosted = switcher.is_some();
+                        if let Some(switcher) = switcher {
+                            switcher(ui);
+                        }
                         let device = self.controls.device;
                         let glyph = if device.pad() {
                             let key = self.texture(ui, "", device.sheet());
@@ -134,10 +144,12 @@ impl App {
                                 glyph,
                             );
                         }
-                        let settings = tool(ui, "Settings", 36., self.tab == Tab::Options);
-                        gear(ui.painter(), settings.rect.center());
-                        if settings.on_hover_text("Settings").clicked() {
-                            self.tab(Tab::Options);
+                        if !hosted {
+                            let settings = tool(ui, "Settings", 36., self.tab == Tab::Options);
+                            gear(ui.painter(), settings.rect.center());
+                            if settings.on_hover_text("Settings").clicked() {
+                                self.tab(Tab::Options);
+                            }
                         }
                         let busy = self.pending != 0;
                         let scan = ui
@@ -153,7 +165,7 @@ impl App {
                             .on_disabled_hover_text("Updating…")
                             .clicked()
                         {
-                            self.request(Request::Scan(true));
+                            self.request(Request::Scan);
                         }
                         if self.library_notice() {
                             let notice = tool(ui, "Library details", 32., false);
@@ -177,7 +189,6 @@ impl App {
                                 self.tab(Tab::Options);
                             }
                         }
-                        self.server_picker(ui);
                         help
                     })
                     .inner
@@ -185,127 +196,6 @@ impl App {
                 .inner
             })
             .inner
-    }
-    fn server_picker(&mut self, ui: &mut Ui) {
-        let current = self.src.host.as_deref().unwrap_or(if self.src.all_devices {
-            "All Devices"
-        } else if self.src.local {
-            "Remote Hosts"
-        } else {
-            "Local folder"
-        });
-        let mut selected = None;
-        let mut add = false;
-        let busy = self.pending != 0 && self.connection.error().is_none();
-        let (status, dot) = if let Some(error) = self.connection.error() {
-            (
-                format!(
-                    "Offline · cached\n{error}\nRetrying every minute. Use Refresh to try now."
-                ),
-                RED,
-            )
-        } else if busy {
-            ("Updating…".into(), GOLD)
-        } else if self.src.all_devices {
-            ("Local and cached recordings".into(), MINT)
-        } else if matches!(
-            self.connection,
-            Connection::Partial(_) | Connection::Connecting
-        ) {
-            (self.connection.label(), GOLD)
-        } else {
-            (self.connection.label(), MINT)
-        };
-        let width = ui.available_width().clamp(124., 176.);
-        let (rect, response) = ui.allocate_exact_size(vec2(width, 36.), Sense::click());
-        response
-            .widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, ui.is_enabled(), current));
-        let p = ui.painter();
-        let border = if response.hovered() || response.has_focus() {
-            GOLD
-        } else {
-            EDGE
-        };
-        p.rect(
-            rect,
-            18.,
-            PANEL,
-            Stroke::new(1_f32, border),
-            StrokeKind::Inside,
-        );
-        p.circle_filled(rect.left_center() + vec2(16., 0.), 4., dot);
-        let mut job = text::LayoutJob::simple_singleline(
-            current.to_string(),
-            FontId::proportional(14.),
-            PAPER,
-        );
-        job.wrap = text::TextWrapping::truncate_at_width(width - 56.);
-        let label = p.layout_job(job);
-        p.galley(
-            rect.left_center() + vec2(28., -label.size().y / 2.),
-            label,
-            PAPER,
-        );
-        let c = rect.right_center() - vec2(17., 0.);
-        p.add(Shape::line(
-            vec![c + vec2(-4., -2.), c + vec2(0., 2.), c + vec2(4., -2.)],
-            Stroke::new(1.6_f32, PAPER),
-        ));
-        let response = response
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(format!("{current}\n{status}"));
-        Popup::menu(&response).width(206.).gap(5.).show(|ui| {
-            ScrollArea::vertical()
-                .max_height(ui.ctx().content_rect().height() - 110.)
-                .show(ui, |ui| {
-                    ui.set_max_width(270.);
-                    ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
-                    ui.set_min_width(170.);
-                    if ui
-                        .selectable_label(self.src.all_devices, "All Devices")
-                        .on_hover_text("Local and cached recordings. Open a server to sync it.")
-                        .clicked()
-                    {
-                        selected = Some(ALL_DEVICES.to_owned());
-                    }
-                    ui.separator();
-                    ui.label(RichText::new("Remote Hosts").color(GOLD));
-                    for host in &self.servers.0 {
-                        if ui
-                            .selectable_label(self.src.host.as_ref() == Some(host), host)
-                            .on_hover_text(host)
-                            .clicked()
-                        {
-                            selected = Some(format!("ssh://{host}"));
-                        }
-                    }
-                    ui.separator();
-                    if ui.button("+ Add server").clicked() {
-                        add = true;
-                        ui.close();
-                    }
-                    ui.separator();
-                    let local = if cfg!(target_os = "macos") {
-                        "This Mac"
-                    } else {
-                        "This device"
-                    };
-                    if ui.selectable_label(self.src.local, local).clicked() {
-                        selected = Some(String::new());
-                    }
-                });
-        });
-        if add {
-            self.tab(Tab::Options);
-            self.setting = 0;
-            self.address.clear();
-            self.focus_address = true;
-        } else if let Some(value) = selected {
-            match Source::new(Some(&value)) {
-                Ok(src) => self.switch(src),
-                Err(e) => self.tell(e.to_string()),
-            }
-        }
     }
 }
 

@@ -99,7 +99,8 @@ pub(crate) fn play(
     // Profile and art readers currently resolve the game root three parents up.
     let anchor = game.join("_Logs/Buddy/native");
     let result = if headless {
-        crate::library::capture_until(&anchor, &stop, profile, |_| {})
+        crate::library::claim_capture()
+            .and_then(|claim| crate::library::capture_until(&anchor, &stop, profile, |_| {}, claim))
     } else {
         crate::hud::independent(&anchor, gamescope, &stop, profile)
     };

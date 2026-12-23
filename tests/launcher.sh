@@ -41,41 +41,25 @@ grep -q '"offer_count":2' "$tmp/replay"
 grep -q '"status":"inactive"' "$tmp/replay"
 echo 'Launcher and recording passed'
 
-# Run the remote shell commands locally with a disposable host and separate viewer cache.
-mkdir -p "$tmp/bin" "$game/DarkTalesResources/_Cooking/Jd"
-printf '%s\n' '{"Jd/sample":"Ui/Heroes/Ability_Dash.png.Texture.dxt"}' > "$game/asset_map.json"
-python3 - "$game/DarkTalesResources/_Cooking/Jd/sample" <<'PY'
-import struct, sys
-texture = bytearray(1800)
-texture[20:29] = b"oCTexture"
-for offset, value in [(137,40),(141,40),(149,5),(153,1600),(157,1600),(1796,0xaabb2222)]:
-    struct.pack_into("<I", texture, offset, value)
-open(sys.argv[1], "wb").write(texture)
-PY
+# The viewer scans paired recordings offline. A legacy URL must fail without
+# starting even a locally installed SSH client.
+peer=$(printf 'a%.0s' {1..64})
+cache="$tmp/client/paired/$peer/recordings"
+mkdir -p "$tmp/bin" "$cache"
+cp "${run[0]}" "$cache/"
 cat > "$tmp/bin/ssh" <<'SH'
 #!/bin/sh
-while [ "$#" -gt 2 ]; do shift; done
-case "$1" in
-    test-host) ;;
-    second-host) case "$2" in *'stat -c'*) touch "$REMOTE_STATE/refetched"; exit 1 ;; esac ;;
-    *) exit 1 ;;
-esac
-unset RW_BUDDY_HOME
-export XDG_STATE_HOME="$REMOTE_STATE"
-exec /bin/sh -c "$2"
+touch "$RW_BUDDY_HOME/ssh-started"
+exit 1
 SH
 chmod +x "$tmp/bin/ssh"
-PATH="$tmp/bin:$PATH" REMOTE_STATE="$tmp" RW_BUDDY_HOME="$tmp/client" \
-    ./ravenswatch-buddy desktop --source ssh://test-host --check > "$tmp/index"
-cache="$tmp/client/devices/test-host"
-cmp "${run[0]}" "$cache/recordings/${run[0]##*/}"
-art="$tmp/client/cache/artwork/DarkTalesResources/_Cooking/Jd"
-cmp "$game/DarkTalesResources/_Cooking/Jd/sample" "$art"/*
-PATH="$tmp/bin:$PATH" REMOTE_STATE="$tmp" RW_BUDDY_HOME="$tmp/client" \
-    ./ravenswatch-buddy desktop --source ssh://second-host --check > "$tmp/index2"
-[[ ! -e "$tmp/refetched" ]]
-cmp "$tmp/index" "$tmp/index2"
-echo 'Remote recording and artwork lookup passed'
+if PATH="$tmp/bin:$PATH" RW_BUDDY_HOME="$tmp/client" ./ravenswatch-buddy desktop --source ssh://test-host --check; then
+    exit 1
+fi
+[[ ! -e "$tmp/client/ssh-started" ]]
+RW_BUDDY_HOME="$tmp/client" ./ravenswatch-buddy desktop --source all:// --check > "$tmp/index"
+[[ -s "$tmp/index" ]]
+echo 'Paired history and legacy URL rejection passed'
 
 # A Deck display failure must not stop recording or change the game's exit status.
 export RW_BUDDY_HOME="$tmp/headless"

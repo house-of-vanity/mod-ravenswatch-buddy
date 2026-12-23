@@ -3,6 +3,7 @@ use crate::Result;
 use std::process::Command;
 use std::{env, path::PathBuf};
 
+#[cfg(unix)]
 pub const DISCOVER: &str = include_str!("steam.sh");
 
 #[cfg(unix)]
@@ -31,6 +32,67 @@ fn installed_game(app: &std::path::Path) -> Option<PathBuf> {
     (game.is_absolute() && game.join("Ravenswatch.exe").is_file()).then_some(game)
 }
 
+#[cfg(any(windows, test))]
+fn steam_library_game(steam: &std::path::Path) -> Result<PathBuf> {
+    let mut libraries = vec![steam.to_owned()];
+    for dir in ["steamapps", "config"] {
+        let Ok(text) = std::fs::read_to_string(steam.join(dir).join("libraryfolders.vdf")) else {
+            continue;
+        };
+        for line in text.lines() {
+            let fields: Vec<_> = line.split('"').collect();
+            if let [_, key, _, value, ..] = fields.as_slice()
+                && (key.eq_ignore_ascii_case("path") || key.parse::<u32>().is_ok())
+            {
+                let root = PathBuf::from(value.replace("\\\\", "\\"));
+                if root.is_absolute() {
+                    libraries.push(root);
+                }
+            }
+        }
+    }
+    let mut games = std::collections::BTreeMap::new();
+    for root in libraries {
+        let game = root.join("steamapps/common/Ravenswatch");
+        if game.join("Ravenswatch.exe").is_file() {
+            games.insert(game.canonicalize()?, game);
+        }
+    }
+    match games.len() {
+        0 => Err("Ravenswatch not found in Steam. Set RW_BUDDY_GAME_DIR.".into()),
+        1 => Ok(games.into_values().next().unwrap()),
+        _ => Err("Multiple Ravenswatch installations. Set RW_BUDDY_GAME_DIR.".into()),
+    }
+}
+
+#[cfg(windows)]
+pub fn windows_game(game: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(game) = game.or_else(|| {
+        env::var_os("RW_BUDDY_GAME_DIR")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    }) {
+        if game.join("Ravenswatch.exe").is_file() {
+            return Ok(game);
+        }
+        return Err(format!("Missing Ravenswatch.exe in {}", game.display()).into());
+    }
+    if let Some(game) = env::current_exe()
+        .ok()
+        .and_then(|exe| installed_game(exe.parent()?))
+    {
+        return Ok(game);
+    }
+    let steam = windows_registry::CURRENT_USER
+        .open(r"Software\Valve\Steam")
+        .and_then(|key| key.get_string("SteamPath"))
+        .map(PathBuf::from)
+        .ok()
+        .or_else(|| env::var_os("ProgramFiles(x86)").map(|p| PathBuf::from(p).join("Steam")))
+        .ok_or("Steam not found. Set RW_BUDDY_GAME_DIR.")?;
+    steam_library_game(&steam)
+}
+
 pub fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
     let path = match path.or_else(|| {
         env::var_os("RW_BUDDY_STATE")
@@ -41,12 +103,7 @@ pub fn state_path(path: Option<PathBuf>) -> Result<PathBuf> {
         #[cfg(unix)]
         None => game_dir(&mut Command::new("/bin/sh"))?.join("mods/RavenswatchOverlay/.rsmm_state"),
         #[cfg(windows)]
-        None => env::var_os("RW_BUDDY_GAME_DIR")
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| installed_game(env::current_exe().ok()?.parent()?))
-            .ok_or("Set RW_BUDDY_GAME_DIR or pass --state")?
-            .join("mods/RavenswatchOverlay/.rsmm_state"),
+        None => windows_game(None)?.join("mods/RavenswatchOverlay/.rsmm_state"),
     };
     eprintln!("Reading {}", path.display());
     Ok(path)
@@ -72,6 +129,31 @@ mod tests {
         fs::create_dir_all(&game).unwrap();
         fs::write(game.join("Ravenswatch.exe"), []).unwrap();
         assert_eq!(installed_game(&app.0), Some(game));
+    }
+
+    #[test]
+    fn windows_discovery_checks_secondary_libraries_and_rejects_ambiguity() {
+        let tmp = Temp::new();
+        let steam = tmp.0.join("Steam");
+        let lib = tmp.0.join("Игры 2");
+        let suffix = "steamapps/common/Ravenswatch";
+        std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+        std::fs::create_dir_all(lib.join(suffix)).unwrap();
+        for key in ["path", "1"] {
+            std::fs::write(
+                steam.join("steamapps/libraryfolders.vdf"),
+                format!(
+                    "\t\"{key}\"\t\t\"{}\"\r\n",
+                    lib.display().to_string().replace('\\', "\\\\")
+                ),
+            )
+            .unwrap();
+            std::fs::write(lib.join(suffix).join("Ravenswatch.exe"), []).unwrap();
+            assert_eq!(steam_library_game(&steam).unwrap(), lib.join(suffix));
+        }
+        std::fs::create_dir_all(steam.join(suffix)).unwrap();
+        std::fs::write(steam.join(suffix).join("Ravenswatch.exe"), []).unwrap();
+        assert!(steam_library_game(&steam).is_err());
     }
 
     #[cfg(unix)]

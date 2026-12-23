@@ -6,7 +6,7 @@ An unofficial in-game overlay and desktop run viewer for Ravenswatch. Get sugges
 
 Launch Ravenswatch with the installed SteamOS launch option or the Windows **Ravenswatch with Buddy** shortcut. The Rust Buddy Bridge runs alongside the game, feeds the HUD and archives runs independently of the desktop window. The 0.3.0 installers use the RSMM loader and Buddy collector. The viewer can stay closed, including on Steam Deck.
 
-To follow a Deck run from a Mac, add the Deck as a device in Desktop Buddy using its SSH host name. Keep the Deck reachable with SSH enabled. Select the device and open the newest run. Closing the viewer or losing the connection leaves the recorder running on the Deck.
+To review completed Deck runs on a Mac, use the combined Buddy on both devices. Open **My devices** in the bottom bar and pair the device IDs in both directions. Open **All recordings** to browse the shared history. The recorder keeps running when the viewer closes.
 
 ## Try the independent Bridge from source
 
@@ -17,7 +17,7 @@ Build with `cargo build --release --locked --features desktop`. Use a clean game
 - **SteamOS / Linux** — Put `"/absolute/path/to/ravenswatch-buddy" play -- %command%` in the game's Steam launch options. Bridge uses the game in the launch command, including an installation on removable storage. To specify a folder, add `--game "/path/to/Ravenswatch"` before `--`. Add `--headless` for recording alone. Removing the launch option disables the integration.
 - **Windows x64** — From a source build, run `ravenswatch-buddy.exe play --game "D:\SteamLibrary\steamapps\common\Ravenswatch"` before starting the game in Steam. Bridge waits up to two minutes for its window. Windows gameplay testing is pending.
 - **Backups** — Optional. Pass `--backup` after `play` to archive matching solo Save & Quit checkpoints. Test restoration on a disposable profile first. Live checkpoint validation is pending.
-- **Mac** — Use the normal desktop viewer and the gaming device’s SSH library. The gaming device records independently.
+- **Mac** — Open a local folder or review completed recordings synced by the combined Buddy.
 
 This preview reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. Opening advice uses the fixed starting pool. Randomized offers, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded. Use the existing integration if you need the full set of suggestions.
 
@@ -43,6 +43,25 @@ Run the new installer again to update. To uninstall, remove Buddy's wrapper and 
 
 The overlay appears above the minimap during gameplay. Buddy reads icons from the installed game. Recommendations are experimental, especially in co-op. The panel shows up to three damage sources during play and all eight on the results screen.
 
+## Windows desktop recording from source
+
+The viewer checks the configured game folder, Setup metadata and Steam's
+library list, including libraries on other drives. The Windows builds also
+accept `play`, `bridge` and `overlay` without `--game` for a single detected installation.
+In Settings or the empty Run History, choose **RSMM** with the Buddy mod enabled,
+or **Standalone** for a preview with a supported clean game.
+In combined Buddy the Ravenswatch settings show the current Win32 or Vulkan
+output. If an earlier Buddy HUD is still running with live RSMM data, use
+**Connect HUD** to replace its display for the session without restarting the
+game or opening a second recorder.
+Start the game in Steam within two minutes. Use only one launcher per session.
+Bridge diagnostics go to `logs/desktop-bridge.log` in the Buddy data folder.
+
+RSMM logs can provide recent session summaries. Replay requires a Buddy recording.
+To import a library, enter its path, its recordings folder or the portable app
+folder in Settings. The combined Buddy also includes paired device caches in
+All Devices. The standalone viewer can read those caches offline.
+
 ## Install on Windows x64
 
 **Experimental.** Both Windows downloads are unsigned. Live gameplay verification is still in progress. [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) include one `SHA256SUMS` file for all downloads.
@@ -51,7 +70,7 @@ The overlay appears above the minimap during gameplay. Buddy reads icons from th
 
 Extract `ravenswatch-buddy-desktop-<version>-windows-x86_64.zip` to a writable folder. Keep `Buddy.portable.txt` beside `ravenswatch-buddy.exe` and open the EXE. No setup, game, Python or RSMM is required.
 
-Copy recordings into `Data\library\recordings` and click **Refresh**, or use **Add server**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. SSH credentials stay on the PC. For in-game suggestions and recording, use Setup.
+Copy recordings into `Data\library\recordings` and click **Refresh**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. For in-game suggestions and recording, use Setup.
 
 ### Windows Setup
 
@@ -91,9 +110,9 @@ The viewer can open existing libraries without the game or mod. Run History list
 - Hover over **?** for page shortcuts or click to pin them. Toggle help with **F1** or **?**, **Menu** on Xbox or Steam Deck, **Options** on PlayStation, or **+** on Switch. Click the end of the timeline to follow the latest event.
 - With a controller, change tabs with the triggers, browse runs and events with the D-pad, inspect items with the left stick, and scroll the Chronicle with the right stick.
 - On Windows, the viewer supports Xbox and other XInput-compatible controllers.
-- To browse another device, select **Add server** and enter an SSH alias or `user@host` with working key authentication. Remote access is read-only. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer. To remove a server, switch to another library and choose **Forget**. This deletes its cached runs, saves and server-specific favorites on this device. Shared artwork and remote files stay intact.
-- On Windows, **Add server** uses the Windows OpenSSH Client optional feature.
-- Each remote library refresh downloads up to 512 MiB of recording and checkpoint data from up to 128 new or changed files. Later refreshes continue the download. Each remote host has an 8 GiB library cache limit. All hosts share one local artwork cache with a 128 MiB texture budget.
+- To use a different local folder, open **Settings** and select a library or enter a folder path. **All Devices** includes paired recordings and existing cached archives.
+- In the combined Buddy, use the gear for **General**, **Connections** and the **Ravenswatch** tab. **Friends** and **My devices** are in the bottom bar. Only mutually paired devices sync recordings over iroh. No SSH keys are required. Friend requests cannot grant access to recordings.
+- The combined Buddy controls visibility with Alt+D and mouse interaction with Alt+I by default. Change these under **General**. The Bridge can switch renderers when launched through Buddy. Vulkan requires a compatible game session and the Buddy layer. Without an active layer the native window remains available. On Linux, **Auto** follows the launcher. Select **X11** or **Gamescope** to override it for the window renderer.
 
 ## Where Buddy stores your data
 
@@ -111,7 +130,7 @@ Close the old viewer and game before updating. The first launch moves managed da
 - Linux uses `~/.config/ravenswatch-buddy/settings.json`, `~/.cache/ravenswatch-buddy/artwork` and `~/.local/state/ravenswatch-buddy/` for logs and overlay positions. Absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` override the defaults. The desktop installer adds `~/.local/bin/ravenswatch-buddy` if available.
 - Run `ravenswatch-buddy paths` with an installed build to print resolved directories. For testing, set `RW_BUDDY_HOME` to an absolute, dedicated directory to isolate Buddy data. The portable marker always takes precedence.
 
-The game keeps its live profile in `_Save`. RSMM manages its own profile, mod settings and loader. Buddy uses your existing SSH client and keys.
+The game keeps its live profile in `_Save`. RSMM manages its own profile, mod settings and loader.
 
 ## Save and restore
 

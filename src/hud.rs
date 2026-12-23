@@ -8,8 +8,12 @@ use std::path::Path;
 use typography::Fonts;
 
 mod cards;
+#[cfg(any(windows, target_os = "linux", feature = "desktop", test))]
+pub(crate) mod control;
 pub(crate) mod damage;
 pub(crate) mod icons;
+#[cfg(any(windows, target_os = "linux", feature = "desktop", test))]
+pub(crate) mod layout;
 mod parchment;
 mod placement;
 pub(crate) mod regression;
@@ -416,13 +420,20 @@ impl Renderer {
 
     fn layout(&mut self, width: u16, height: u16) -> placement::Placement {
         self.scale = placement::Placement::fit_scale(width, height, self.scale);
-        placement::Placement::new(
+        let placement = placement::Placement::new(
             width,
             height,
             self.dimensions().0 as u16,
             self.px(cards::INFO_HEIGHT),
             self.px(18),
-        )
+        );
+        #[cfg(any(windows, target_os = "linux"))]
+        if control::hosted() {
+            let mut free = placement;
+            free.unlock(height);
+            return free;
+        }
+        placement
     }
 
     fn dimensions(&self) -> (u32, u32) {

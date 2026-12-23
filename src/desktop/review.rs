@@ -1055,7 +1055,11 @@ impl Index {
                 let folder = if let Ok(local) = folder.strip_prefix("library") {
                     local.to_owned()
                 } else {
-                    PathBuf::from("remote").join(folder.strip_prefix("devices")?)
+                    PathBuf::from("remote").join(
+                        folder
+                            .strip_prefix("devices")
+                            .or_else(|_| folder.strip_prefix("paired"))?,
+                    )
                 };
                 let folder = folder.display();
                 #[cfg(windows)]

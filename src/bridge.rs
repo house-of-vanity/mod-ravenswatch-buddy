@@ -170,16 +170,25 @@ mod session {
         if !record {
             return display(&mut direct);
         }
+        // Claim the recorder before creating any HUD. A losing writer must
+        // never leave a second, permanently empty renderer running.
+        let claim = crate::library::claim_capture()?;
         let latest = Latest::default();
         let failed = AtomicBool::new(false);
         std::thread::scope(|scope| {
             let writer = scope.spawn(|| {
-                crate::library::capture_until(state, stop, profile, |frame| latest.publish(frame))
-                    .map_err(|error| {
-                        eprintln!("Recording failed: {error}");
-                        failed.store(true, Ordering::Release);
-                        error.to_string()
-                    })
+                crate::library::capture_until(
+                    state,
+                    stop,
+                    profile,
+                    |frame| latest.publish(frame),
+                    claim,
+                )
+                .map_err(|error| {
+                    eprintln!("Recording failed: {error}");
+                    failed.store(true, Ordering::Release);
+                    error.to_string()
+                })
             });
             let shutdown = Shutdown(stop);
             let result = display(&mut || {

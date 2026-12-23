@@ -17,7 +17,11 @@ use windows_sys::{
         Foundation::{CloseHandle, HWND, POINT, RECT, SIZE},
         Graphics::Gdi::*,
         System::Threading::*,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
+        UI::{
+            HiDpi::*,
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+            WindowsAndMessaging::*,
+        },
     },
     core::w,
 };
@@ -66,11 +70,143 @@ fn window_exe(window: HWND) -> Option<std::path::PathBuf> {
     }
 }
 
+// Unversioned recorders can outlive their desktop. Identify only our own
+// layered, non-activating STATIC surfaces, never a game or desktop window.
+fn surfaces() -> Vec<(HWND, u32)> {
+    let mut list = Vec::new();
+    let mut window = null_mut();
+    loop {
+        window = unsafe {
+            FindWindowExW(
+                null_mut(),
+                window,
+                w!("STATIC"),
+                w!("Ravenswatch Buddy HUD"),
+            )
+        };
+        if window.is_null() {
+            break;
+        }
+        let required = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW;
+        if unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32 & required != required {
+            continue;
+        }
+        if !window_exe(window)
+            .and_then(|f| {
+                f.file_name()
+                    .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            })
+            .is_some_and(|s| matches!(s.as_str(), "buddy.exe" | "ravenswatch-buddy.exe"))
+        {
+            continue;
+        }
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+        }
+        if pid != 0 {
+            list.push((window, pid));
+        }
+    }
+    list
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(usize)]
+pub(crate) enum Output {
+    Legacy = 0,
+    Waiting = 1,
+    Hidden = 2,
+    Window = 3,
+    Mouse = 4,
+    Vulkan = 5,
+    Fallback = 6,
+    #[default]
+    Idle,
+}
+
+fn status(hwnd: HWND) -> Output {
+    match unsafe { GetPropW(hwnd, w!("Buddy.HUD.v2")) } as usize {
+        1 => Output::Waiting,
+        2 => Output::Hidden,
+        3 => Output::Window,
+        4 => Output::Mouse,
+        5 => Output::Vulkan,
+        6 => Output::Fallback,
+        _ => Output::Legacy,
+    }
+}
+#[cfg(feature = "desktop")]
+pub(crate) fn output() -> Output {
+    let mut found = Output::Idle;
+    for (hwnd, _) in surfaces() {
+        found = status(hwnd);
+        if found != Output::Legacy {
+            break;
+        }
+    }
+    found
+}
+
+// An explicit "Connect HUD" opens only an RSMM reader. Clip legacy Buddy
+// surfaces for this session so that refreshing their content cannot uncover
+// a second HUD. No recorder is stopped and no remote process data is changed.
+struct Previous(Vec<(HWND, u32)>);
+impl Previous {
+    fn mask(window: HWND) -> io::Result<()> {
+        unsafe {
+            let empty = CreateRectRgn(0, 0, 0, 0);
+            if empty.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            if GetWindowRgn(window, empty) != 0 {
+                DeleteObject(empty);
+                return Err(io::Error::other("HUD already has a window region"));
+            }
+            if SetWindowRgn(window, empty, 1) == 0 {
+                DeleteObject(empty);
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+    fn attach() -> Result<Self> {
+        let mut old = Self(Vec::new());
+        for (window, pid) in surfaces() {
+            if status(window) != Output::Legacy {
+                return Err("A connected HUD is already active".into());
+            }
+            Self::mask(window)?;
+            old.0.push((window, pid));
+        }
+        if old.0.is_empty() {
+            return Err("Previous HUD closed".into());
+        }
+        Ok(old)
+    }
+}
+impl Drop for Previous {
+    fn drop(&mut self) {
+        for (window, pid) in self.0.drain(..) {
+            let mut owner = 0;
+            unsafe {
+                GetWindowThreadProcessId(window, &mut owner);
+                if owner == pid && status(window) == Output::Legacy {
+                    SetWindowRgn(window, null_mut(), 1);
+                }
+            }
+        }
+    }
+}
+
 struct Window(HWND);
 
 impl Drop for Window {
     fn drop(&mut self) {
-        unsafe { DestroyWindow(self.0) };
+        unsafe {
+            RemovePropW(self.0, w!("Buddy.HUD.v2"));
+            DestroyWindow(self.0)
+        };
     }
 }
 
@@ -85,7 +221,7 @@ impl Window {
                     | WS_EX_NOACTIVATE,
                 w!("STATIC"),
                 w!("Ravenswatch Buddy HUD"),
-                WS_POPUP,
+                WS_POPUP | 0x100, // SS_NOTIFY lets the static window receive drag events.
                 0,
                 0,
                 0,
@@ -99,7 +235,26 @@ impl Window {
         if hwnd.is_null() {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self(hwnd))
+        let hud = Self(hwnd);
+        hud.report(Output::Waiting);
+        Ok(hud)
+    }
+
+    fn report(&self, value: Output) {
+        unsafe {
+            SetPropW(self.0, w!("Buddy.HUD.v2"), value as usize as _);
+        }
+    }
+    fn mouse(&self, interactive: bool) {
+        unsafe {
+            let flags = GetWindowLongW(self.0, GWL_EXSTYLE) as u32;
+            let flags = if interactive {
+                flags & !WS_EX_TRANSPARENT
+            } else {
+                flags | WS_EX_TRANSPARENT
+            };
+            SetWindowLongW(self.0, GWL_EXSTYLE, flags as i32);
+        }
     }
 
     fn show(&self, image: &RgbaImage, at: POINT) -> io::Result<()> {
@@ -180,30 +335,131 @@ impl Window {
 fn display(
     game: HWND,
     read: &mut dyn FnMut() -> Snapshot,
-    mut renderer: Renderer,
+    renderer: Renderer,
     stop: &AtomicBool,
 ) -> Result<()> {
     let hud = Window::new()?;
+    display_frames(
+        &hud,
+        read,
+        renderer,
+        stop,
+        super::control::Control::read,
+        || {
+            let mut rect = RECT::default();
+            let mut origin = POINT::default();
+            unsafe {
+                if IsWindow(game) == 0 {
+                    return None;
+                }
+                let active = GetForegroundWindow() == game
+                    && IsIconic(game) == 0
+                    && GetClientRect(game, &mut rect) != 0
+                    && ClientToScreen(game, &mut origin) != 0
+                    && rect.right >= 500
+                    && rect.bottom >= 300;
+                Some((active, rect, origin))
+            }
+        },
+    )
+}
+
+fn display_frames(
+    hud: &Window,
+    read: &mut dyn FnMut() -> Snapshot,
+    mut renderer: Renderer,
+    stop: &AtomicBool,
+    mut preferences: impl FnMut() -> Option<super::control::Control>,
+    mut viewport: impl FnMut() -> Option<(bool, RECT, POINT)>,
+) -> Result<()> {
     let mut results = EndScreen::default();
     let mut previous = None;
     let mut last_status = None;
+    let mut layout_settings = super::layout::Layout::default();
     let mut collector_seen = false;
-    while !stop.load(Ordering::Relaxed) && unsafe { IsWindow(game) } != 0 {
+    let mut control = super::control::Control::default();
+    let mut last_layer = false;
+    let mut anchor = None;
+    let mut drag = None;
+    let mut surface = None;
+    let mut due = Instant::now();
+    let mut save = false;
+    while !stop.load(Ordering::Relaxed) {
         let mut msg = MSG::default();
-        let mut rect = RECT::default();
-        let mut origin = POINT::default();
-        let active = unsafe {
+        unsafe {
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.hwnd == hud.0 && control.mouse && previous.is_some() {
+                    if msg.message == WM_LBUTTONDOWN {
+                        if let Some((x, y)) = anchor {
+                            SetCapture(hud.0);
+                            drag = Some((msg.pt.x, msg.pt.y, x, y));
+                        }
+                        continue;
+                    }
+                    if matches!(
+                        msg.message,
+                        WM_LBUTTONUP | WM_CAPTURECHANGED | WM_CANCELMODE
+                    ) && drag.take().is_some()
+                    {
+                        ReleaseCapture();
+                        save = true;
+                        due = Instant::now();
+                    }
+                }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            GetForegroundWindow() == game
-                && IsIconic(game) == 0
-                && GetClientRect(game, &mut rect) != 0
-                && ClientToScreen(game, &mut origin) != 0
-                && rect.right >= 500
-                && rect.bottom >= 300
+        }
+        let Some((active, rect, mut origin)) = viewport() else {
+            break;
         };
+        if let (Some((px, py, ax, ay)), Some((left, top, dx, height))) = (drag, surface) {
+            let mut cursor = POINT::default();
+            if active && unsafe { GetCursorPos(&mut cursor) } != 0 {
+                let layout = renderer.layout(rect.right as u16, rect.bottom as u16);
+                let (_, top_at_start) = layout.visible((ax, ay), height);
+                let preferred = if cursor.y == py {
+                    layout.clamp((ax + cursor.x - px, ay))
+                } else {
+                    layout.visible((ax + cursor.x - px, top_at_start + cursor.y - py), height)
+                };
+                let (x, y) = layout.visible(preferred, height);
+                anchor = Some(preferred);
+                unsafe {
+                    SetWindowPos(
+                        hud.0,
+                        HWND_TOPMOST,
+                        left + x + dx,
+                        top + y,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOSIZE,
+                    );
+                }
+            } else {
+                drag = None;
+                unsafe {
+                    ReleaseCapture();
+                }
+            }
+        }
+        if Instant::now() < due {
+            thread::sleep(Duration::from_millis(if control.mouse { 10 } else { 32 }));
+            continue;
+        }
+        due = Instant::now() + Duration::from_millis(150);
+        let before = control;
+        control = preferences().unwrap_or(before);
+        if control != before {
+            let interactive = control.mouse && control.visible && !control.suspended;
+            hud.mouse(interactive);
+            if !interactive && drag.take().is_some() {
+                unsafe {
+                    ReleaseCapture();
+                }
+                save = true;
+            }
+        }
         let snapshot = read();
         collector_seen |= matches!(snapshot, Snapshot::Fresh(_) | Snapshot::Inactive);
         let status = match &snapshot {
@@ -218,39 +474,95 @@ fn display(
             eprintln!("HUD {status}");
             last_status = Some(status);
         }
-        let panel = results.panel(snapshot).filter(|p| {
+        let panel = layout_settings.apply(results.panel(snapshot)).filter(|p| {
             active
+                && control.visible
+                && !control.suspended
                 && (p.chapter.is_some()
                     || p.rank.is_some()
                     || !p.title.is_empty()
+                    || p.damage.is_some()
                     || !p.bonuses.is_empty())
         });
         let (w, h) = (rect.right as u16, rect.bottom as u16);
         let next = panel.map(|p| (p, w, h, origin.x, origin.y));
-        if next != previous {
+        let mut layer = control.use_layer(next.is_some());
+        if next != previous || control != before || layer != last_layer || save {
+            let resized = previous.as_ref().map(|(_, w, h, _, _)| (*w, *h)) != Some((w, h));
             if let Some((panel, ..)) = &next {
                 renderer.scale = (f32::from(w) / 1920.).clamp(0.85, 2.5);
                 let layout = renderer.layout(w, h);
-                let image = renderer.draw(panel);
-                let (x, y) = layout.visible(layout.default, image.height() as u16);
-                origin.x += x + (renderer.dimensions().0.saturating_sub(image.width()) / 2) as i32;
+                if resized || anchor.is_none() {
+                    anchor = Some(layout.load());
+                }
+                if save && let Err(e) = layout.save(anchor.unwrap()) {
+                    eprintln!("HUD position: {e}");
+                }
+                let mut image = renderer.draw(panel);
+                control.tint(&mut image);
+                let (x, y) = layout.visible(anchor.unwrap(), image.height() as u16);
+                let dx = (renderer.dimensions().0.saturating_sub(image.width()) / 2) as i32;
+                surface = Some((origin.x, origin.y, dx, image.height() as u16));
+                origin.x += x + dx;
                 origin.y += y;
-                hud.show(&image, origin)?;
+                layer = layer && super::control::paint(&image, x + dx, y, w, h);
+                if layer {
+                    unsafe {
+                        ShowWindow(hud.0, SW_HIDE);
+                    }
+                } else {
+                    hud.show(&image, origin)?;
+                }
             } else {
-                unsafe { ShowWindow(hud.0, SW_HIDE) };
+                unsafe {
+                    ShowWindow(hud.0, SW_HIDE);
+                    if drag.take().is_some() {
+                        ReleaseCapture();
+                    }
+                }
             }
             previous = next;
+            last_layer = layer;
+            save = false;
         }
-        thread::sleep(Duration::from_millis(200));
+        // Opening Settings takes focus from the game. The frame must be
+        // hidden, but the swapchain can still be connected.
+        hud.report(if control.suspended || !control.visible {
+            Output::Hidden
+        } else if !collector_seen {
+            Output::Waiting
+        } else if control.mouse {
+            Output::Mouse
+        } else if !control.vulkan {
+            Output::Window
+        } else if layer || (previous.is_none() && control.use_layer(true)) {
+            Output::Vulkan
+        } else {
+            Output::Fallback
+        });
     }
+    let _ = super::control::Control::default().use_layer(false);
     if !collector_seen {
         return Err("No live Buddy data arrived. Check the selected game folder and start Buddy before Ravenswatch.".into());
     }
     Ok(())
 }
 
+#[cfg(feature = "desktop")]
+pub(crate) fn attach(game: &Path, state: &Path) -> Result<()> {
+    if find_game(&game.join("Ravenswatch.exe").canonicalize()?).is_none() {
+        return Err("No active game".into());
+    }
+    if !matches!(
+        bridge::LiveProfile::default().sample(state)?,
+        Snapshot::Fresh(_) | Snapshot::Inactive
+    ) {
+        return Err("No live RSMM feed. Start a new session after this game.".into());
+    }
+    run_with(game, state, None, false, None, true)
+}
 pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Result<()> {
-    run_with(game, state, font, record, None)
+    run_with(game, state, font, record, None, false)
 }
 
 pub(crate) fn independent(game: &Path, backup: bool) -> Result<()> {
@@ -261,6 +573,7 @@ pub(crate) fn independent(game: &Path, backup: bool) -> Result<()> {
         None,
         true,
         Some(source),
+        false,
     )
 }
 
@@ -270,8 +583,23 @@ fn run_with(
     font: Option<&Path>,
     record: bool,
     source: Option<bridge::LiveProfile>,
+    attach: bool,
 ) -> Result<()> {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let dir = crate::paths::current()?.state.clone();
+    std::fs::create_dir_all(&dir)?;
+    let lease = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("hud.lock"))?;
+    lease
+        .try_lock()
+        .map_err(|_| "A Buddy HUD is already running")?;
+    if !attach && !surfaces().is_empty() {
+        return Err("Another Buddy HUD is active. Connect to the running session.".into());
+    }
     let exe = game.join("Ravenswatch.exe").canonicalize()?;
     let start = Instant::now();
     let window = loop {
@@ -288,6 +616,11 @@ fn run_with(
     let show = |read: &mut dyn FnMut() -> Snapshot| {
         let mut render = || {
             let renderer = Renderer::new(1920, font)?.with_game(Some(game));
+            let _previous = if attach {
+                Some(Previous::attach()?)
+            } else {
+                None
+            };
             display(window, read, renderer, &stop)
         };
         let result = render();
@@ -314,6 +647,93 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_mask_is_reversible_and_never_ends_capture() {
+        let w = Window::new().unwrap();
+        assert_eq!(status(w.0), Output::Waiting);
+        w.report(Output::Vulkan);
+        assert_eq!(status(w.0), Output::Vulkan);
+        unsafe {
+            RemovePropW(w.0, w!("Buddy.HUD.v2"));
+        }
+        assert_eq!(status(w.0), Output::Legacy);
+        Previous::mask(w.0).unwrap();
+        let lease = Previous(vec![(w.0, unsafe { GetCurrentProcessId() })]);
+        unsafe {
+            let region = CreateRectRgn(0, 0, 1, 1);
+            assert_eq!(GetWindowRgn(w.0, region), NULLREGION);
+            drop(lease);
+            assert_ne!(IsWindow(w.0), 0);
+            assert_eq!(GetWindowRgn(w.0, region), 0);
+            DeleteObject(region);
+        }
+    }
+
+    #[test]
+    fn same_snapshot_reacts_to_every_change_without_game_focus_or_input() {
+        use super::super::control::Control;
+        let panel: Snapshot = serde_json::from_str(include_str!("../../tests/piper.json")).unwrap();
+        let hud = Window::new().unwrap();
+        let renderer = Renderer::new(1920, None).unwrap();
+        let mut step = 0;
+        let stop = AtomicBool::new(false);
+        let prefs = || {
+            let expected = [
+                Output::Waiting,
+                Output::Window,
+                Output::Hidden,
+                Output::Mouse,
+                Output::Fallback,
+                Output::Hidden,
+                Output::Window,
+            ];
+            assert_eq!(status(hud.0), expected[step]);
+            unsafe {
+                assert_eq!(IsWindowVisible(hud.0) != 0, matches!(step, 1 | 3 | 4 | 6));
+                assert_eq!(
+                    (GetWindowLongW(hud.0, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT) == 0,
+                    step == 3
+                );
+            }
+            step += 1;
+            if step == expected.len() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            Some(Control {
+                visible: step != 2,
+                mouse: step == 3,
+                vulkan: step == 4,
+                suspended: step == 5,
+                opacity: 50,
+                ..Control::default()
+            })
+        };
+        let viewport = || {
+            Some((
+                true,
+                RECT {
+                    right: 1920,
+                    bottom: 1080,
+                    ..Default::default()
+                },
+                POINT {
+                    x: -32000,
+                    y: -32000,
+                },
+            ))
+        };
+        display_frames(
+            &hud,
+            &mut || panel.clone(),
+            renderer,
+            &stop,
+            prefs,
+            viewport,
+        )
+        .unwrap();
+        assert_eq!(step, 7);
+    }
+
+    #[test]
     fn layered_window_accepts_a_rendered_panel_without_taking_focus() {
         let snapshot = serde_json::from_str(include_str!("../../tests/piper.json")).unwrap();
         let panel = EndScreen::default().panel(snapshot).unwrap();
@@ -337,6 +757,13 @@ mod tests {
             let styles = GetWindowLongW(hud.0, GWL_EXSTYLE) as u32;
             let required = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
             assert_eq!(styles & required, required);
+            for active in [true, false, true, false] {
+                hud.mouse(active);
+                let current = GetWindowLongW(hud.0, GWL_EXSTYLE) as u32;
+                assert_eq!(current & WS_EX_TRANSPARENT == 0, active);
+                assert_ne!(current & WS_EX_NOACTIVATE, 0);
+                assert_ne!(GetForegroundWindow(), hud.0);
+            }
         }
         assert_eq!(bounds.right - bounds.left, image.width() as i32);
         assert_eq!(bounds.bottom - bounds.top, image.height() as i32);

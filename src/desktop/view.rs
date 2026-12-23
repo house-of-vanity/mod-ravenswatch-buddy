@@ -5,7 +5,7 @@ mod header;
 pub(super) use header::Help;
 mod stats;
 use super::{
-    App, Connection, Request, Tab,
+    App, Request, Tab,
     input::Input,
     review::{self, Kind, Run, clock, hero, num, text},
     source::{ALL_DEVICES, Source},
@@ -143,6 +143,12 @@ fn section(ui: &mut Ui, name: &str, count: Option<usize>) {
 }
 pub fn style(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
+    add_fonts(&mut fonts);
+    ctx.set_fonts(fonts);
+    theme(ctx);
+}
+
+pub(crate) fn add_fonts(fonts: &mut FontDefinitions) {
     fonts.font_data.insert(
         "Germania".into(),
         Arc::new(FontData::from_static(include_bytes!(
@@ -154,7 +160,9 @@ pub fn style(ctx: &Context) {
     fonts
         .families
         .insert(FontFamily::Name("Chronicle".into()), family);
-    ctx.set_fonts(fonts);
+}
+
+pub(crate) fn theme(ctx: &Context) {
     let mut v = Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = INK;
@@ -925,84 +933,6 @@ fn chronicle_stops_growing_on_wide_windows() {
     }
 }
 
-fn server_row(
-    ui: &mut Ui,
-    host: &str,
-    active: bool,
-    selected: bool,
-    removable: bool,
-) -> (Response, bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
-    let action = Rect::from_center_size(rect.right_center() - vec2(48., 0.), vec2(80., 26.));
-    let mut name = rect;
-    if removable && !active {
-        name.max.x = action.left() - 4.;
-    }
-    let row = ui
-        .interact(name, ui.id().with(("server", host)), Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(host);
-    let highlighted = selected || row.hovered();
-    let border = if highlighted { GOLD } else { EDGE };
-    let p = ui.painter();
-    p.rect(
-        rect,
-        3.,
-        if highlighted {
-            Color32::from_rgb(59, 46, 37)
-        } else {
-            INK
-        },
-        Stroke::new(1_f32, border),
-        StrokeKind::Inside,
-    );
-    diamond(
-        p,
-        rect.left_center() + vec2(18., 0.),
-        5.,
-        if active { GOLD } else { INK },
-        border,
-    );
-    let label = Rect::from_min_max(
-        rect.left_top() + vec2(34., 0.),
-        action.left_bottom() + vec2(-8., 7.),
-    );
-    let mut job = text::LayoutJob::simple_singleline(
-        host.into(),
-        FontId::proportional(15.),
-        if active || highlighted { GOLD } else { PAPER },
-    );
-    job.wrap.max_rows = 1;
-    job.wrap.max_width = label.width().max(1.);
-    job.wrap.break_anywhere = true;
-    let galley = p.layout_job(job);
-    p.galley(
-        label.left_center() - vec2(0., galley.size().y / 2.),
-        galley,
-        PAPER,
-    );
-    let remove = if active {
-        p.text(
-            action.center(),
-            Align2::CENTER_CENTER,
-            "Current",
-            FontId::proportional(13.),
-            GOLD,
-        );
-        false
-    } else if removable {
-        ui.place(
-            action,
-            Button::new("Forget").stroke(Stroke::new(1_f32, EDGE)),
-        )
-        .on_hover_text("Forget this server and delete its local cache and favorites. Remote files are untouched.")
-        .clicked()
-    } else {
-        false
-    };
-    (row, remove)
-}
-
 fn setting_index(current: usize, last: usize, input: &Input) -> usize {
     if input.step != 0 {
         (current as i32 + input.step).rem_euclid(last as i32 + 1) as usize
@@ -1029,10 +959,10 @@ fn settings_move_between_the_address_and_all_libraries() {
 
 impl App {
     fn library_notice(&self) -> bool {
-        self.library_warning.is_some() || matches!(self.connection, Connection::Partial(_))
+        self.library_warning.is_some()
     }
 
-    fn options(&mut self, ui: &mut Ui, input: &Input) {
+    pub(super) fn options(&mut self, ui: &mut Ui, input: &Input) {
         let local = if cfg!(target_os = "macos") {
             "This Mac"
         } else {
@@ -1042,17 +972,28 @@ impl App {
             (local, "", self.src.local),
             ("All Devices", ALL_DEVICES, self.src.all_devices),
         ];
-        let last = libraries.len() + self.servers.0.len();
+        let last = libraries.len();
         let moving = input.step != 0 || input.row != 0;
         self.setting = setting_index(self.setting, last, input);
         ui.label(title("Library settings", 32.));
+        #[cfg(windows)]
+        paper(ui.ctx()).show(ui, |ui| {
+            self.integration.panel(ui, false);
+            if let Ok(paths) = crate::paths::current() {
+                ui.add(
+                    Label::new(format!(
+                        "Recordings: {}",
+                        paths.library().join("recordings").display()
+                    ))
+                    .wrap()
+                    .selectable(true),
+                );
+            }
+        });
         ui.add_space(10.);
         if self.library_notice() {
             paper(ui.ctx()).show(ui, |ui| {
                 section(ui, "Library details", None);
-                if let Connection::Partial(reason) = &self.connection {
-                    ui.add(Label::new(format!("Partial sync · {reason}")).wrap());
-                }
                 if let Some(warning) = &self.library_warning {
                     ui.add(Label::new(warning).wrap().selectable(true));
                 }
@@ -1066,20 +1007,20 @@ impl App {
             if device.pad() {
                 let accept = device.labels()[0];
                 if self.setting == 0 && ui.ctx().wants_keyboard_input() {
-                    ui.label(format!("Enter an address with a keyboard and press {accept} to connect."));
+                    ui.label(format!("Enter a local folder and press {accept} to open it."));
                 } else {
                     ui.label(format!(
-                        "Use the D-pad or left stick to choose a source. Press {accept} to select it or edit the address."
+                        "Use the D-pad or left stick to choose a source. Press {accept} to select it or edit the folder."
                     ));
                 }
             } else {
                 ui.label(
-                    "Enter an SSH alias, user@host or a local folder. Leave blank for the local library.",
+                    "Open a local archive folder or choose a library below.",
                 );
             }
             ui.horizontal(|ui| {
                 ui.set_min_height(32.);
-                let r = input_box(ui, &mut self.address, "SSH alias or user@host", 114.);
+                let r = input_box(ui, &mut self.address, "Local folder", 114.);
                 if r.clicked() {
                     self.setting = 0;
                 }
@@ -1101,58 +1042,25 @@ impl App {
                         StrokeKind::Outside,
                     );
                 }
-                let label = title("Connect", 17.).color(if selected { GOLD } else { PAPER });
+                let label = title("Open", 17.).color(if selected { GOLD } else { PAPER });
                 connect = ui.button(label).clicked()
                     || (selected && input.accept && !edit)
                     || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
             });
-            if let Some(error) = self.connection.error() {
-                ui.colored_label(RED, error);
-            }
             ui.add_space(8.);
-            let mut forget = None;
-            ui.vertical(|ui| {
-                ui.set_max_width(ui.available_width().min(480.));
-                section(ui, "Libraries", None);
-                let servers = self.servers.0.iter().map(|host| {
-                    (host.as_str(), host.as_str(), self.src.host.as_ref() == Some(host))
-                });
-                let choices = libraries.into_iter().chain(servers);
-                for (idx, (label, value, active)) in choices.enumerate() {
-                    let server = idx.checked_sub(libraries.len());
+            ui.horizontal_wrapped(|ui| {
+                for (idx, (label, value, active)) in libraries.into_iter().enumerate() {
                     let selected = self.setting == idx + 1;
-                    let (row, remove) = server_row(ui, label, active, selected, server.is_some());
-                    if selected && moving {
-                        row.scroll_to_me(None);
-                    }
+                    let row = ui.add_sized([144.,32.], Button::new(label).selected(active));
+                    if selected && moving { row.scroll_to_me(None); row.request_focus(); }
                     if row.clicked() || (selected && input.accept) {
-                        self.address = if server.is_some() {
-                            format!("ssh://{value}")
-                        } else {
-                            value.to_string()
-                        };
+                        self.address = value.into();
                         connect = true;
-                    }
-                    if remove {
-                        connect = false;
-                        forget = server;
                     }
                 }
             });
-            if let Some(idx) = forget && !self.forgetting {
-                self.request(Request::Forget(self.servers.clone(), self.servers.0[idx].clone()));
-            }
-            ui.add_space(5.);
-            ui.label(small(self.src.root.display().to_string()));
-            if self.src.all_devices {
-                ui.label(small("Local and cached runs. Open each server to refresh its recordings. Favorites here apply only to this view."));
-            } else if self.src.host.is_some() {
-                ui.label(small(if self.connection.error().is_some() {
-                    "Offline · retrying every minute · use Refresh to try now"
-                } else {
-                    "Read-only SSH cache · local favorites · refreshes every 30 seconds"
-                }));
-            }
+            ui.add(Label::new(small(self.src.root.display().to_string())).truncate()).on_hover_text(self.src.root.display().to_string());
+            if self.src.all_devices {ui.label(small("Local and synced recordings. Save profiles stay on this device."));}
         });
         if connect {
             match Source::new(Some(self.address.trim())) {
@@ -1201,13 +1109,18 @@ impl App {
             ));
         }
     }
-    pub(super) fn show(&mut self, ctx: &Context) {
-        let mut raw = self.controls.read(ctx, self.tab == Tab::Options);
+    pub(super) fn show(&mut self, ctx: &Context, switcher: Option<&mut dyn FnMut(&mut Ui)>) {
+        let blocked = self.confirm.is_none() && ctx.memory(|m| m.top_modal_layer().is_some());
+        let mut raw = if blocked {
+            Input::default()
+        } else {
+            self.controls.read(ctx, self.tab == Tab::Options)
+        };
         if self.confirm.is_some() {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
-        let modal = self.confirm.is_some();
-        let help_button = self.header(ctx);
+        let modal = self.confirm.is_some() || blocked;
+        let help_button = self.header(ctx, switcher);
         let visible = self.help.update(&help_button, &mut raw, modal);
         if raw.tab != 0 {
             ctx.memory_mut(|m| m.stop_text_input());
@@ -1244,11 +1157,17 @@ impl App {
                     self.detail(ui, r, input);
                 } else {
                     ui.vertical_centered(|ui| {
+                        #[cfg(windows)]
+                        if (self.src.local || self.src.all_devices) && self.tab == Tab::Runs && self.records.is_empty() {
+                            ui.label(title("Run History", 28.));
+                            ui.label(small("Open All Devices in Settings or start recording here."));
+                            ui.add_space(12.);
+                            self.integration.panel(ui, true);
+                            return;
+                        }
                         ui.add_space(ui.available_height() * 0.32);
                         crest(ui);
-                        let (heading, reason) = if self.connection.error().is_some() && self.records.is_empty() {
-                            ("Offline", "No cached library yet. Buddy will try again every minute.")
-                        } else if self.pending != 0 && self.connection.error().is_none() {
+                        let (heading, reason) = if self.pending != 0 {
                             (
                                 "Opening the archives…",
                                 "Reading the library in the background.",

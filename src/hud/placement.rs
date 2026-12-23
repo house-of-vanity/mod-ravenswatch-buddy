@@ -1,4 +1,4 @@
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, windows, target_os = "linux"))]
 use crate::Result;
 
 type Point = (i32, i32);
@@ -15,7 +15,7 @@ pub(super) struct Placement {
     limit: Point,
     pub default: Point,
     min_x: i32,
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(any(test, windows, target_os = "linux"))]
     file: Option<std::path::PathBuf>,
 }
 
@@ -80,7 +80,7 @@ impl Placement {
                 .clamp(0, (limit.0 - margin as i32).max(0)),
             (limit.1 - default_height as i32).max(0),
         );
-        #[cfg(any(test, target_os = "linux"))]
+        #[cfg(any(test, windows, target_os = "linux"))]
         let file = crate::paths::current().ok().map(|paths| {
             paths
                 .state
@@ -91,9 +91,17 @@ impl Placement {
                 .clamp(0, default.0),
             limit,
             default,
-            #[cfg(any(test, target_os = "linux"))]
+            #[cfg(any(test, windows, target_os = "linux"))]
             file,
         }
+    }
+
+    // The host can unlock the entire game surface. Standalone shortcuts
+    // retain the original minimap constraints.
+    #[cfg(any(test, windows, target_os = "linux"))]
+    pub fn unlock(&mut self, height: u16) {
+        self.min_x = 0;
+        self.limit.1 = i32::from(height);
     }
 
     pub fn clamp(&self, (x, y): Point) -> Point {
@@ -117,7 +125,7 @@ impl Placement {
         point
     }
 
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(any(test, windows, target_os = "linux"))]
     pub fn load(&self) -> Point {
         self.file
             .as_ref()
@@ -127,7 +135,7 @@ impl Placement {
             .unwrap_or(self.default)
     }
 
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(any(test, windows, target_os = "linux"))]
     pub fn save(&self, point: Point) -> Result<()> {
         if let Some(path) = &self.file {
             std::fs::create_dir_all(path.parent().unwrap())?;
@@ -206,6 +214,17 @@ mod tests {
         assert_eq!(p.visible(p.default, 56), p.default);
         assert_eq!(p.visible(p.default, 156), p.default);
         assert_eq!(p.visible(p.default, 616), (2979, 593));
+    }
+
+    #[test]
+    fn hosted_drag_uses_the_full_surface_and_stays_inside_it() {
+        let mut p = Placement::new(1920, 1080, 408, 246, 18);
+        let default = p.default;
+        p.unlock(1080);
+        assert_eq!(p.default, default);
+        assert_eq!(p.visible((-100, 900), 246), (0, 834));
+        assert_eq!(p.visible((400, 650), 246), (400, 650));
+        assert_eq!(p.visible((2500, 950), 308), (1512, 772));
     }
 
     #[test]

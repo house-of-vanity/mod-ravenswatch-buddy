@@ -256,20 +256,54 @@ pub fn capture(state: &Path) -> Result<()> {
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
-    capture_until(state, &stop, LiveProfile::default(), |_| {})
+    capture_until(
+        state,
+        &stop,
+        LiveProfile::default(),
+        |_| {},
+        claim_capture()?,
+    )
 }
 
-pub fn capture_until(
+pub(crate) struct Capture {
+    root: PathBuf,
+    _lock: File,
+}
+
+fn claim_at(root: PathBuf) -> Result<Capture> {
+    fs::create_dir_all(root.join("recordings"))?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join("capture.lock"))?;
+    lock.try_lock().map_err(|_| "Another recorder is active")?;
+    Ok(Capture { root, _lock: lock })
+}
+
+pub(crate) fn claim_capture() -> Result<Capture> {
+    crate::paths::current()?.prepare()?;
+    claim_at(root()?)
+}
+
+#[test]
+fn recorder_claim_precedes_display_and_is_released_on_exit() {
+    let tmp = tests::Temp::new();
+    let claim = claim_at(tmp.0.clone()).unwrap();
+    assert!(claim_at(tmp.0.clone()).is_err());
+    drop(claim);
+    assert!(claim_at(tmp.0.clone()).is_ok());
+}
+
+pub(crate) fn capture_until(
     state: &Path,
     stop: &AtomicBool,
     mut profile: LiveProfile,
     mut publish: impl FnMut(&Snapshot),
+    claim: Capture,
 ) -> Result<()> {
-    crate::paths::current()?.prepare()?;
-    let root = root()?;
-    fs::create_dir_all(root.join("recordings"))?;
-    let lock = File::create(root.join("capture.lock"))?;
-    lock.try_lock().map_err(|_| "Another recorder is active")?;
+    let Capture { root, _lock } = claim;
     eprintln!("Automatic run recording ready");
     let mut active: Option<Session> = None;
     let mut closing: Option<(Session, Event)> = None;

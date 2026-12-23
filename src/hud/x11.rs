@@ -53,7 +53,10 @@ fn render(
     // Keep results and the writer across Gamescope surface changes.
     let mut results = super::damage::EndScreen::default();
     while !stop.load(Ordering::Acquire) {
-        if let Err(error) = run_display(path, font, gamescope, read, &mut results, stop) {
+        let external = super::control::Control::read()
+            .unwrap_or_default()
+            .external_layer(gamescope);
+        if let Err(error) = run_display(path, font, external, gamescope, read, &mut results, stop) {
             if !record {
                 return Err(error);
             }
@@ -100,6 +103,7 @@ fn run_display(
     path: &Path,
     font: Option<&Path>,
     gamescope: bool,
+    auto_gamescope: bool,
     read: &mut dyn FnMut() -> Snapshot,
     results: &mut super::damage::EndScreen,
     stop: &AtomicBool,
@@ -142,12 +146,10 @@ fn run_display(
     .check()?;
     let (w, h) = renderer.dimensions();
     let (w, h) = (w as u16, h as u16);
-    let interactive = !gamescope || std::env::var("RW_BUDDY_DRAG").as_deref() == Ok("1");
-    let mut anchor = if interactive {
-        placement.load()
-    } else {
-        placement.default
-    };
+    let mut control = super::control::Control::read().unwrap_or_default();
+    let mut interactive = control.mouse || std::env::var("RW_BUDDY_DRAG").as_deref() == Ok("1");
+    let mut last_layer = false;
+    let mut anchor = placement.load();
     let mut pos = anchor;
     let mut visible_height = 0;
     let mut drag = None;
@@ -225,6 +227,7 @@ fn run_display(
     let mut mask = Vec::new();
     let mut previous = None;
     let mut last_status = None;
+    let mut layout_settings = super::layout::Layout::default();
     let mut shots = super::shots::Watcher::start((width_px, height_px));
     let mut next = Instant::now();
     loop {
@@ -255,7 +258,7 @@ fn run_display(
                     conn.copy_area(pix, win, gc, 0, 0, rect.x, rect.y, rect.width, rect.height)?;
                 }
                 Event::Error(e) => return Err(format!("X11 error {e:?}").into()),
-                Event::ButtonPress(e) if previous.is_some() && e.detail == 1 => {
+                Event::ButtonPress(e) if interactive && previous.is_some() && e.detail == 1 => {
                     let (x, y) = coordinates(&pointer, e.root_x, e.root_y);
                     drag = Some(Drag {
                         offset: (i32::from(x) - pos.0, i32::from(y) - pos.1),
@@ -263,7 +266,7 @@ fn run_display(
                         anchor_y: anchor.1,
                     })
                 }
-                Event::ButtonPress(e) if previous.is_some() && e.detail == 3 => {
+                Event::ButtonPress(e) if interactive && previous.is_some() && e.detail == 3 => {
                     drag = None;
                     moved = placement.default;
                     save = true;
@@ -335,22 +338,57 @@ fn run_display(
             );
             last_status = Some(status);
         }
-        let panel = results.panel(snapshot).filter(|p| {
-            p.chapter.is_some() || p.rank.is_some() || !p.title.is_empty() || !p.bonuses.is_empty()
+        let before = control;
+        if let Some(new) = super::control::Control::read() {
+            if new.external_layer(auto_gamescope) != gamescope {
+                let _ = control.use_layer(false);
+                return Ok(());
+            }
+            control = new;
+            interactive = control.mouse;
+        }
+        if !interactive {
+            pointer = None;
+            drag = None;
+        }
+        let mut panel = layout_settings.apply(results.panel(snapshot)).filter(|p| {
+            p.chapter.is_some()
+                || p.rank.is_some()
+                || !p.title.is_empty()
+                || p.damage.is_some()
+                || !p.bonuses.is_empty()
         });
+        if !control.visible || control.suspended {
+            panel = None;
+        }
+        let layer = control.use_layer(panel.is_some());
+        if layer && let Some(p) = &panel {
+            let mut image = renderer.draw(p);
+            control.tint(&mut image);
+            let (x, y) = placement.visible(anchor, image.height() as u16);
+            if super::control::paint(
+                &image,
+                x + ((w - image.width() as u16) / 2) as i32,
+                y,
+                width_px,
+                height_px,
+            ) {
+                panel = None;
+            }
+        }
         let mut redraw = false;
-        if panel != previous {
+        if panel != previous || before != control || last_layer != layer {
+            last_layer = layer;
             if let Some(p) = &panel {
-                if interactive && gamescope && previous.is_none() {
+                if interactive && gamescope && pointer.is_none() {
                     pointer = GamePointer::open(screen).unwrap_or_else(|e| {
                         eprintln!("HUD mouse unavailable: {e}");
                         None
                     });
                 }
-                let rgba = renderer.draw(p);
-                if interactive {
-                    mask = super::parchment::mask(&rgba);
-                }
+                let mut rgba = renderer.draw(p);
+                control.tint(&mut rgba);
+                mask = super::parchment::mask(&rgba);
                 let left = (w - rgba.width() as u16) / 2;
                 visible_height = rgba.height() as u16;
                 pos = placement.visible(anchor, visible_height);
@@ -373,8 +411,17 @@ fn run_display(
                             .height(u32::from(visible_height)),
                     )?;
                 }
-                if interactive {
-                    input(&conn, win, &pointer, rect, &mask, gamescope)?;
+                input(&conn, win, &pointer, rect, &mask, gamescope)?;
+                if !interactive {
+                    conn.shape_rectangles(
+                        SO::SET,
+                        SK::INPUT,
+                        ClipOrdering::UNSORTED,
+                        win,
+                        0,
+                        0,
+                        &[],
+                    )?;
                 }
                 let w = rect.width;
                 let bytes = super::surface_pixels(&rgba, gamescope);

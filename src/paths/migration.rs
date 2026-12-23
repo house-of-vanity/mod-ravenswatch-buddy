@@ -445,31 +445,4 @@ mod tests {
         assert_eq!(artwork::index(&root).len(), 2);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn ssh_uses_exactly_one_root_even_if_old_files_are_preserved() {
-        let tmp = Temp::new();
-        let old = tmp.0.join(".local/state/ravenswatch-overlay");
-        let new = tmp.0.join("Custom Data/ravenswatch-buddy");
-        put(&old.join("sample"), b"old");
-        put(&new.join("library/sample"), b"new");
-        let read = || {
-            let output = std::process::Command::new("/bin/sh")
-                .env_clear()
-                .env("HOME", &tmp.0)
-                .env("XDG_DATA_HOME", tmp.0.join("Custom Data"))
-                .env("XDG_STATE_HOME", "relative")
-                .args([
-                    "-c",
-                    concat!(include_str!("../desktop/remote.sh"), "\ncat sample"),
-                ])
-                .output()
-                .unwrap();
-            assert!(output.status.success());
-            output.stdout
-        };
-        assert_eq!(read(), b"old");
-        put(&new.join(".layout-v1"), b"1");
-        assert_eq!(read(), b"new");
-    }
 }

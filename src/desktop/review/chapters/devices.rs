@@ -1,7 +1,7 @@
 use super::*;
 use crate::desktop::source::archived_prefix;
 
-// Avoid parsing a large recording twice when multiple SSH aliases mirror it.
+// Avoid parsing a large recording twice when several devices contain it.
 // Compare bytes only for equal names and lengths, once per file revision.
 #[derive(Default)]
 pub(in crate::desktop::review) struct Aliases(HashMap<PathBuf, (FileStamp, blake3::Hash)>);
@@ -67,6 +67,11 @@ impl Run {
                 .strip_prefix("remote/")
                 .and_then(|p| p.split_once('/'))
                 .map_or("Local", |(name, _)| name);
+            let device = if device.len() == 64 && device.bytes().all(|b| b.is_ascii_hexdigit()) {
+                &device[..10]
+            } else {
+                device
+            };
             if names.last() != Some(&device) {
                 names.push(device);
             }
