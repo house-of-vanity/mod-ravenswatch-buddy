@@ -34,6 +34,7 @@
 
 - **In-game** — Keep local ability icons on results when Gamescope changes resolution. Accept Steam screenshots with up to two extra scanlines when creating Buddy copies.
 - **Desktop** — Center party labels and the switch hint alongside the player buttons.
+- **In-game** — Show the game’s skill lock on the results screen for a still-locked Ultimate before level 5.
 
 - **Desktop + In-game** — Recognize Scarlet’s Evisceration in Run History and restore talent suggestions when it appears in a choice.
 - **Desktop + In-game** — Keep the saved inventory, damage and run link when a solo hero gains a level as the next chapter loads. Sandman can suggest purchases again without hiding the new level.

@@ -71,6 +71,10 @@ impl Breakdown {
                 heroes::identify(row)
                     .and_then(|h| h.held_ultimate(row))
                     .or_else(|| row.get("display_ultimate")?.as_str())
+                    .or_else(|| {
+                        (amount == 0. && matches!(row.get("level")?.as_u64()?, 1..=4))
+                            .then_some("@Locked")
+                    })
                     .unwrap_or("")
                     .to_owned()
             } else {
@@ -211,10 +215,10 @@ fn count(value: u64) -> String {
 }
 
 pub(crate) fn tint_symbol(icon: &mut RgbaImage, key: &str) {
-    if !matches!(key, "@Dash" | "@Other") {
+    if !matches!(key, "@Dash" | "@Other" | "@Locked") {
         return;
     }
-    // Dash is black on white. The results sword already has an alpha mask.
+    // Dash is black on white. The other symbols have alpha masks.
     let [r, g, b] = GOLD;
     for pixel in icon.pixels_mut() {
         let mask = if key == "@Dash" {
@@ -277,9 +281,12 @@ impl Renderer {
                 }
             }
             if let Some((art, _)) = self.icons.get(&panel.hero, &s.icon) {
-                let mut icon = imageops::resize(art, side, side, imageops::FilterType::Triangle);
+                let inset = if s.icon == "@Locked" { side / 7 } else { 0 };
+                let extent = side - 2 * inset;
+                let mut icon =
+                    imageops::resize(art, extent, extent, imageops::FilterType::Triangle);
                 tint_symbol(&mut icon, &s.icon);
-                imageops::overlay(img, &icon, ix.into(), iy.into());
+                imageops::overlay(img, &icon, (ix + inset).into(), (iy + inset).into());
             } else {
                 self.heading()
                     .centered(img, (left + 13, y + 23), 17., GOLD, &s.label[..1]);
@@ -409,7 +416,7 @@ mod tests {
         let mut results = EndScreen::default();
         results.panel(fresh(
             json!({"combat_run":2,"chapter":0,"hero_name":"Pied Piper",
-            "local_confirmed":true,"party_run":true,"roster_status":"uncertain","hero_count":1,
+            "level":3,"local_confirmed":true,"party_run":true,"roster_status":"uncertain","hero_count":1,
             "enemy_damage_attack":11000}),
         ));
         assert!(results.panel(Snapshot::Inactive).is_none());
@@ -421,6 +428,13 @@ mod tests {
             assert_eq!(panel.hero, "Pied Piper");
             let damage = panel.damage.unwrap();
             assert_eq!(damage.total, 14272);
+            let ultimate = damage
+                .sources
+                .iter()
+                .find(|s| s.label == "Ultimate")
+                .unwrap();
+            assert_eq!(ultimate.icon, "@Locked");
+            assert!(icons.contains_key(&ultimate.icon));
             for name in ["Attack", "Power", "Special", "Defense", "Trait"] {
                 let source = damage.sources.iter().find(|s| s.label == name).unwrap();
                 assert!(icons.contains_key(&format!("{}/{}", panel.hero, source.icon)));
