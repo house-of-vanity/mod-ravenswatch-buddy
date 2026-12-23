@@ -58,7 +58,18 @@ impl App {
     fn bridge_content(&mut self, ui: &mut Ui, input: &Input, rows: usize, device: String) {
         ui.horizontal(|ui| {
             ui.label(title("Buddy Bridge", 28.));
-            if self.editor.saved.is_some_and(|p| p != self.editor.draft) {
+            if self.editor.busy {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        small(if self.editor.saved.is_some() {
+                            "Saving…"
+                        } else {
+                            "Loading…"
+                        })
+                        .color(GOLD),
+                    );
+                });
+            } else if self.editor.saved.is_some_and(|p| p != self.editor.draft) {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(small("Unsaved changes").color(GOLD));
                 });
@@ -67,16 +78,8 @@ impl App {
         if let Some(error) = &self.editor.error {
             ui.colored_label(RED, error);
         }
-        if self.editor.busy {
-            ui.label("Connecting to Bridge settings…");
-            return;
-        }
-        let Some(saved) = self.editor.saved else {
-            if ui.button("Retry").clicked() || (self.setting < rows && input.accept) {
-                self.request(Request::Bridge(None));
-            }
-            return;
-        };
+        let editable = !self.editor.busy && self.editor.saved.is_some();
+        let retry = !self.editor.busy && self.editor.saved.is_none();
         let order: &[usize] = if rows == 6 {
             &[0, 4, 1, 2, 3]
         } else {
@@ -106,8 +109,13 @@ impl App {
                         for i in range {
                             let id = order[i];
                             let selected = self.setting == i;
-                            let (response, mouse) =
-                                setting_row(ui, id, self.editor.draft, selected);
+                            let (response, mouse) = setting_row(
+                                ui,
+                                id,
+                                self.editor.saved.map(|_| self.editor.draft),
+                                selected,
+                                editable,
+                            );
                             if response.hovered() && !self.controls.device.pad() {
                                 focus = Some(id);
                             }
@@ -124,7 +132,7 @@ impl App {
                             } else {
                                 input.step
                             };
-                            if step != 0 {
+                            if editable && step != 0 {
                                 change(&mut self.editor.draft, id, step);
                             }
                         }
@@ -154,17 +162,21 @@ impl App {
                 ui.label(small(HELP[group.inner].1).color(PAPER));
             });
         }
-        let dirty = self.editor.draft != saved;
+        let dirty = editable && Some(self.editor.draft) != self.editor.saved;
         let selected = self.setting == rows - 1;
         let shortcut = self.controls.device.labels()[2];
-        let caption = format!("{shortcut}  ·  Apply to {device}");
+        let caption = if retry {
+            format!("{shortcut}  ·  Retry")
+        } else {
+            format!("{shortcut}  ·  Apply to {device}")
+        };
         let mut apply = false;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 37.),
             Layout::right_to_left(Align::Center),
             |ui| {
                 let button = ui.add_enabled(
-                    dirty,
+                    dirty || retry,
                     Button::new(title(caption, 17.).color(if dirty { BG } else { DUST }))
                         .fill(if dirty { GOLD } else { PANEL })
                         .min_size(vec2(165., 35.))
@@ -173,7 +185,7 @@ impl App {
                 if selected && moving {
                     button.scroll_to_me(None);
                 }
-                apply = dirty
+                apply = (dirty || retry)
                     && (button.clicked()
                         || (selected && input.accept)
                         || (self.setting < rows && input.action));
@@ -181,7 +193,7 @@ impl App {
             },
         );
         if apply {
-            self.request(Request::Bridge(Some(self.editor.draft)));
+            self.request(Request::Bridge(dirty.then_some(self.editor.draft)));
         }
     }
 
@@ -401,7 +413,13 @@ const HELP: [(&str, &str); 5] = [
         "Keep Steam’s original and save a copy with Buddy. Requires the overlay and Steam PNG copies. Auto uses your configured folder. On falls back to ~/.screenshots.",
     ),
 ];
-fn setting_row(ui: &mut Ui, id: usize, draft: Preferences, selected: bool) -> (Response, i32) {
+fn setting_row(
+    ui: &mut Ui,
+    id: usize,
+    draft: Option<Preferences>,
+    selected: bool,
+    editable: bool,
+) -> (Response, i32) {
     let on = |v| if v { "On" } else { "Off" };
     let limit = |n| {
         if n == 0 {
@@ -410,13 +428,16 @@ fn setting_row(ui: &mut Ui, id: usize, draft: Preferences, selected: bool) -> (R
             format!("Last {n}")
         }
     };
-    let value = match id {
-        0 => on(!draft.hide_overlay).to_string(),
-        1 => on(draft.backup_saves).to_string(),
-        2 => limit(draft.keep_runs),
-        3 => limit(draft.keep_saves),
-        _ => draft.screenshots.map_or("Auto", on).to_string(),
-    };
+    let value = draft.map_or_else(
+        || "…".to_string(),
+        |draft| match id {
+            0 => on(!draft.hide_overlay).to_string(),
+            1 => on(draft.backup_saves).to_string(),
+            2 => limit(draft.keep_runs),
+            3 => limit(draft.keep_saves),
+            _ => draft.screenshots.map_or("Auto", on).to_string(),
+        },
+    );
     let (r, response) = ui.allocate_exact_size(
         vec2(
             ui.available_width(),
@@ -455,6 +476,9 @@ fn setting_row(ui: &mut Ui, id: usize, draft: Preferences, selected: bool) -> (R
         FontId::proportional(15.),
         color,
     );
+    if !editable {
+        return (response, 0);
+    }
     let mut step = 0;
     for direction in [-1, 1] {
         let sign = direction as f32;

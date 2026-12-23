@@ -1036,6 +1036,29 @@ fn settings_mouse_only_changes_values_at_the_arrows() {
     );
     app.src.local = false;
     app.src.host = Some("deck".into());
+    app.editor.busy = true;
+    let before = app.editor.draft;
+    let pending = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            app.options(
+                ui,
+                &Input {
+                    step: 1,
+                    action: true,
+                    ..Default::default()
+                },
+            );
+        });
+    });
+    let visible = |name: &str| {
+        pending
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()==name))
+    };
+    assert!(visible("Screenshot copies") && visible("Saved games") && visible("…"));
+    assert!(!visible("Unlimited"));
+    assert_eq!(before, app.editor.draft);
     app.editor.saved = Some(Default::default());
     app.editor.busy = false;
     let mut frame = |events| {
