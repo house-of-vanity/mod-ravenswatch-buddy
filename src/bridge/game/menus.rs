@@ -157,7 +157,9 @@ fn refugee(g: &impl Image, m: u64) -> Option<Row> {
         return None;
     }
     let id = resource(g, entity)?;
-    crate::history::scenario_name(&id)?;
+    if crate::history::scenario_name(&id).is_none() {
+        crate::history::corpse::Corpse::parse(&id)?;
+    }
     let mut r = Row::new();
     r.insert("selection_context".into(), id.into());
     Some(r)

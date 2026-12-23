@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Recognize solo corpse gambles, show the reward and risk above the minimap and record observed stat changes when the interaction closes.
+
 - **Desktop + CLI** — Sandman history now includes individual talent upgrades, their new rarity and the observed price in existing and new Bridge recordings.
 
 - **In-game** — Start menu searches near the last confirmed interface and reuse the search buffer. Reopened menus still require fresh confirmation.

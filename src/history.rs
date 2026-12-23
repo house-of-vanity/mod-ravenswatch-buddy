@@ -1,3 +1,4 @@
+pub(crate) mod corpse;
 pub(crate) mod interactions;
 mod mirror;
 

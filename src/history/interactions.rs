@@ -216,6 +216,9 @@ fn camp_effect(before: &Row, after: &Row) -> Option<String> {
         return None;
     }
     let id = before.get("selection_context")?.as_str()?;
+    if let Some(offer) = super::corpse::Corpse::parse(id) {
+        return offer.outcome(before, after);
+    }
     let name = super::scenario_name(id)?;
     let delta = |k: &str| Some(after.get(k)?.as_f64()? - before.get(k)?.as_f64()?);
     let mut effects = vec![];
@@ -258,6 +261,30 @@ fn camp_effect(before: &Row, after: &Row) -> Option<String> {
         }
     }
     (!effects.is_empty() && effects.len() <= 4).then(|| format!("{name} · {}", effects.join(" · ")))
+}
+
+#[test]
+fn corpse_only_attributes_the_matching_effect_once_on_close() {
+    let open = serde_json::json!({"hero_name":"Melusine","game_session_size":1,"hero_count":1,
+        "bridge_provider":"native","chapter":1,"paused":1,"selection_kind":"refugee",
+        "selection_screen":"SelectionMenu","selection_context":"Refugee_Scenario_Corpse_Reward_Rand_Reroll_Lose_Health",
+        "play_ms":30600,"rerolls":3,"hp":386,"max_hp":386});
+    for (stars, hp, ms, label) in [
+        (4, 386, 30784, Some("Corpse · +1 Star of Fate")),
+        (3, 251, 30784, Some("Corpse · -135 HP")),
+        (3, 386, 30784, None),
+        (4, 251, 30784, None),
+        (4, 386, 31500, None),
+    ] {
+        let closed = serde_json::json!({"hero_name":"Melusine","game_session_size":1,"hero_count":1,
+            "bridge_provider":"native","chapter":1,"paused":0,"play_ms":ms,
+            "rerolls":stars,"hp":hp,"max_hp":386});
+        let mut history = Interactions::default();
+        assert_eq!(history.observe(open.as_object().unwrap()), None);
+        let event = history.observe(closed.as_object().unwrap());
+        assert_eq!(event.as_ref().map(Transaction::label), label);
+        assert_eq!(history.observe(closed.as_object().unwrap()), None);
+    }
 }
 
 #[test]

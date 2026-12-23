@@ -149,6 +149,19 @@ pub fn classify(row: &Row) -> Screen {
     } else {
         "Weigh the reward against lost items or abilities"
     };
+    if let Some(offer) = crate::history::corpse::Corpse::parse(source)
+        && !crate::coach::party(row)
+        && text("selection_kind") == Some("refugee")
+        && text("selection_context") == Some(source)
+    {
+        let detail = match (offer.health_cost, risky) {
+            (true, true) => "Low reserves · Skip the health gamble",
+            (true, false) => "50% chance · Risk losing health",
+            (false, true) => "Skip if you can’t risk Vulnerable",
+            (false, false) => "50% chance · Risk becoming Vulnerable",
+        };
+        return hint(&format!("Corpse · {}", offer.reward), detail);
+    }
     if context.contains("corpse") || context.contains("altar") {
         return Screen::Blocked;
     }
