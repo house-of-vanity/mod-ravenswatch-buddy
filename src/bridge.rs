@@ -1,7 +1,7 @@
 //! One live observation stream for recording and rendering.
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 mod game;
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 mod lifecycle;
 #[cfg(target_os = "linux")]
 mod linux;

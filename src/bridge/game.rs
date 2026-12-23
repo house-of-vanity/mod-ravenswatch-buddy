@@ -65,8 +65,8 @@ pub(super) struct Hero {
     pub stats: Option<Stats>,
     #[serde(flatten)]
     talents: Option<loadout::Talents>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    active_items: Option<String>,
+    #[serde(flatten)]
+    objects: Option<loadout::Objects>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rerolls: Option<u16>,
     #[serde(flatten)]
@@ -222,7 +222,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
         sources,
         rerolls,
         talents: loadout::talents(game, hero, entity),
-        active_items: loadout::objects(game, hero),
+        objects: loadout::objects(game, hero),
         stats: report(game),
     };
     (owner(game, hero) == Some(entity)).then_some(frame)
@@ -366,3 +366,6 @@ impl Reader {
         current
     }
 }
+
+#[cfg(test)]
+mod tests;
