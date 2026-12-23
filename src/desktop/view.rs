@@ -1,3 +1,4 @@
+mod bridge;
 mod build;
 mod challenges;
 mod commands;
@@ -222,6 +223,10 @@ impl App {
             self.search.clear();
             self.starred = false;
             self.setting = 0;
+            if tab == Tab::Options && self.src.configurable() && !self.editor.busy {
+                self.editor = Default::default();
+                self.request(Request::Bridge(None));
+            }
         }
     }
     fn favorite(&mut self, run: &Run) {
@@ -1012,6 +1017,134 @@ fn setting_index(current: usize, last: usize, input: &Input) -> usize {
 }
 
 #[test]
+fn settings_mouse_only_changes_values_at_the_arrows() {
+    use eframe::egui;
+    let tmp = crate::library::tests::Temp::new();
+    let ctx = egui::Context::default();
+    let mut app = App::new(
+        &ctx,
+        false,
+        Source {
+            root: tmp.0.clone(),
+            host: None,
+            local: true,
+            all_devices: false,
+        },
+        None,
+        super::input::Controls::default(),
+        Default::default(),
+    );
+    app.src.local = false;
+    app.src.host = Some("deck".into());
+    app.editor.saved = Some(Default::default());
+    app.editor.busy = false;
+    let mut frame = |events| {
+        let mut row = Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.options(ui, &Input::default());
+                    ui.ctx().graphics(|g| {
+                        for shape in g.get(ui.layer_id()).unwrap().all_entries() {
+                            if let eframe::egui::Shape::Text(t) = &shape.shape
+                                && t.galley.text() == "Screenshot copies"
+                                && t.pos.x < 500.
+                            {
+                                row = t.visual_bounding_rect();
+                            }
+                        }
+                    });
+                });
+            },
+        );
+        (row, app.setting, app.editor.draft)
+    };
+    let (label, _, _) = frame(vec![]);
+    let mut click = |pos| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(vec![button(false)])
+    };
+    let at = label.center();
+    for x in [at.x, 260., 460.] {
+        let (_, index, draft) = click(pos2(x, at.y));
+        assert_eq!(index, 1);
+        assert_eq!(draft, crate::bridge::preferences::Preferences::default());
+    }
+    assert_eq!(click(pos2(547., at.y)).2.screenshots, Some(true));
+    assert_eq!(click(pos2(387., at.y)).2.screenshots, None);
+}
+
+#[test]
+fn screenshot_copies_require_explicit_device_apply() {
+    use eframe::egui;
+    let tmp = crate::library::tests::Temp::new();
+    let ctx = egui::Context::default();
+    let mut app = App::new(
+        &ctx,
+        false,
+        Source {
+            root: tmp.0.clone(),
+            host: None,
+            local: true,
+            all_devices: false,
+        },
+        None,
+        super::input::Controls::default(),
+        Default::default(),
+    );
+    let (send, requests) = std::sync::mpsc::channel();
+    app.send = send;
+    app.src.local = false;
+    app.src.host = Some("deck".into());
+    app.editor.saved = Some(Default::default());
+    app.editor.busy = false;
+    let mut frame = |row, step, accept| {
+        let mut input = Input {
+            row,
+            step,
+            accept,
+            ..Default::default()
+        };
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 520.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.options(ui, &input));
+                input = Input::default();
+            },
+        );
+    };
+    frame(0, 0, false);
+    frame(1, 0, false);
+    frame(0, -1, false);
+    for _ in 0..4 {
+        frame(1, 0, false);
+    }
+    assert!(requests.try_recv().is_err());
+    frame(0, 0, true);
+    let Ok(Request::Bridge(Some(settings))) = requests.try_recv() else {
+        panic!("missing Apply")
+    };
+    assert!(app.textures.contains_key("@settings/overlay"));
+    assert_eq!(settings.screenshots, Some(false));
+    assert!(!settings.backup_saves);
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
 fn settings_move_between_the_address_and_all_libraries() {
     let down = Input {
         row: 1,
@@ -1042,11 +1175,46 @@ impl App {
             (local, "", self.src.local),
             ("All Devices", ALL_DEVICES, self.src.all_devices),
         ];
-        let last = libraries.len() + self.servers.0.len();
+        let rows = self.bridge_rows();
+        let address = rows + usize::from(rows > 0);
+        let last = if rows > 0 && !self.editor.devices {
+            rows
+        } else {
+            address + libraries.len() + self.servers.0.len()
+        };
         let moving = input.step != 0 || input.row != 0;
-        self.setting = setting_index(self.setting, last, input);
-        ui.label(title("Library settings", 32.));
-        ui.add_space(10.);
+        if self.setting >= address && input.step != 0 {
+            self.setting = address + setting_index(self.setting - address, last - address, input);
+        } else if input.step == 0 {
+            self.setting = setting_index(self.setting, last, input);
+        }
+        self.bridge_panel(ui, input, rows);
+        ui.add_space(8.);
+        if rows > 0 {
+            let selected = self.setting == rows;
+            let name = if self.editor.devices {
+                "Hide devices"
+            } else {
+                "Manage devices"
+            };
+            let button = ui
+                .horizontal(|ui| {
+                    ui.add_space(((ui.available_width() - 1040.) / 2.).max(0.));
+                    ui.button(title(name, 17.).color(if selected { GOLD } else { DUST }))
+                })
+                .inner;
+            if selected && moving {
+                button.scroll_to_me(None);
+            }
+            if button.clicked() || (selected && input.accept) {
+                self.editor.devices = !self.editor.devices;
+                self.setting = rows;
+                self.focus_address = false;
+            }
+            if !self.editor.devices {
+                return;
+            }
+        }
         if self.library_notice() {
             paper(ui.ctx()).show(ui, |ui| {
                 section(ui, "Library details", None);
@@ -1065,7 +1233,7 @@ impl App {
             let device = self.controls.device;
             if device.pad() {
                 let accept = device.labels()[0];
-                if self.setting == 0 && ui.ctx().wants_keyboard_input() {
+                if self.setting == address && ui.ctx().wants_keyboard_input() {
                     ui.label(format!("Enter an address with a keyboard and press {accept} to connect."));
                 } else {
                     ui.label(format!(
@@ -1081,9 +1249,9 @@ impl App {
                 ui.set_min_height(32.);
                 let r = input_box(ui, &mut self.address, "SSH alias or user@host", 114.);
                 if r.clicked() {
-                    self.setting = 0;
+                    self.setting = address;
                 }
-                let selected = self.setting == 0;
+                let selected = self.setting == address;
                 let edit = selected && input.accept && device.pad() && !r.has_focus();
                 if std::mem::take(&mut self.focus_address) || edit {
                     r.request_focus();
@@ -1120,7 +1288,7 @@ impl App {
                 let choices = libraries.into_iter().chain(servers);
                 for (idx, (label, value, active)) in choices.enumerate() {
                     let server = idx.checked_sub(libraries.len());
-                    let selected = self.setting == idx + 1;
+                    let selected = self.setting == address + idx + 1;
                     let (row, remove) = server_row(ui, label, active, selected, server.is_some());
                     if selected && moving {
                         row.scroll_to_me(None);
@@ -1150,7 +1318,7 @@ impl App {
                 ui.label(small(if self.connection.error().is_some() {
                     "Offline · retrying every minute · use Refresh to try now"
                 } else {
-                    "Read-only SSH cache · local favorites · refreshes every 30 seconds"
+                    "Cached runs · local favorites · refreshes every 30 seconds"
                 }));
             }
         });
@@ -1160,11 +1328,6 @@ impl App {
                 Err(e) => self.tell(e.to_string()),
             }
         }
-        paper(ui.ctx()).show(ui, |ui| {
-            section(ui, "Recording and backups", None);
-            ui.label("In Ravenswatch, open Settings > Mods > Ravenswatch Buddy to enable Save & Quit backups and set how many recordings and backups to keep.");
-            ui.label(small("Buddy keeps everything by default. Local favorites and profile recovery copies are protected."));
-        });
     }
 
     fn modal(&mut self, ctx: &Context, input: &Input) {
@@ -1228,7 +1391,11 @@ impl App {
             self.list(ctx, input)
         };
         CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(if compact(ctx) { 10 } else { 18 }))
+            .frame(
+                Frame::new()
+                    .fill(BG)
+                    .inner_margin(if compact(ctx) { 10 } else { 18 }),
+            )
             .show(ctx, |ui| {
                 if compact(ctx) {
                     ui.spacing_mut().item_spacing.y = 4.;
@@ -1246,8 +1413,13 @@ impl App {
                     ui.vertical_centered(|ui| {
                         ui.add_space(ui.available_height() * 0.32);
                         crest(ui);
-                        let (heading, reason) = if self.connection.error().is_some() && self.records.is_empty() {
-                            ("Offline", "No cached library yet. Buddy will try again every minute.")
+                        let (heading, reason) = if self.connection.error().is_some()
+                            && self.records.is_empty()
+                        {
+                            (
+                                "Offline",
+                                "No cached library yet. Buddy will try again every minute.",
+                            )
                         } else if self.pending != 0 && self.connection.error().is_none() {
                             (
                                 "Opening the archives…",
@@ -1256,11 +1428,14 @@ impl App {
                         } else if self.starred || !self.search.is_empty() {
                             ("No matches", "Clear the search or favorites filter.")
                         } else if self.tab == Tab::Saves && self.src.all_devices {
-                            ("Choose a device", "Open a device in Settings to view its saved chapters.")
+                            (
+                                "Choose a device",
+                                "Open a device in Settings to view its saved chapters.",
+                            )
                         } else if self.tab == Tab::Saves {
                             (
                                 "No saved chapters",
-                                "Enable backups in Ravenswatch under Settings > Mods > Ravenswatch Buddy.",
+                                "Open Settings on a gaming device to enable Save & Quit backups.",
                             )
                         } else {
                             (

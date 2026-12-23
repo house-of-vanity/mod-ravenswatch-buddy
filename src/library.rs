@@ -259,6 +259,24 @@ pub fn capture(state: &Path) -> Result<()> {
     capture_until(state, &stop, LiveProfile::default(), |_| {})
 }
 
+// Briefly poll faster during menu discovery. A missing or unsupported menu
+// must never keep the recorder at its fast rate indefinitely.
+fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
+    let waiting = matches!(sample,Some(Snapshot::Fresh(row)) if row.get("bridge_provider").is_some_and(|s|s=="native") && match row.get("selection_kind").and_then(|v|v.as_str()){
+        Some("shop")=>!row.contains_key("shop_slots"),
+        Some("item_or_reward")=>!row.contains_key("stock_probe"),
+        Some("talent")=>!row.contains_key("offer_count")&&!row.contains_key("candidate_count"),
+        _=>false,
+    });
+    if !waiting {
+        *attempts = 0;
+    } else if *attempts < 32 {
+        *attempts += 1;
+        return Duration::from_millis(25);
+    }
+    Duration::from_millis(250)
+}
+
 pub fn capture_until(
     state: &Path,
     stop: &AtomicBool,
@@ -274,6 +292,7 @@ pub fn capture_until(
     let mut active: Option<Session> = None;
     let mut closing: Option<(Session, Event)> = None;
     let mut previous = None;
+    let mut attempts = 0;
     let mut watcher = vault::Watcher::new(state);
     let mut last_seen = None;
     let (tx, rx) = std::sync::mpsc::channel::<Session>();
@@ -288,6 +307,7 @@ pub fn capture_until(
     loop {
         let done = stop.load(Ordering::Relaxed);
         let mut sample = profile.sample_recording(state, true)?;
+        let interval = menu_interval(sample.as_ref(), &mut attempts);
         if let Some(snapshot) = &sample {
             publish(snapshot);
         }
@@ -377,7 +397,7 @@ pub fn capture_until(
         if done {
             break;
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(interval);
     }
     drop(tx);
     worker.join().map_err(|_| "Archive worker failed")?;
@@ -637,4 +657,24 @@ pub(crate) mod tests {
             BTreeSet::from(["b".into()])
         );
     }
+}
+
+#[test]
+fn discovery_polling_is_bounded_and_only_for_unresolved_native_menus() {
+    let mut attempts = 0;
+    let mut row = crate::coach::Row::new();
+    row.insert("selection_kind".into(), "shop".into());
+    let mut delay = |row: &crate::coach::Row| {
+        menu_interval(Some(&Snapshot::Fresh(row.clone())), &mut attempts).as_millis()
+    };
+    assert_eq!(delay(&row), 250);
+    row.insert("bridge_provider".into(), "native".into());
+    for _ in 0..32 {
+        assert_eq!(delay(&row), 25);
+    }
+    assert_eq!(delay(&row), 250);
+    row.insert("shop_slots".into(), "confirmed".into());
+    assert_eq!(delay(&row), 250);
+    row.remove("shop_slots");
+    assert_eq!(delay(&row), 25);
 }

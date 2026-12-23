@@ -37,19 +37,15 @@ fn directory(explicit: Option<&Path>, command: &[OsString]) -> Option<PathBuf> {
         .find(|dir| dir.join("Ravenswatch.exe").is_file())
 }
 
-pub(crate) fn play(
-    game: Option<&Path>,
-    command: Vec<OsString>,
-    headless: bool,
-    backup: bool,
-) -> Result<i32> {
+pub(crate) fn play(game: Option<&Path>, command: Vec<OsString>, headless: bool) -> Result<i32> {
     use std::os::unix::process::ExitStatusExt;
     let (program, args) = command
         .split_first()
         .ok_or("Expected a Steam command after --")?;
+    let preferences = super::preferences::Preferences::launch();
     let source = (|| -> Result<_> {
         let game = directory(game, &command).ok_or("Cannot locate Ravenswatch.exe")?;
-        let source = super::native::Collector::new(&game, backup)?;
+        let source = super::native::Collector::new(&game, preferences)?;
         // Wine detaches its game process. Keep orphaned children in our launch tree.
         rustix::process::set_child_subreaper(Some(rustix::process::Pid::INIT))?;
         Ok((game, source))
@@ -98,7 +94,7 @@ pub(crate) fn play(
     };
     // Profile and art readers currently resolve the game root three parents up.
     let anchor = game.join("_Logs/Buddy/native");
-    let result = if headless {
+    let result = if headless || preferences.hide_overlay {
         crate::library::capture_until(&anchor, &stop, profile, |_| {})
     } else {
         crate::hud::independent(&anchor, gamescope, &stop, profile)
@@ -136,6 +132,6 @@ mod tests {
             "two words",
         ]
         .map(OsString::from);
-        assert_eq!(play(Some(&game), pass.to_vec(), true, false).unwrap(), 37);
+        assert_eq!(play(Some(&game), pass.to_vec(), true).unwrap(), 37);
     }
 }

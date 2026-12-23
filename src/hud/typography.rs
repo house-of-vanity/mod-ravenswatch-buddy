@@ -22,11 +22,26 @@ fn read(path: &Path) -> Result<Font> {
 }
 
 impl Fonts {
-    pub fn load(explicit: Option<&Path>) -> Result<Self> {
-        let heading = Font::from_bytes(
+    #[cfg(feature = "desktop")]
+    pub fn preview() -> Result<Self> {
+        Self::load(None).or_else(|_| {
+            let heading = Self::heading_font()?;
+            Ok(Self {
+                fallback: heading.clone(),
+                heading,
+                body: None,
+            })
+        })
+    }
+
+    fn heading_font() -> Result<Font> {
+        Ok(Font::from_bytes(
             include_bytes!("../../data/germania-one/GermaniaOne-Regular.ttf") as &[u8],
             Default::default(),
-        )?;
+        )?)
+    }
+    pub fn load(explicit: Option<&Path>) -> Result<Self> {
+        let heading = Self::heading_font()?;
         #[cfg(windows)]
         let system = std::env::var_os("WINDIR").and_then(|root| {
             let fonts = Path::new(&root).join("Fonts");
@@ -104,10 +119,22 @@ impl Face<'_> {
         color: Color,
         text: &str,
     ) {
-        let width = (self.measure(text, size).ceil() as u32).min(174);
+        self.centered_in(img, center, 174, size, color, text);
+    }
+
+    pub(super) fn centered_in(
+        &self,
+        img: &mut RgbaImage,
+        center: (u32, u32),
+        limit: u32,
+        size: f32,
+        color: Color,
+        text: &str,
+    ) {
+        let width = (self.measure(text, size).ceil() as u32).min(limit);
         self.text(
             img,
-            (center.0 - width / 2, center.1),
+            (center.0.saturating_sub(width / 2), center.1),
             width,
             size,
             color,

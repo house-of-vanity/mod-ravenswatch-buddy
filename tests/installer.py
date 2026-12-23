@@ -141,6 +141,49 @@ cp "$HOME/sample" "$HOME/.local/share/Steam/userdata/42/config/shortcuts.vdf"
         with self.assertRaises(ValueError):
             steam_art.find_id(self.config, self.app, self.desktop)
 
+    def test_independent(self):
+        expected = f'"{self.app}/ravenswatch-buddy" play -- %command%'
+        for _ in range(2):
+            output = self.command("--desktop", "--independent")
+            self.assertEqual(output.splitlines()[-1], expected)
+        self.assertIn(f'Exec="{self.app}/viewer.sh"', self.desktop.read_text())
+        self.assertTrue(os.access(self.app / "ravenswatch-buddy", os.X_OK))
+        self.command("--independent", "--native", success=False)
+        self.command("--independent", "--overlay", success=False)
+        self.assertFalse((self.home / "commands").exists())
+        self.assertFalse((self.game / "mods").exists())
+        self.assertFalse((self.game / "winhttp.dll").exists())
+        for name in ("RavenswatchOverlay.zip", "rsmm_setup.py", "launch.sh"):
+            self.assertFalse((self.app / name).exists())
+        self.command("--sync-artwork", script=self.app / "install.sh")
+        self.assertIn("launch options", self.command("--yes", script=self.app / "uninstall.sh"))
+
+    def test_independent_after_removing_rsmm(self):
+        self.command("--desktop")
+        state = self.app / ".buddy-install.json"
+        state.write_text(json.dumps(dict(json.loads(state.read_text()),
+                                        profile="old", game="old", mod_files=["init.lua"])))
+        self.command("--independent")
+        self.command("--desktop")
+        self.assertFalse((self.app / "launch.sh").exists())
+        self.assertTrue(json.loads(state.read_text())["independent"])
+        self.assertNotIn("profile", json.loads(state.read_text()))
+        self.command("--yes", script=self.app / "uninstall.sh")
+        self.assertFalse((self.home / "commands").exists())
+
+    def test_graphical_independent(self):
+        script(self.bin / "kdialog", r'''
+case "$*" in
+    *--checklist*) printf 'desktop\noverlay\n' ;;
+    *--menu*) echo independent ;;
+    *--msgbox*|*--yesno*) ;;
+    *--inputbox*) ;;
+    *) exit 99 ;;
+esac
+''')
+        self.assertIn(f'"{self.app}/ravenswatch-buddy" play -- %command%', self.command())
+        self.assertFalse((self.home / "commands").exists())
+
     def test_overlay(self):
         if os.getenv("RSMM_SRC"):
             self.env["RSMM_SRC"] = str(Path(os.environ["RSMM_SRC"]).resolve())

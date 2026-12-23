@@ -407,6 +407,28 @@ impl Renderer {
         })
     }
 
+    #[cfg(feature = "desktop")]
+    pub(crate) fn settings_example(icons: &mut icons::Icons) -> Result<RgbaImage> {
+        let mut renderer = Self {
+            icons: Default::default(),
+            fonts: Fonts::preview()?,
+            scale: 2.,
+        };
+        std::mem::swap(&mut renderer.icons, icons);
+        let image = renderer.draw(&Panel {
+            kind: AdviceKind::Suggested,
+            hero: "Pied Piper".into(),
+            chapter: Some(2),
+            rank: Some(9),
+            title: "Grand Finale".into(),
+            detail: "Explode when Special ends".into(),
+            highlight: true,
+            ..Default::default()
+        });
+        std::mem::swap(&mut renderer.icons, icons);
+        Ok(image)
+    }
+
     pub fn with_game(mut self, game: Option<&Path>) -> Self {
         if let Some(game) = game {
             self.icons = icons::Icons::load(game).unwrap_or_default();
@@ -534,9 +556,10 @@ impl Renderer {
         } else {
             y + 23
         };
-        self.heading().text(
+        let center = outer / 2;
+        self.heading().centered_in(
             &mut img,
-            (x, baseline),
+            (center, baseline),
             width,
             18.,
             if panel.highlight && !show_tag {
@@ -547,17 +570,17 @@ impl Renderer {
             title,
         );
         if let Some((first, second)) = wrap {
-            detail.text(&mut img, (x, y + 34), width, 11.5, MUTED, first);
-            detail.text(
+            detail.centered_in(&mut img, (center, y + 34), width, 11.5, MUTED, first);
+            detail.centered_in(
                 &mut img,
-                (x, y + 48),
+                (center, y + 48),
                 width,
                 11.5,
                 MUTED,
                 second.trim_start(),
             );
         } else {
-            detail.text(&mut img, (x, y + 44), width, 13., MUTED, reason);
+            detail.centered_in(&mut img, (center, y + 44), width, 13., MUTED, reason);
         }
         img
     }
@@ -652,6 +675,39 @@ mod tests {
         ] {
             extra["previous_hourglass_time"] = json!(135);
             assert!(!reminder(&snapshot(extra.clone())), "{extra}");
+        }
+    }
+
+    #[test]
+    fn iconless_suggestions_center_name_and_each_wrapped_line() {
+        let font = Path::new("data/germania-one/GermaniaOne-Regular.ttf");
+        for width in [1280, 1920, 3840] {
+            let mut r = Renderer::new(width, Some(font)).unwrap();
+            let panel = Panel {
+                kind: AdviceKind::Suggested,
+                title: "Virtuoso".into(),
+                detail: "Keep a spare Dash charge and gain extra movement speed after attacking"
+                    .into(),
+                highlight: true,
+                ..Panel::default()
+            };
+            let img = r.draw(&panel);
+            let y = panel.info_height() + cards::HEADER;
+            // Sample the body of each line, clear of adjacent descenders.
+            for (top, bottom) in [(5, 18), (25, 34), (39, 48)] {
+                let rows = r.px(y + top)..r.px(y + bottom);
+                let xs = img
+                    .enumerate_pixels()
+                    .filter(|(_, row, p)| rows.contains(row) && p.0[0] > 190 && p.0[2] > 140)
+                    .map(|(x, _, _)| x);
+                let left = xs.clone().min().unwrap();
+                let right = xs.max().unwrap();
+                assert!(
+                    (left + right).abs_diff(img.width()) <= r.px(7),
+                    "{width} {top} {left} {right} img {}",
+                    img.width()
+                );
+            }
         }
     }
 

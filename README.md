@@ -8,20 +8,28 @@ Launch Ravenswatch with the installed SteamOS launch option or the Windows **Rav
 
 To follow a Deck run from a Mac, add the Deck as a device in Desktop Buddy using its SSH host name. Keep the Deck reachable with SSH enabled. Select the device and open the newest run. Closing the viewer or losing the connection leaves the recorder running on the Deck.
 
-## Try the independent Bridge from source
+## Try the independent Bridge preview
 
 The experimental `play` command runs the HUD and recorder in the same Rust process. It needs no RSMM install, loader, Lua scripts, extra service or telemetry permissions for mods. The existing installers and launchers still use the 0.3.0 integration. Use only one launcher at a time.
 
-Build with `cargo build --release --locked --features desktop`. Use a clean game installation matching Ravenswatch **1.06.02.03.27532**. Bridge checks the executable hash and records only supported builds. It reads gameplay state from the selected game and watches its level log. It never writes to the game process. If access is denied, keep your normal system permissions and check the log.
+Use a preview build or compile with `cargo build --release --locked --features desktop`. Use a clean game installation matching Ravenswatch **1.06.02.03.27532**. Bridge checks the executable hash and records only supported builds. It reads gameplay state from the selected game and watches its level log. It never writes to the game process. If access is denied, keep your normal system permissions and check the log.
+
+On SteamOS, the preview installer offers **Independent preview** under **In-game overlay and run recording**. From the extracted preview archive you can also run `sh install.sh --desktop --steam --artwork --independent`. The viewer shortcut opens `~/Applications/ravenswatch-buddy/viewer.sh`. Replace the previous Buddy wrapper and RSMM access flag in Ravenswatch’s Steam launch options with the printed command. The installer leaves existing mods and loaders in place. Disable those separately before testing. For the standard SteamOS user the game command is
+
+```sh
+"/home/deck/Applications/ravenswatch-buddy/ravenswatch-buddy" play -- %command%
+```
 
 - **SteamOS / Linux** — Put `"/absolute/path/to/ravenswatch-buddy" play -- %command%` in the game's Steam launch options. Bridge uses the game in the launch command, including an installation on removable storage. To specify a folder, add `--game "/path/to/Ravenswatch"` before `--`. Add `--headless` for recording alone. Removing the launch option disables the integration.
 - **Windows x64** — From a source build, run `ravenswatch-buddy.exe play --game "D:\SteamLibrary\steamapps\common\Ravenswatch"` before starting the game in Steam. Bridge waits up to two minutes for its window. Windows gameplay testing is pending.
-- **Backups** — Optional. Pass `--backup` after `play` to archive matching solo Save & Quit checkpoints. Test restoration on a disposable profile first. Live checkpoint validation is pending.
+- **Settings** — Select one gaming device in Desktop Buddy and open **Settings → Buddy Bridge**. Use up/down to select a row and left/right to change it. The preview updates as you browse. The Apply shortcut is Square on PlayStation, X on Xbox, Y on Switch or R on a keyboard. Choose **Apply to** the named device to save its overlay, solo Save & Quit backups (off by default), history and backup limits, and Linux screenshot preferences in `bridge.json` in its configuration directory. Restart Ravenswatch if already open. Steam launch options stay the same.
+- **Melodies** — The Chronicle lists confirmed melodies when first observed, including ones already active on resume. They inform suggestions without an overlay announcement. Older recordings without melody data cannot establish when a melody was acquired.
+- **Screenshot copies** — On Linux, enable Steam’s uncompressed PNG copies and keep the overlay visible. **Auto** uses your configured screenshot directory. **On** falls back to `~/.screenshots`. The directory must exist. **Off** disables Buddy copies only. Steam keeps the original.
 - **Mac** — Use the normal desktop viewer and the gaming device’s SSH library. The gaming device records independently.
 
-This preview reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. Opening advice uses the fixed starting pool. Randomized offers, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded. Use the existing integration if you need the full set of suggestions.
+This preview reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. In solo runs it checks talent offers, magical object choices, Sandman’s visible stock and known refugee dialogues. Opening advice can also use the fixed starting pool. These menu readers are experimental. Exact refugee trades, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded. Use the existing integration if you need the full set of suggestions.
 
-## Install on SteamOS
+## Install on SteamOS with RSMM
 
 1. In Desktop Mode, extract the Linux x86-64 archive from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) into its own folder.
 2. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) to set up your profile, then close both. The viewer works on its own.
@@ -51,7 +59,7 @@ The overlay appears above the minimap during gameplay. Buddy reads icons from th
 
 Extract `ravenswatch-buddy-desktop-<version>-windows-x86_64.zip` to a writable folder. Keep `Buddy.portable.txt` beside `ravenswatch-buddy.exe` and open the EXE. No setup, game, Python or RSMM is required.
 
-Copy recordings into `Data\library\recordings` and click **Refresh**, or use **Add server**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. SSH credentials stay on the PC. For in-game suggestions and recording, use Setup.
+Copy recordings into `Data\library\recordings` and click **Refresh**, or use **Manage devices**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. SSH credentials stay on the PC. For in-game suggestions and recording, use Setup.
 
 ### Windows Setup
 
@@ -91,8 +99,8 @@ The viewer can open existing libraries without the game or mod. Run History list
 - Hover over **?** for page shortcuts or click to pin them. Toggle help with **F1** or **?**, **Menu** on Xbox or Steam Deck, **Options** on PlayStation, or **+** on Switch. Click the end of the timeline to follow the latest event.
 - With a controller, change tabs with the triggers, browse runs and events with the D-pad, inspect items with the left stick, and scroll the Chronicle with the right stick.
 - On Windows, the viewer supports Xbox and other XInput-compatible controllers.
-- To browse another device, select **Add server** and enter an SSH alias or `user@host` with working key authentication. Remote access is read-only. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer. To remove a server, switch to another library and choose **Forget**. This deletes its cached runs, saves and server-specific favorites on this device. Shared artwork and remote files stay intact.
-- On Windows, **Add server** uses the Windows OpenSSH Client optional feature.
+- To browse another device, open **Manage devices** from the device menu and enter an SSH alias or `user@host` with working key authentication. Remote libraries are read-only. The independent preview can write Bridge settings only when you choose **Apply** for a specific device. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer. To remove a server, switch to another library and choose **Forget**. This deletes its cached runs, saves and server-specific favorites on this device. Shared artwork and remote files stay intact.
+- On Windows, **Manage devices** uses the Windows OpenSSH Client optional feature.
 - Each remote library refresh downloads up to 512 MiB of recording and checkpoint data from up to 128 new or changed files. Later refreshes continue the download. Each remote host has an 8 GiB library cache limit. All hosts share one local artwork cache with a 128 MiB texture budget.
 
 ## Where Buddy stores your data
@@ -115,11 +123,11 @@ The game keeps its live profile in `_Save`. RSMM manages its own profile, mod se
 
 ## Save and restore
 
-Enable **Settings → Mods → Ravenswatch Buddy → Back up saves on Save & Quit** in the game. Use **Save & Quit** after a boss and wait at the menu for the backup. Buddy expects one local save profile.
+For the independent preview, use **Desktop Buddy → Settings → Back up on Save & Quit** and apply before launching the game. For the 0.3.0 mod, enable **Settings → Mods → Ravenswatch Buddy → Back up saves on Save & Quit** in the game. Use **Save & Quit** after a boss and wait at the menu for the backup. Buddy expects one local save profile.
 
 **Restoring replaces the whole profile, including ranks and unlocks.** Close Ravenswatch and use **Saved Games → Restore** on the Linux gaming PC. Buddy verifies a recovery copy before switching. To undo, select the matching **Previous profile** by date and time. Progress from different profiles stays separate.
 
-Run and backup retention default to **Unlimited**. In the mod settings, choose 5, 20 or 50 for either list. Older entries are removed as new ones are archived. Local favorites, manual backups and recovery copies are protected.
+Run and backup retention default to **Unlimited**. In Bridge or mod settings, choose 5, 20 or 50 for either list. Older entries are removed as new ones are archived. Local favorites, manual backups and recovery copies are protected.
 
 ## Troubleshooting
 

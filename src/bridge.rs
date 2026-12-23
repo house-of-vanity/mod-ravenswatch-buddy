@@ -9,6 +9,8 @@ mod linux;
 mod native;
 #[cfg(target_os = "linux")]
 mod play;
+#[cfg(any(feature = "desktop", windows, target_os = "linux", test))]
+pub(crate) mod preferences;
 #[cfg(windows)]
 mod windows;
 #[cfg(target_os = "linux")]
@@ -33,9 +35,12 @@ pub(crate) struct LiveProfile {
 
 impl LiveProfile {
     #[cfg(windows)]
-    pub(crate) fn independent(game: &std::path::Path, backup: bool) -> Result<Self> {
+    pub(crate) fn independent(
+        game: &std::path::Path,
+        preferences: preferences::Preferences,
+    ) -> Result<Self> {
         Ok(Self {
-            native: Some(Box::new(native::Collector::new(game, backup)?)),
+            native: Some(Box::new(native::Collector::new(game, preferences)?)),
             ..Default::default()
         })
     }

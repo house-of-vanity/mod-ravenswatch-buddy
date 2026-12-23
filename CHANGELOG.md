@@ -4,12 +4,25 @@
 
 ### Added
 
-- **CLI** — Try `play` from a source build to record and display the HUD without RSMM on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental. Add `--backup` to opt into solo checkpoint backups.
-- **Desktop + In-game** — The independent Bridge reads your hero, talents, item stacks, modifiers, stats and damage from the running game. Local and SSH viewers can load icons from an unmodified game installation. Randomized choices, full co-op data and victory detection still use the existing integration.
+- **Desktop + In-game** — The independent Bridge identifies completed melodies from the local hero’s melody icons. Run History and the CLI show the first observation of each melody. Advice uses confirmed effects without announcing pickups.
+- **Desktop** — Bridge settings group overlay and screenshot options separately from recordings and backups. Focus a row for a larger illustration sized to its description, including a preview rendered by the in-game overlay, or open Manage devices for connection settings.
+- **Desktop + In-game** — Configure the independent overlay, optional solo backups, retention and Linux screenshot copies with a controller or mouse. Apply changes to one device locally or over SSH. Restart Ravenswatch for changes to take effect.
+- **In-game** — The independent preview checks solo talent cards, magical object rolls, Sandman’s six visible slots and recognized refugee dialogues. It waits for matching samples before giving advice and clears old picks when the cards change.
+- **Installer** — Choose the independent Bridge preview in SteamOS setup or use `--independent` to install without running RSMM. Replace the old Steam launch options with the command shown. Disable any existing mod loader separately.
+- **CLI** — Try `play` from a source build to record and display the HUD without RSMM on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental.
+- **Desktop + In-game** — The independent Bridge reads your hero, talents, item stacks, modifiers, stats and damage from the running game. Local and SSH viewers can load icons from an unmodified game installation. Full co-op data and victory detection still use the existing integration.
 
 ### Changed
 
+- **In-game** — Center suggestion names and explanations even when there’s no artwork, including wrapped text and refugee choices.
+
 - **Desktop + In-game** — Buddy Bridge feeds the overlay and recorder from one live snapshot. Recording continues if the HUD cannot open. On SteamOS the play wrapper waits for the recording to finish when the game closes.
+
+### Fixed
+
+- **Desktop** — Click a Bridge setting to preview it without changing its value. Use the arrows, keyboard or controller to make changes.
+- **In-game** — Check pending choices more frequently during menu transitions. Sandman can still recommend affordable purchases when Dreamcatcher makes the final price uncertain.
+- **In-game** — The independent overlay now uses Steam’s display in Game Mode even when the game opens on a separate display. A connected Bridge shows its ready message at hero selection.
 
 ## [0.3.0] - 2026-12-23
 

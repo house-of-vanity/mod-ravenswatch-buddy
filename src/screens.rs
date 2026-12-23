@@ -137,15 +137,6 @@ pub fn classify(row: &Row) -> Screen {
         return Screen::Normal;
     }
     if class != Some("SelectionMenu") && !flag("item_menu") {
-        if class.is_none()
-            && text("selection_kind").is_none()
-            && let Some(melody) = text("melody_notice")
-                .and_then(Melody::parse)
-                .filter(|m| m.completed(row))
-        {
-            let info = melody.for_run(row);
-            return hint(info.name, info.effect);
-        }
         return Screen::Normal;
     }
     if text("stock_probe_status") == Some("awaiting_reroll") {
@@ -166,6 +157,7 @@ pub fn classify(row: &Row) -> Screen {
             return Screen::Normal;
         }
         let cost = match crate::history::scenario_name(source) {
+            Some("Arjan") => "Duplicate an object that brings a set closer to completion",
             Some("Shylock") => "Trading costs a Rare or Epic object. Check set bonuses first",
             Some("Maria" | "Dodger") => "Check which object you would lose before trading",
             Some("Wayland" | "Wandering Crone" | "Johann") => {
@@ -217,13 +209,10 @@ pub fn classify(row: &Row) -> Screen {
         if crate::item_coach::verified_ids(row).is_some() {
             return Screen::Normal;
         }
-        if let Some(melody) = text("melody_notice")
-            .and_then(Melody::parse)
-            .or_else(|| Melody::parse(source))
-            .filter(|m| m.completed(row))
+        if Melody::parse(source).is_some_and(|m| m.completed(row))
+            || text("melody_notice").is_some()
         {
-            let info = melody.for_run(row);
-            return hint(info.name, info.effect);
+            return Screen::Normal;
         }
         // A newly started melody may still be hidden in the game.
         return hint(
@@ -342,7 +331,8 @@ mod tests {
         assert!(hint(&r).detail.contains("Double DMG"));
         r["selection_context"] = json!("Galahad_Melody");
         r["run_modifiers"] = json!("NoFeathers|NightOnly");
-        let text = hint(&r).detail;
+        assert!(matches!(classify(r.as_object().unwrap()), Screen::Normal));
+        let text = Melody::Galahad.for_run(r.as_object().unwrap()).effect;
         assert!(!text.contains("+1") && !text.contains("dawn"));
     }
 
@@ -475,7 +465,8 @@ mod tests {
             assert!(matches!(screen(&r),Screen::Hint(a) if a.title=="Melody"));
             r["completed_melodies"] = json!(id);
             assert_eq!(Melody::parse(&id).unwrap().info().notes, notes);
-            assert!(matches!(screen(&r),Screen::Hint(a) if a.title==name));
+            assert_eq!(Melody::parse(&id).unwrap().info().name, name);
+            assert!(matches!(screen(&r), Screen::Normal));
             r["item_menu"] = json!(1);
             r["selection_kind"] = json!("item_or_reward");
             r["stock_sources"] = json!("owner_resource|owner_resource");
@@ -485,11 +476,11 @@ mod tests {
     }
 
     #[test]
-    fn completion_notice_survives_the_next_start_but_yields_to_choices() {
+    fn legacy_completion_notice_stays_silent() {
         let mut r = json!({"melody_notice":"Merry_Men_Melody","completed_melodies":"Merry_Men_Melody",
             "pending_melody":"Sherazade_Melody"});
         let screen = |v: &Value| classify(v.as_object().unwrap());
-        assert!(matches!(screen(&r), Screen::Hint(a) if a.title=="Merry Men"));
+        assert!(matches!(screen(&r), Screen::Normal));
         r["skill_menu"] = json!(1);
         assert!(matches!(screen(&r), Screen::Normal));
         r["skill_menu"] = json!(0);

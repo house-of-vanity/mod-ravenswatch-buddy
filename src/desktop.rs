@@ -1,3 +1,5 @@
+mod bridge_settings;
+use crate::bridge::preferences::Preferences;
 pub(crate) mod challenges;
 mod input;
 mod review;
@@ -120,6 +122,7 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
 }
 
 enum Request {
+    Bridge(Option<Preferences>),
     Scan(bool),
     Remember(String, Vec<String>),
     Forget(source::Servers, String),
@@ -127,6 +130,7 @@ enum Request {
     Restore(PathBuf, String),
 }
 enum Reply {
+    Bridge(bool, std::result::Result<Preferences, String>),
     Library(Vec<Arc<Run>>, Favorites, bool, Option<String>),
     Message(String),
     Forgotten(source::Servers),
@@ -168,6 +172,11 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
             let run = || -> Result<()> {
                 let mut load_art = false;
                 match request {
+                    Request::Bridge(change) => {
+                        let result = src.bridge_settings(change).map_err(|e| e.to_string());
+                        let _ = reply.send(Reply::Bridge(change.is_some(), result));
+                        return Ok(());
+                    }
                     Request::Remember(value, servers) => {
                         let mut settings = paths.settings()?;
                         settings.desktop.source = value;
@@ -337,6 +346,7 @@ struct App {
     scroll: bool,
     follow: bool,
     setting: usize,
+    editor: bridge_settings::Editor,
     confirm: Option<Arc<Run>>,
     toast: Option<(String, Instant)>,
     controls: input::Controls,
@@ -392,6 +402,7 @@ impl App {
             scroll: false,
             follow: true,
             setting: 0,
+            editor: Default::default(),
             confirm: None,
             toast: None,
             controls,
@@ -430,6 +441,7 @@ impl App {
         };
         self.pending = 0;
         self.src = src;
+        self.editor = Default::default();
         (self.send, self.receive) = worker(self.src.clone());
         self.records.clear();
         self.library_warning = None;
@@ -451,10 +463,12 @@ impl App {
         self.toast = Some((message.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn request(&mut self, r: Request) {
+        self.editor.busy |= matches!(r, Request::Bridge(_));
         self.forgetting |= matches!(r, Request::Forget(..));
         self.restoring |= matches!(r, Request::Restore(..));
         self.pending += 1;
         if self.send.send(r).is_err() {
+            self.editor.busy = false;
             self.restoring = false;
             self.forgetting = false;
             self.pending -= 1;
@@ -477,6 +491,20 @@ impl App {
     fn refresh(&mut self) {
         while let Ok(msg) = self.receive.try_recv() {
             match msg {
+                Reply::Bridge(applied, result) => {
+                    self.editor.busy = false;
+                    match result {
+                        Ok(settings) => {
+                            self.editor.saved = Some(settings);
+                            self.editor.draft = settings;
+                            self.editor.error = None;
+                            if applied {
+                                self.tell("Settings saved · Restart Ravenswatch to apply");
+                            }
+                        }
+                        Err(e) => self.editor.error = Some(e),
+                    }
+                }
                 Reply::Library(records, settings, ready, warning) => {
                     self.records = records;
                     self.library_warning = warning;

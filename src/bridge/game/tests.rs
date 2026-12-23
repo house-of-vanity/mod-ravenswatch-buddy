@@ -205,6 +205,7 @@ fn scene_values_require_matching_chapter_type_and_stable_table() {
         (0, 0x181d17fd, 1.),
         (1, 0x189e4b06, 1.25),
         (2, 0x2bc7662e, 1.),
+        (3, 0x187310ec, 1.),
     ] {
         let entry = 0x23000 + i * 256;
         g.q(0x22000 + i * 8, entry);
@@ -217,6 +218,7 @@ fn scene_values_require_matching_chapter_type_and_stable_table() {
     let mut row = crate::coach::Row::new();
     assert!(scene.read(&g, &mut row));
     assert_eq!(row["play_ms"], 1250);
+    assert_eq!(row["dream_shard_costs_modifier"], 1);
     assert_eq!(row["run_modifiers"], "DashLowCooldown");
     row.insert("chapter".into(), 0.into());
     assert!(!scene.read(&g, &mut row));
@@ -235,4 +237,255 @@ fn native_damage_never_adds_prior_score_twice() {
     let totals = crate::combat::damage_totals(row.as_object().unwrap());
     assert_eq!(totals.combined, 120.);
     assert!(totals.saved.is_none());
+}
+
+const MENU: u64 = 0x20000;
+impl Fixture {
+    fn member(&mut self, c: u64, class: u64, e: u64) {
+        self.q(c, self.base() + class);
+        self.q(c + 8, e);
+        self.q(e, self.base() + ENTITY);
+        self.q(e + 0x190, e + 0x200);
+        self.q(e + 0x198, 1);
+        self.q(e + 0x200, c);
+    }
+    fn offer_item(&mut self, p: u64, id: &str) {
+        self.member(p, 0xf0c638, p + 0x300);
+        self.q(p + 0x328, p + 0x600);
+        self.q(p + 0x608, p + 0x700);
+        self.put(p + 0x700, format!("{id}.entity.ot\0").as_bytes());
+    }
+}
+fn selection(g: &Fixture, menus: &mut menus::Menus, flags: [u8; 3]) -> crate::coach::Row {
+    let mut row = json!({"hero_name":"Pied Piper","hero_count":1,"game_session_size":1,"level":2,"talent_count":1,"held_talents":"Skill Controller Attack Move Speed","rerolls":2,"skill_menu":flags[0],"item_menu":flags[1],"shop":flags[2]});
+    menus.observe(g, LOCAL, row.as_object_mut().unwrap());
+    row.as_object().unwrap().clone()
+}
+
+#[test]
+fn native_level_up_requires_the_live_owned_hand() {
+    let mut g = Fixture::new();
+    g.member(MENU, 0xf24af0, 0x20800);
+    g.q(LOCAL + 0x1008, MENU);
+    g.q(MENU + 0x148, LOCAL);
+    g.q(MENU + 0x88, 3);
+    g.q(LOCAL + 0x1380, 0x21000);
+    g.q(LOCAL + 0x1388, 3);
+    for (i, key) in (0..).zip([
+        "Basic Primary Long Shots",
+        "Primary Evasion",
+        "Primary Wide Spread",
+    ]) {
+        let c = 0x22000 + i * 0x500;
+        g.q(0x21000 + i * 8, c);
+        g.q(c + 8, BODY);
+        g.q(c + 0x78, LOCAL);
+        g.q(c + 0x68, c + 0x100);
+        g.q(c + 0x100, i);
+        g.q(c + 0x10, c + 0x200);
+        g.q(c + 0x2e8, c + 0x300);
+        g.put(c + 0x300, format!("Skill Controller {key}\0").as_bytes());
+    }
+    let mut menus = menus::Menus::default();
+    let mut hand = |g: &Fixture| selection(g, &mut menus, [1, 0, 0]);
+    assert!(!hand(&g).contains_key("offer_count"));
+    let r = hand(&g);
+    assert_eq!(r["offer_count"], 3);
+    assert_eq!(r["offer_tier_3"], 2);
+    assert!(crate::coach::recommend(&r).is_some());
+    g.q(0x22078, LOCAL + 8);
+    assert!(!hand(&g).contains_key("offer_count"));
+    g.q(0x22078, LOCAL);
+    assert!(!hand(&g).contains_key("offer_count"));
+    g.q(MENU + 0x148, BODY);
+    assert!(!hand(&g).contains_key("offer_count"));
+}
+
+fn reward_menu(count: u64) -> Fixture {
+    let mut g = Fixture::new();
+    g.member(MENU, 0xf24af0, 0x20800);
+    g.q(MENU + 0x148, 0x21000);
+    g.q(MENU + 0x158, g.base() + 0x2f0ec0);
+    g.q(MENU + 0x88, count);
+    g.q(0x21000, g.base() + 0xf1c890);
+    g.q(0x21270, MENU);
+    g.q(0x21230, 0x22000);
+    g.q(0x21238, count);
+    g
+}
+
+#[test]
+fn native_grimoire_reaches_hud_while_paused() {
+    let mut g = reward_menu(3);
+    for (i, key) in (0..).zip(["Armor", "Crit_Damage", "Damage"]) {
+        let p = 0x23000 + i * 0x1000;
+        g.q(0x22000 + i * 8, p);
+        g.offer_item(p, &format!("Power_Up_Grimoire_{key}_Medium"));
+    }
+    let mut menus = menus::Menus::default();
+    let mut sample = || {
+        let mut row = json!({"hero_name":"Pied Piper","level":5,"hero_count":1,"game_session_size":1,"skill_menu":0,"item_menu":1,"shop":0,"paused":1,"armor":16,"attack_power":0.15,"crit_chance":0.04,"crit_damage":0.0});
+        menus.observe(&g, LOCAL, row.as_object_mut().unwrap());
+        crate::hud::advice(&crate::Snapshot::Fresh(row.as_object().unwrap().clone()))
+    };
+    assert!(sample().is_none());
+    let (title, detail) = sample().expect("confirmed Grimoire cards should reach the HUD");
+    assert!(format!("{title} {detail}").contains("Chapter"));
+}
+
+#[test]
+fn native_chest_invalidates_on_free_reroll_and_close() {
+    let mut g = reward_menu(2);
+    g.q(0x22000, 0x23000);
+    g.q(0x22008, 0x24000);
+    g.offer_item(0x23000, "Reduce_All_DS_Price");
+    g.offer_item(0x24000, "Dash_Gain_Charge");
+    g.offer_item(0x25000, "Reduce_Dash_CD");
+    let mut menus = menus::Menus::default();
+    let mut hand = |g: &Fixture, flag| selection(g, &mut menus, [0, flag, 0]);
+    assert!(!hand(&g, 1).contains_key("stock_probe"));
+    let r = hand(&g, 1);
+    assert_eq!(crate::item_coach::verified_ids(&r).unwrap().len(), 2);
+    g.q(0x22000, 0x25000);
+    assert!(!hand(&g, 1).contains_key("stock_probe"));
+    assert_eq!(
+        hand(&g, 1)["stock_probe"],
+        "Reduce_Dash_CD|Dash_Gain_Charge"
+    );
+    hand(&g, 0);
+    assert!(!hand(&g, 1).contains_key("stock_probe"));
+    assert_ne!(hand(&g, 1)["selection_serial"], r["selection_serial"]);
+    g.q(0x21270, MENU + 8);
+    assert!(!hand(&g, 1).contains_key("stock_probe"));
+}
+
+#[test]
+fn native_sandman_uses_only_bound_viewers_and_agreeing_sold_flags() {
+    let mut g = Fixture::new();
+    g.0.resize(0x50000, 0);
+    g.member(MENU, 0xf34000, 0x20800);
+    for (i, id) in (0..).zip([
+        "Power_Up_Sandman_Minor_Reroll",
+        "Power_Up_Sandman_Minor_Heal",
+        "Power_Up_Sandman_Medium_Duplicate_Rare_Object",
+        "Reduce_All_DS_Price",
+        "Power_Up_Sandman_Major_Duplicate_Epic_Object",
+        "Dash_Gain_Charge",
+        "Reduce_Dash_CD",
+    ]) {
+        let d = 0x22000 + i * 0x2000;
+        let item = d + 0x400;
+        g.offer_item(item, id);
+        g.q(MENU + 0x138 + 8 * i, d);
+        g.q(d, g.base() + 0xf1c890);
+        for off in [0x230, 0x250] {
+            g.q(d + off, d + 0x300);
+            g.q(d + off + 8, 1);
+        }
+        g.q(d + 0x300, item);
+        if i < 6 {
+            let v = d + 0x1000;
+            g.q(MENU + 0x180 + i * 0x20, v);
+            g.q(v, g.base() + 0xf27358);
+            g.q(v + 0xf0, item);
+        }
+    }
+    let mut menus = menus::Menus::default();
+    let mut shop = |g: &Fixture| selection(g, &mut menus, [0, 0, 1]);
+    assert!(!shop(&g).contains_key("shop_slots"));
+    let row = shop(&g);
+    let slots = row["shop_slots"].as_str().unwrap();
+    assert!(!slots.contains("Reduce_Dash_CD"));
+    let mut priced = row.clone();
+    priced.extend(json!({"shards":568,"inventory_status":"reconciled","item_stacks":{"Reduce_All_DS_Price":2},"hero_name":"Pied Piper","hp":90,"max_hp":100,"chapter":1,"dream_shard_costs_modifier":1,"reduce_all_dream_shard_prices":0.81,"reduce_sandman_dream_shard_prices":1}).as_object().unwrap().clone());
+    assert!(crate::items::sandman(&priced).is_some());
+    g.put(MENU + 0x170, &[1]);
+    assert!(!shop(&g).contains_key("shop_slots"));
+    g.put(0x235e1, &[1]);
+    assert!(!shop(&g).contains_key("shop_slots"));
+    assert!(
+        shop(&g)["shop_slots"]
+            .as_str()
+            .unwrap()
+            .starts_with("Power_Up_Sandman_Minor_Reroll=1|")
+    );
+}
+
+#[test]
+fn native_camp_requires_a_live_dialogue_and_known_scenario() {
+    let mut g = Fixture::new();
+    let mut menus = menus::Menus::default();
+    let mut observe = |g: &Fixture, paused, party| {
+        let mut row = json!({"hero_count":party,"game_session_size":party,"skill_menu":0,"item_menu":0,"shop":0,"paused":paused});
+        menus.observe(g, LOCAL, row.as_object_mut().unwrap());
+        row.as_object().unwrap().clone()
+    };
+    assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
+    observe(&g, 0, 1);
+    g.member(MENU, 0xf24af0, 0x20800);
+    g.q(MENU + 0x148, 0x21000);
+    g.q(MENU + 0x88, 2);
+    g.q(MENU + 0x158, g.base() + 0x2f11b0);
+    g.q(0x21000, g.base() + 0xf1e4b0);
+    g.q(0x210f8, MENU);
+    g.q(0x21080, 0x22000);
+    g.member(0x22000, 0xf0e918, 0x23000);
+    g.q(0x23028, 0x24000);
+    g.q(0x24008, 0x25000);
+    g.put(0x25000, b"Refugee_Scenario_Old_Man_4.entity.ot\0");
+    assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
+    let row = observe(&g, 1, 1);
+    assert_eq!(row["selection_context"], "Refugee_Scenario_Old_Man_4");
+    let crate::screens::Screen::Hint(advice) = crate::screens::classify(&row) else {
+        panic!("missing camp hint")
+    };
+    assert!(advice.detail.contains("Duplicate"));
+    g.q(MENU + 0x158, 0);
+    assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
+    g.q(MENU + 0x158, g.base() + 0x2f11b0);
+    assert!(!observe(&g, 1, 2).contains_key("selection_screen"));
+    assert!(!observe(&g, 0, 1).contains_key("selection_screen"));
+}
+
+#[test]
+fn only_owned_displayed_melodies_count() {
+    let mut g = Fixture::new();
+    let base = LOCAL + 0x13c0;
+    for (p, n) in [
+        (base, 0x21000),
+        (base + 8, 1 + (8 << 32)),
+        (base + 16, 0x21100),
+        (base + 24, 2 + (8 << 32)),
+        (0x21000, 0x21200),
+        (0x21200, g.base() + 0xf2ff68),
+        (0x21268, 0x21500),
+        (0x21100, 0x21500),
+        (0x21108, 0x21600),
+        (0x21500, g.base() + 0xed8f10),
+        (0x21508, 0x21a00),
+        (0x21568, 2),
+        (0x21570, LOCAL),
+        (0x21a00, g.base() + ENTITY),
+        (0x21a28, 0x21b00),
+        (0x21b08, 0x21c00),
+    ] {
+        g.q(p, n);
+    }
+    for &(_, name, id) in crate::melodies::RESOURCES {
+        g.put(0x21c00, format!("{name}\0").as_bytes());
+        assert_eq!(loadout::melodies(&g, LOCAL).as_deref(), Some(id));
+        assert!(crate::melodies::Melody::parse(id).is_some());
+    }
+    for (p, n) in [
+        (0x21570, BODY),
+        (0x21568, 1),
+        (base + 8, 4),
+        (0x21100, 0),
+        (0x21268, 0),
+    ] {
+        let old = g.bytes::<8>(p).unwrap();
+        g.q(p, n);
+        assert!(loadout::melodies(&g, LOCAL).is_none());
+        g.put(p, &old);
+    }
 }

@@ -142,12 +142,9 @@ pub(crate) fn sandman(row: &Row) -> Option<Advice> {
         return None;
     }
     // A free purchase may already have been used. Don't guess its price.
-    if complete(row, "Reduce_All_DS_Price")
+    let possible_free = complete(row, "Reduce_All_DS_Price")
         || (build.uncertain_set_size
-            && stacks.get("Reduce_All_DS_Price").and_then(|v| v.as_u64()) == Some(4))
-    {
-        return None;
-    }
+            && stacks.get("Reduce_All_DS_Price").and_then(|v| v.as_u64()) == Some(4));
     let mut picks: Vec<_> = offers
         .into_iter()
         .filter_map(|id| build.score(id))
@@ -158,6 +155,19 @@ pub(crate) fn sandman(row: &Row) -> Option<Advice> {
     for pick in picks {
         let cost = u32::from(estimated_price(row, shop_price(pick.id)?)?);
         priced.push((pick, cost));
+    }
+    if possible_free {
+        // Only suggest purchases affordable even without the free purchase.
+        let (pick, _) = priced
+            .iter()
+            .filter(|(_, cost)| *cost <= cash)
+            .max_by_key(|(pick, cost)| (pick.score, Reverse(*cost)))?;
+        return Some(Advice {
+            kind: AdviceKind::Suggested,
+            title: format!("Sandman · {}", name(pick.id)),
+            detail: format!("Check price · {}", pick.reason),
+            pair: None,
+        });
     }
     // Close scores favor keeping one Wish or a second useful purchase in reach.
     // Never trade away critical healing or a strong set completion for savings.
@@ -334,11 +344,30 @@ mod tests {
             ("inventory_status", json!("partial")),
             ("dream_shard_costs_modifier", json!(1.5)),
             ("reduce_all_dream_shard_prices", json!(null)),
-            ("item_stacks", json!({"Reduce_All_DS_Price":5})),
         ] {
             let mut row = shop();
             row[k] = v;
             assert!(advice(&row).is_none(), "{k}");
+        }
+    }
+
+    #[test]
+    fn dreamcatcher_uncertainty_hides_prices_but_keeps_affordable_advice() {
+        let mut row = shop();
+        row["melody_seen"] = json!(true);
+        row["reduce_all_dream_shard_prices"] = json!(0.6561);
+        row["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Minor_Heal=0|Power_Up_Sandman_Minor_Shield=0|",
+            "Power_Up_Sandman_Medium_Duplicate_Object=1|Power_Up_Sandman_Medium_Upgrade_2_Talent=0|",
+            "Power_Up_Sandman_Major_Duplicate_Epic_Object=0|Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary=0"
+        ));
+        for n in [4, 5] {
+            row["item_stacks"] = json!({"Reduce_All_DS_Price":n});
+            row["shards"] = json!(425);
+            let (_, detail) = advice(&row).unwrap();
+            assert!(detail.starts_with("Check price") && !detail.contains("left"));
+            row["shards"] = json!(0);
+            assert!(advice(&row).is_none());
         }
     }
 

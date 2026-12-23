@@ -19,11 +19,11 @@ pub(super) struct Collector {
     first: bool,
     ending: super::lifecycle::Ending,
     resume: Option<crate::inventory::Checkpoint>,
-    backup: bool,
+    preferences: super::preferences::Preferences,
 }
 
 impl Collector {
-    pub fn new(game: &Path, backup: bool) -> Result<Self> {
+    pub fn new(game: &Path, preferences: super::preferences::Preferences) -> Result<Self> {
         let exe = game.join("Ravenswatch.exe");
         if !crate::telemetry::verified(&exe)? {
             return Err("Unsupported Ravenswatch build. Independent recording is disabled.".into());
@@ -38,7 +38,7 @@ impl Collector {
             first: true,
             ending: Default::default(),
             resume: None,
-            backup,
+            preferences,
         })
     }
 
@@ -72,7 +72,7 @@ impl Collector {
             }
             self.attempts = self.attempts.saturating_add(1);
         }
-        if phase.exited {
+        if phase.exited || (phase.in_lobby() && self.game.is_some()) {
             let mut row = crate::coach::Row::new();
             if self.ending.defeat() && !phase.in_lobby() {
                 row.insert("buddy_status".into(), "defeat".into());
@@ -81,7 +81,7 @@ impl Collector {
             } else {
                 row.insert("buddy_status".into(), "ready".into());
             }
-            row.insert("backup_enabled".into(), self.backup.into());
+            self.preferences.attach(&mut row);
             return Ok(Snapshot::Fresh(row));
         }
         if !phase.playing {
@@ -125,12 +125,7 @@ impl Collector {
         {
             cp.mark_resume(&mut row);
         }
-        if self.backup
-            && row.get("game_session_size") == Some(&1.into())
-            && row.get("hero_count") == Some(&1.into())
-        {
-            row.insert("backup_enabled".into(), true.into());
-        }
+        self.preferences.attach(&mut row);
         self.ending.observe(&row);
         Ok(Snapshot::Fresh(row))
     }
