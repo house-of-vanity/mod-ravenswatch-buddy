@@ -247,6 +247,38 @@ fn talents(g: &impl Image, m: u64, hero: u64, row: &Row) -> Option<Row> {
     Some(r)
 }
 
+// Start near the last validated UI without trusting a previous menu pointer.
+// Keep both sides of the containing allocation in the search.
+fn search_order(mut ranges: Vec<Region>, hint: Option<u64>) -> Vec<Region> {
+    if let Some(ui) = hint {
+        if let Some(range) = ranges.iter_mut().find(|r| r.contains(&ui)) {
+            let start = range.start;
+            let block = start + ((ui - start) / (256 * 1024)) * (256 * 1024);
+            if block > start {
+                range.start = block;
+                ranges.push(start..block);
+            }
+        }
+        ranges.sort_by_key(|r| {
+            if r.contains(&ui) {
+                0
+            } else {
+                r.start.abs_diff(ui)
+            }
+        });
+    }
+    ranges.reverse();
+    ranges
+}
+
+#[test]
+fn start_near_previous_ui_without_losing_earlier_pages() {
+    let mut ranges = search_order(vec![0..900000, 950000..970000], Some(810000));
+    assert!(ranges.last().unwrap().contains(&810000));
+    ranges.sort_by_key(|r| r.start);
+    assert_eq!(ranges, [0..786432, 786432..900000, 950000..970000]);
+}
+
 #[derive(Default)]
 pub(super) struct Menus {
     kind: Option<Kind>,
@@ -258,6 +290,7 @@ pub(super) struct Menus {
     exhausted: bool,
     // UI components tend to share the same heap across encounters.
     last_ui: Option<u64>,
+    block: Vec<u8>,
 }
 
 impl Menus {
@@ -298,21 +331,11 @@ impl Menus {
             return None;
         }
         if self.ranges.is_empty() {
-            self.ranges = g.regions();
-            if let Some(ui) = self.last_ui {
-                self.ranges.sort_by_key(|r| {
-                    if r.contains(&ui) {
-                        0
-                    } else {
-                        r.start.abs_diff(ui)
-                    }
-                });
-            }
-            self.ranges.reverse();
+            self.ranges = search_order(g.regions(), self.last_ui);
         }
         let needle = (g.base() + self.kind?.class()).to_le_bytes();
         let find = memchr::memmem::Finder::new(&needle);
-        let mut block = vec![0; 256 * 1024];
+        self.block.resize(256 * 1024, 0);
         let started = std::time::Instant::now();
         for _ in 0..256 {
             if started.elapsed() >= std::time::Duration::from_millis(16) {
@@ -324,15 +347,15 @@ impl Menus {
                 break;
             };
             let start = range.start;
-            let n = block.len().min((range.end - start) as usize);
+            let n = self.block.len().min((range.end - start) as usize);
             range.start += n as u64;
             if range.is_empty() {
                 self.ranges.pop();
             }
-            if !g.copy(start, &mut block[..n]) {
+            if !g.copy(start, &mut self.block[..n]) {
                 continue;
             }
-            for off in find.find_iter(&block[..n]) {
+            for off in find.find_iter(&self.block[..n]) {
                 let m = start + off as u64;
                 if super::valid(m)
                     && let Some(data) = self.sample(g, m, hero, row)
@@ -354,6 +377,7 @@ impl Menus {
             *self = Self {
                 kind: active,
                 last_ui: self.last_ui,
+                block: std::mem::take(&mut self.block),
                 serial: self.serial + u64::from(active.is_some()),
                 ..Self::default()
             };
