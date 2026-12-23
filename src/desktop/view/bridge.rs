@@ -45,17 +45,6 @@ impl App {
             .host
             .clone()
             .unwrap_or_else(|| "This device".into());
-        let width = ui.available_width().min(1040.);
-        ui.horizontal(|ui| {
-            ui.add_space(((ui.available_width() - width) / 2.).max(0.));
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                self.bridge_content(ui, input, rows, device);
-            });
-        });
-    }
-
-    fn bridge_content(&mut self, ui: &mut Ui, input: &Input, rows: usize, device: String) {
         ui.horizontal(|ui| {
             ui.label(title("Buddy Bridge", 28.));
             if self.editor.busy {

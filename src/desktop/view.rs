@@ -1017,6 +1017,58 @@ fn setting_index(current: usize, last: usize, input: &Input) -> usize {
 }
 
 #[test]
+fn settings_cards_share_one_column_at_handheld_and_wide_sizes() {
+    use eframe::egui;
+    let tmp = crate::library::tests::Temp::new();
+    let ctx = egui::Context::default();
+    let mut app = App::new(
+        &ctx,
+        false,
+        Source {
+            root: tmp.0.clone(),
+            host: None,
+            local: true,
+            all_devices: false,
+        },
+        None,
+        super::input::Controls::default(),
+        Default::default(),
+    );
+    app.src.local = false;
+    app.src.host = Some("deck".into());
+    app.editor.devices = true;
+    for width in [580., 900., 1600.] {
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1700.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.options(ui, &Input::default()));
+            },
+        );
+        let cards: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == PANEL && r.rect.height() > 90. => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let data = cards.last().unwrap();
+        assert!((cards[0].left() - data.left()).abs() < 1., "{cards:?}");
+        assert!(
+            (cards.iter().map(|r| r.right()).fold(0., f32::max) - data.right()).abs() < 1.,
+            "{cards:?}"
+        );
+        assert!(
+            data.width() <= 1041. && (data.center().x - width / 2.).abs() < 1.,
+            "{cards:?}"
+        );
+    }
+}
+
+#[test]
 fn settings_mouse_only_changes_values_at_the_arrows() {
     use eframe::egui;
     let tmp = crate::library::tests::Temp::new();
@@ -1189,6 +1241,17 @@ impl App {
     }
 
     fn options(&mut self, ui: &mut Ui, input: &Input) {
+        let width = ui.available_width().min(1040.);
+        ui.horizontal_top(|ui| {
+            ui.add_space(((ui.available_width() - width) / 2.).max(0.));
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                self.settings_content(ui, input);
+            });
+        });
+    }
+
+    fn settings_content(&mut self, ui: &mut Ui, input: &Input) {
         let local = if cfg!(target_os = "macos") {
             "This Mac"
         } else {
@@ -1220,12 +1283,7 @@ impl App {
             } else {
                 "Manage devices"
             };
-            let button = ui
-                .horizontal(|ui| {
-                    ui.add_space(((ui.available_width() - 1040.) / 2.).max(0.));
-                    ui.button(title(name, 17.).color(if selected { GOLD } else { DUST }))
-                })
-                .inner;
+            let button = ui.button(title(name, 17.).color(if selected { GOLD } else { DUST }));
             if selected && moving {
                 button.scroll_to_me(None);
             }
@@ -1303,7 +1361,7 @@ impl App {
             ui.add_space(8.);
             let mut forget = None;
             ui.vertical(|ui| {
-                ui.set_max_width(ui.available_width().min(480.));
+                ui.set_width(ui.available_width());
                 section(ui, "Libraries", None);
                 let servers = self.servers.0.iter().map(|host| {
                     (host.as_str(), host.as_str(), self.src.host.as_ref() == Some(host))
