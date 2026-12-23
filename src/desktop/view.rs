@@ -1055,7 +1055,12 @@ fn settings_cards_share_one_column_at_handheld_and_wide_sizes() {
     app.src.local = false;
     app.src.host = Some("deck".into());
     app.editor.devices = true;
-    for width in [580., 900., 1600.] {
+    for width in [480., 580., 725., 726., 760., 900., 1280., 1600., 2560.] {
+        app.src.host = Some(if width == 480. || width == 760. {
+            "steamdeck-".repeat(12)
+        } else {
+            "deck".into()
+        });
         let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1700.))),
@@ -1126,6 +1131,20 @@ fn settings_controller_reaches_libraries_and_confirms_only_inactive_removal() {
             }
         });
     };
+    app.setting = 10;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            app.options(
+                ui,
+                &Input {
+                    step: 1,
+                    ..Default::default()
+                },
+            )
+        });
+    });
+    assert_eq!(app.setting, 5);
+    app.setting = 0;
     for i in 1..=5 {
         frame(&mut app, 1, false, false, false);
         assert_eq!(app.setting, i);
@@ -1356,6 +1375,8 @@ impl App {
             address + libraries.len() + self.servers.0.len()
         };
         let moving = input.step != 0 || input.row != 0;
+        // The device list can collapse while a controller direction is held.
+        self.setting = self.setting.min(last);
         if self.setting >= address && input.step != 0 {
             self.setting = address + setting_index(self.setting - address, last - address, input);
         } else if input.step == 0 {

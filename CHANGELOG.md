@@ -45,6 +45,14 @@
 
 - **Desktop + In-game** — Keep the Adventure victory breakdown when the clock freezes after the final hit. Run History and CLI audits also recognize earlier solo recordings that captured the Avalon boss falling but ended with a menu marker.
 
+- **Desktop** — Keep the restart notice readable on narrow screens and prevent long device names from crowding the Apply action. Keep controller focus on a visible row when the device list closes.
+
+- **Desktop** — Rotate the Windows Bridge launch log at 1 MiB on the next launch from Settings, retaining one previous log.
+
+- **Installer** — Windows upgrades remember the selected game folder while it still contains Ravenswatch.exe. An explicit folder selection takes precedence.
+
+- **Desktop** — Show a remote compatibility warning even when the first game launch created no recording library.
+
 - **Desktop + In-game** — Recognize solo corpse gambles, show the reward and risk above the minimap and record observed stat changes when the interaction closes.
 
 - **Desktop + CLI** — Sandman history now includes individual talent upgrades, their new rarity and the observed price in existing and new Bridge recordings.

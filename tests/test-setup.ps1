@@ -63,6 +63,11 @@ try {
     if ($link.TargetPath -ne "$destination\BuddyViewer.exe" -or
         $link.Arguments -ne 'play --launch') { throw 'Wrong Bridge shortcut' }
     if ([IO.File]::ReadAllText("$destination/game.txt") -ne $game) { throw 'Game folder not saved' }
+    $upgrade = $options + (' /DIR="{0}" /TYPE=both' -f $destination)
+    $result = Start-Process $setup -ArgumentList $upgrade -Wait -PassThru
+    if ($result.ExitCode -or [IO.File]::ReadAllText("$destination/game.txt") -ne $game) {
+        throw 'Upgrade lost the selected Steam folder'
+    }
     if (@(Get-ChildItem -Force $game).Count -ne 1) { throw 'Setup modified the game folder' }
 } finally {
     if (Test-Path -LiteralPath $uninstaller) {
