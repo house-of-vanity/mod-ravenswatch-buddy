@@ -51,6 +51,7 @@ struct Sample {
 pub(super) struct Clock {
     samples: Vec<Sample>,
     multiplayer: bool,
+    native_clock: bool,
     serial: u64,
     open: HashMap<String, (u64, u64)>,
     pauses: Vec<(u64, u64)>,
@@ -59,6 +60,8 @@ pub(super) struct Clock {
 
 impl Clock {
     pub fn record(&mut self, wall: u64, row: &Row) {
+        self.native_clock |= row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+            && num(row, "play_ms").is_some_and(|n| n <= 86_400_000);
         self.samples.push(Sample {
             wall,
             chapter: num(row, "chapter"),
@@ -137,11 +140,12 @@ impl Clock {
         }
         self.pauses.sort_unstable();
         let mut pause = 0;
-        let game = self.samples.windows(2).any(|p| {
-            let [a, b] = [&p[0], &p[1]];
-            a.chapter == b.chapter
-                && matches!((a.game,b.game),(Some(x),Some(y)) if y>x && y-x<=b.wall-a.wall+1500)
-        });
+        let game = self.native_clock
+            || self.samples.windows(2).any(|p| {
+                let [a, b] = [&p[0], &p[1]];
+                a.chapter == b.chapter
+                    && matches!((a.game,b.game),(Some(x),Some(y)) if y>x && y-x<=b.wall-a.wall+1500)
+            });
         let mut estimate = false;
         let mut total = 0;
 
@@ -172,6 +176,13 @@ impl Clock {
                 {
                     y - x
                 }
+                // Native frames carry the game's exact clock, including zero in
+                // the starting area. Loading between levels is not played time.
+                (Some(_), Some(y))
+                    if self.native_clock && a.chapter != b.chapter && y <= delta + 1500 =>
+                {
+                    y
+                }
                 _ => {
                     if game || removed > 0 || a.paused {
                         estimate = true;
@@ -188,7 +199,16 @@ impl Clock {
             points.push((b.wall, total));
         }
         let last = *points.last().unwrap();
-        if last.0 < run.end() {
+        if last.0 < run.end()
+            && self.native_clock
+            && self
+                .samples
+                .last()
+                .is_some_and(|s| s.paused && s.game.is_some())
+            && run.frames.last().is_some_and(|f| f.gap)
+        {
+            points.push((run.end(), last.1 + 1));
+        } else if last.0 < run.end() {
             estimate |= game && run.end() - last.0 > 1500;
             points.push((run.end(), last.1 + run.end() - last.0));
         }
