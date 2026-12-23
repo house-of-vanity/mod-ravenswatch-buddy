@@ -10,13 +10,17 @@ To follow a Deck run from a Mac, add the Deck as a device in Desktop Buddy using
 
 ## Standalone Bridge preview
 
-These instructions cover development builds after 0.3.0. For earlier packages, follow the README bundled with your release. Close the game and use your previous installer to remove its integration before switching. Remove old launch wrappers and disable existing loaders separately. Setup leaves game files alone.
+These instructions cover development builds after 0.3.0. For earlier packages, follow the README bundled with your release. Close the game before installing Buddy. Setup leaves game files alone.
 
 Use a preview build or compile with `cargo build --release --locked --features desktop`. Use a clean game installation matching Ravenswatch **1.06.02.03.27532**. Bridge checks the executable hash and records only supported builds. It reads gameplay state from the selected game and watches its level log. It never writes to the game process. If access is denied, keep your normal system permissions and check the log.
 
+### When Ravenswatch updates
+
+Keep the Steam launch command unchanged. If Buddy cannot verify the game build, Steam can still start Ravenswatch. The overlay, recording and automatic backups pause. Check **Settings → Buddy Bridge** on the gaming device or select that device from your Mac. Install a compatible Buddy update in the same location and launch the game normally. Buddy checks again each launch. Existing runs and backups stay available.
+
 ## Install on SteamOS
 
-Extract the Linux archive in Desktop Mode and open **Install Ravenswatch Buddy.desktop**. Choose **In-game overlay and run recording** and optionally the viewer and Steam artwork. For terminal setup use `sh install.sh --desktop --steam --artwork --overlay`. The viewer shortcut opens `~/Applications/ravenswatch-buddy/viewer.sh`. Replace the previous Buddy wrapper in Ravenswatch’s Steam launch options with the printed command. The installer leaves existing mods and loaders in place. Disable those separately before testing. For the standard SteamOS user the game command is
+Extract the Linux archive in Desktop Mode and open **Install Ravenswatch Buddy.desktop**. Choose **In-game overlay and run recording** and optionally the viewer and Steam artwork. For terminal setup use `sh install.sh --desktop --steam --artwork --overlay`. The viewer shortcut opens `~/Applications/ravenswatch-buddy/viewer.sh`. Set Ravenswatch’s Steam launch options once using the printed command. Keep the same line across updates. Change preferences in Desktop Buddy. For the standard SteamOS user the game command is
 
 ```sh
 "/home/deck/Applications/ravenswatch-buddy/ravenswatch-buddy" play -- %command%

@@ -130,7 +130,10 @@ enum Request {
     Restore(PathBuf, String),
 }
 enum Reply {
-    Bridge(bool, std::result::Result<Preferences, String>),
+    Bridge(
+        bool,
+        std::result::Result<(Preferences, Option<&'static str>), String>,
+    ),
     Library(Vec<Arc<Run>>, Favorites, bool, Option<String>),
     Message(String),
     Forgotten(source::Servers),
@@ -494,7 +497,8 @@ impl App {
                 Reply::Bridge(applied, result) => {
                     self.editor.busy = false;
                     match result {
-                        Ok(settings) => {
+                        Ok((settings, warning)) => {
+                            self.editor.compatibility = warning;
                             self.editor.saved = Some(settings);
                             self.editor.draft = settings;
                             self.editor.error = None;

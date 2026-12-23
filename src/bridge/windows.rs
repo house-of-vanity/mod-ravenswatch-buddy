@@ -51,10 +51,10 @@ impl Game {
         let mut len = path.len() as u32;
         if unsafe { QueryFullProcessImageNameW(raw, 0, path.as_mut_ptr(), &mut len) } == 0
             || Path::new(&OsString::from_wide(&path[..len as usize])).canonicalize()? != exe
-            || !crate::telemetry::verified(&exe)?
         {
             return Ok(None);
         }
+        super::compatibility::require_supported(&exe)?;
         let mut image: HMODULE = null_mut();
         let size = size_of::<HMODULE>() as u32;
         let mut needed = 0;

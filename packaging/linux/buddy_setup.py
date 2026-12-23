@@ -105,7 +105,7 @@ def game_options():
 
 def show_options(line):
     message = ("In Steam open Ravenswatch > Properties > Launch Options.\n"
-               "Replace the old Buddy command. "
+               "Set this command once. Buddy updates keep the same path. "
                "Keep unrelated options.\n\n" + line)
     if shutil.which("qdbus6"):
         dialog("--yes-label", "Copy launch options", "--no-label", "Done", "--yesno", message)
@@ -193,8 +193,8 @@ def setup(args, gui):
         save(state)
         notes.append(f"Desktop application installed in {APP}.")
     if args.overlay:
-        notes.append("Independent Bridge installed. Use a supported game without a mod loader. "
-                     "Replace the old Buddy launch options in Steam. Existing mods are unchanged.")
+        notes.append("Buddy Bridge installed. Set the Steam launch command once. "
+                     "Manage overlay and recording preferences in Desktop Buddy.")
     if args.steam:
         state.update(steam=str(config), artwork=args.artwork or state.get("artwork", False))
         save(state)

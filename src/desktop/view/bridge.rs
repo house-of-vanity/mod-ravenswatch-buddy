@@ -75,6 +75,9 @@ impl App {
                 });
             }
         });
+        if let Some(warning) = self.editor.compatibility {
+            ui.colored_label(GOLD, warning);
+        }
         if let Some(error) = &self.editor.error {
             ui.colored_label(RED, error);
         }

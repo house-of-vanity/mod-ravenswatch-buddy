@@ -26,9 +26,7 @@ pub(super) struct Collector {
 impl Collector {
     pub fn new(game: &Path, preferences: super::preferences::Preferences) -> Result<Self> {
         let exe = game.join("Ravenswatch.exe");
-        if !crate::telemetry::verified(&exe)? {
-            return Err("Unsupported Ravenswatch build. Independent recording is disabled.".into());
-        }
+        super::compatibility::require_supported(&exe)?;
         Ok(Self {
             exe,
             journal: Journal::new(game, SystemTime::now()),

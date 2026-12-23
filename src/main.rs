@@ -361,9 +361,12 @@ fn main() -> Result<()> {
                 Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
                 core::w,
             };
-            let text: Vec<u16> = format!("Could not open Desktop Buddy.\n\n{err}\0")
-                .encode_utf16()
-                .collect();
+            let message = if std::env::args_os().nth(1).is_some_and(|s| s == "play") {
+                "Buddy Bridge is unavailable."
+            } else {
+                "Could not open Desktop Buddy."
+            };
+            let text: Vec<u16> = format!("{message}\n\n{err}\0").encode_utf16().collect();
             unsafe {
                 MessageBoxW(
                     std::ptr::null_mut(),

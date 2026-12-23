@@ -1,4 +1,6 @@
 //! One live observation stream for recording and rendering.
+#[cfg(any(windows, target_os = "linux", all(test, feature = "desktop")))]
+pub(crate) mod compatibility;
 #[cfg(any(test, windows, target_os = "linux"))]
 mod game;
 #[cfg(any(test, windows, target_os = "linux"))]
