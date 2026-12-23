@@ -45,7 +45,7 @@ To uninstall, remove the Buddy launch command from Steam and run `sh ~/Applicati
 
 ### Windows Setup
 
-Run **`ravenswatch-buddy-setup-<version>-windows-x86_64.exe`**. Setup defaults to Desktop Buddy and Bridge. Confirm the detected Steam library or select the folder containing `Ravenswatch.exe`. Find it in Steam under **Manage → Browse local files**. Start **Ravenswatch with Buddy** from the Start menu. It opens the game through Steam and waits for the selected game window. If the library moves, rerun Setup to change the folder. Launching the game directly through Steam skips Bridge on Windows.
+Run **`ravenswatch-buddy-setup-<version>-windows-x86_64.exe`**. Setup defaults to Desktop Buddy and Bridge. Confirm the detected Steam library or select the folder containing `Ravenswatch.exe`. Find it in Steam under **Manage → Browse local files**. Start **Ravenswatch with Buddy** from the Start menu. It opens the game through Steam and waits for the selected game window. If the game moves, Buddy searches Steam libraries again. Rerun Setup to choose between multiple installations. Launching the game directly through Steam skips Bridge on Windows. To join an open game, select this PC in Desktop Settings and choose **Start Buddy Bridge**. You can close Desktop while recording.
 
 ## Browse runs
 

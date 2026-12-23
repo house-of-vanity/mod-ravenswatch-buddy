@@ -122,6 +122,7 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
 }
 
 enum Request {
+    Status,
     Bridge(Option<Preferences>),
     Scan(bool),
     Remember(String, Vec<String>),
@@ -130,6 +131,7 @@ enum Request {
     Restore(PathBuf, String),
 }
 enum Reply {
+    Status(bridge_settings::Runtime),
     Bridge(
         bool,
         std::result::Result<(Preferences, Option<&'static str>), String>,
@@ -172,9 +174,20 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
         let _ = reply.send(Reply::Artwork(Box::new(artwork())));
         let mut attempted_art = false;
         while let Ok(request) = requests.recv() {
+            if matches!(request, Request::Status) {
+                let status = src.runtime().unwrap_or_else(|_| bridge_settings::Runtime {
+                    text: "Bridge status unavailable".into(),
+                    ..Default::default()
+                });
+                if reply.send(Reply::Status(status)).is_err() {
+                    break;
+                }
+                continue;
+            }
             let run = || -> Result<()> {
                 let mut load_art = false;
                 match request {
+                    Request::Status => unreachable!(),
                     Request::Bridge(change) => {
                         let result = src.bridge_settings(change).map_err(|e| e.to_string());
                         let _ = reply.send(Reply::Bridge(change.is_some(), result));
@@ -496,6 +509,11 @@ impl App {
     fn refresh(&mut self) {
         while let Ok(msg) = self.receive.try_recv() {
             match msg {
+                Reply::Status(status) => {
+                    self.editor.compatibility = status.warning;
+                    self.editor.runtime = status;
+                    self.editor.checked = Some(Instant::now());
+                }
                 Reply::Bridge(applied, result) => {
                     self.editor.busy = false;
                     match result {
@@ -552,6 +570,17 @@ impl App {
                     self.icons = *icons;
                 }
             }
+        }
+        if self.tab == Tab::Options
+            && self.src.configurable()
+            && self.pending == 0
+            && self
+                .editor
+                .checked
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(4))
+        {
+            let _ = self.send.send(Request::Status);
+            self.editor.checked = Some(Instant::now() + Duration::from_secs(20));
         }
         if self.pending == 0 && Instant::now() >= self.next {
             self.request(Request::Scan(true));

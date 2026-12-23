@@ -256,19 +256,27 @@ pub fn capture(state: &Path) -> Result<()> {
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
-    capture_until(state, &stop, LiveProfile::default(), |_| {})
+    capture_until(
+        state,
+        &stop,
+        LiveProfile::default(),
+        |_| {},
+        claim_capture()?,
+    )
 }
 
 // Briefly poll faster during menu discovery. A missing or unsupported menu
 // must never keep the recorder at its fast rate indefinitely.
-fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
-    let waiting = matches!(sample,Some(Snapshot::Fresh(row)) if row.get("bridge_provider").is_some_and(|s|s=="native") && match row.get("selection_kind").and_then(|v|v.as_str()){
+fn awaiting_choices(sample: Option<&Snapshot>) -> bool {
+    matches!(sample,Some(Snapshot::Fresh(row)) if row.get("bridge_provider").is_some_and(|s|s=="native") && match row.get("selection_kind").and_then(|v|v.as_str()){
         Some("shop")=>!row.contains_key("shop_slots"),
         Some("item_or_reward")=>!row.contains_key("stock_probe"),
         Some("talent")=>!row.contains_key("offer_count")&&!row.contains_key("candidate_count"),
         _=>false,
-    });
-    if !waiting {
+    })
+}
+fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
+    if !awaiting_choices(sample) {
         *attempts = 0;
     } else if *attempts < 32 {
         *attempts += 1;
@@ -277,21 +285,60 @@ fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
     Duration::from_millis(250)
 }
 
-pub fn capture_until(
+pub(crate) struct Claim {
+    root: PathBuf,
+    _lease: File,
+}
+
+pub(crate) fn lease(path: &Path) -> Result<File> {
+    let file = File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("Buddy is already running a recording session.".into())
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+pub(crate) fn claim_capture() -> Result<Claim> {
+    crate::paths::current()?.prepare()?;
+    let root = root()?;
+    fs::create_dir_all(root.join("recordings"))?;
+    Ok(Claim {
+        _lease: lease(&root.join("capture.lock"))?,
+        root,
+    })
+}
+
+#[test]
+fn lease_releases_when_owner_exits() {
+    let tmp = tests::Temp::new();
+    let path = tmp.0.join("capture.lock");
+    let owner = lease(&path).unwrap();
+    assert!(lease(&path).is_err());
+    drop(owner);
+    assert!(lease(&path).is_ok());
+}
+
+pub(crate) fn capture_until(
     state: &Path,
     stop: &AtomicBool,
     mut profile: LiveProfile,
     mut publish: impl FnMut(&Snapshot),
+    claim: Claim,
 ) -> Result<()> {
-    crate::paths::current()?.prepare()?;
-    let root = root()?;
-    fs::create_dir_all(root.join("recordings"))?;
-    let lock = File::create(root.join("capture.lock"))?;
-    lock.try_lock().map_err(|_| "Another recorder is active")?;
+    let Claim { root, _lease } = claim;
     eprintln!("Automatic run recording ready");
     let mut active: Option<Session> = None;
     let mut closing: Option<(Session, Event)> = None;
     let mut previous = None;
+    let mut heartbeat = crate::bridge::runtime::Heartbeat::new(&root);
     let mut attempts = 0;
     let mut watcher = vault::Watcher::new(state);
     let mut last_seen = None;
@@ -307,6 +354,7 @@ pub fn capture_until(
     loop {
         let done = stop.load(Ordering::Relaxed);
         let mut sample = profile.sample_recording(state, true)?;
+
         let interval = menu_interval(sample.as_ref(), &mut attempts);
         if let Some(snapshot) = &sample {
             publish(snapshot);
@@ -359,6 +407,11 @@ pub fn capture_until(
             }
             watcher.observe(row);
         }
+        heartbeat.update(
+            sample.as_ref(),
+            active.is_some() && !status,
+            profile.wait_reason(),
+        );
         if let Some(a) = &mut active
             && let Some(mut ev) = Event::changed(a.start, &previous, sample)
         {

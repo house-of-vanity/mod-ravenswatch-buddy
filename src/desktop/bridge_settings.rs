@@ -102,6 +102,8 @@ impl Source {
 
 #[derive(Default)]
 pub(super) struct Editor {
+    pub runtime: Runtime,
+    pub checked: Option<std::time::Instant>,
     pub devices: bool,
     pub compatibility: Option<&'static str>,
     pub saved: Option<Preferences>,
@@ -156,4 +158,125 @@ fn remote_apply_matches_local_and_leaves_desktop_configuration_alone() {
         std::fs::read_to_string(dir.join("settings.json")).unwrap(),
         "desktop"
     );
+}
+
+#[cfg(windows)]
+pub(super) fn start() -> Result<()> {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    let logs = &crate::paths::current()?.logs;
+    std::fs::create_dir_all(logs)?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs.join("bridge.log"))?;
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(["play", "--launch"])
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct Runtime {
+    pub text: String,
+    pub active: bool,
+    #[cfg(windows)]
+    pub game: bool,
+    pub warning: Option<&'static str>,
+}
+
+const HEALTH: &str = r#"
+if [ -f "$dir/bridge-compatibility" ]; then
+    head -c 16 "$dir/bridge-compatibility"
+fi
+printf '\n'
+if [ -f .bridge-status ]; then
+    age=$(($(date +%s) - $(stat -c %Y .bridge-status || echo 0)))
+    if [ "$age" -ge 0 ] && [ "$age" -lt 10 ]; then head -c 512 .bridge-status; fi
+fi
+"#;
+
+impl Source {
+    pub(super) fn runtime(&self) -> Result<Runtime> {
+        use std::{fs, time::Duration};
+        let mut status = Runtime::default();
+        if let Some(host) = &self.host {
+            let cmd = format!("{CONFIG}\n{}\n{HEALTH}", include_str!("remote.sh"));
+            let bytes = Self::ssh(host, &cmd, 532)?;
+            let (marker, text) = std::str::from_utf8(&bytes)?
+                .split_once('\n')
+                .ok_or("Missing Bridge status")?;
+            status.warning = notice(marker.as_bytes());
+            status.text = text.chars().filter(|c| !c.is_control()).collect();
+        } else {
+            let paths = crate::paths::current()?;
+            status.warning =
+                notice(&fs::read(paths.config.join("bridge-compatibility")).unwrap_or_default());
+            let file = self.root.join(".bridge-status");
+            if let Ok(meta) = file.metadata()
+                && meta.len() <= 512
+                && meta
+                    .modified()?
+                    .elapsed()
+                    .is_ok_and(|age| age < Duration::from_secs(10))
+            {
+                status.text = fs::read_to_string(file).unwrap_or_default();
+            }
+            #[cfg(windows)]
+            if status.text.is_empty() {
+                use std::fs::TryLockError;
+                if let Ok(file) = fs::File::options()
+                    .read(true)
+                    .write(true)
+                    .open(paths.state.join("launch.lock"))
+                    && matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+                {
+                    status.text = "Waiting for Ravenswatch".into();
+                } else {
+                    status.game = crate::steam::windows_game(None)
+                        .ok()
+                        .and_then(|path| path.join("Ravenswatch.exe").canonicalize().ok())
+                        .is_some_and(|exe| crate::hud::windows::find_game(&exe).is_some());
+                }
+            }
+        }
+        status.active = !status.text.is_empty();
+        if !status.active {
+            status.text = "No active Bridge session".into();
+        }
+        Ok(status)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn remote_status_uses_device_clock_and_expires() {
+    let tmp = crate::library::tests::Temp::new();
+    let path = tmp.0.join(".bridge-status");
+    std::fs::write(&path, "Recording").unwrap();
+    let read = || {
+        std::process::Command::new("sh")
+            .current_dir(&tmp.0)
+            .args(["-c", HEALTH])
+            .output()
+            .unwrap()
+            .stdout
+    };
+    assert_eq!(read(), b"\nRecording");
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(read(), b"\n");
 }

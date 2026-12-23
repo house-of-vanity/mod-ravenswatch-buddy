@@ -13,6 +13,7 @@ mod native;
 mod play;
 #[cfg(any(feature = "desktop", windows, target_os = "linux", test))]
 pub(crate) mod preferences;
+pub(crate) mod runtime;
 #[cfg(windows)]
 mod windows;
 #[cfg(target_os = "linux")]
@@ -51,6 +52,13 @@ impl LiveProfile {
         Ok(self.enrich(Self::read(path)?, path))
     }
 
+    pub fn wait_reason(&self) -> &'static str {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(native) = &self.native {
+            return native.waiting;
+        }
+        "Waiting for game data"
+    }
     pub fn sample_recording(
         &mut self,
         path: &std::path::Path,
@@ -165,16 +173,23 @@ mod session {
         if !record {
             return display(&mut direct);
         }
+        let claim = crate::library::claim_capture()?;
         let latest = Latest::default();
         let failed = AtomicBool::new(false);
         std::thread::scope(|scope| {
             let writer = scope.spawn(|| {
-                crate::library::capture_until(state, stop, profile, |frame| latest.publish(frame))
-                    .map_err(|error| {
-                        eprintln!("Recording failed: {error}");
-                        failed.store(true, Ordering::Release);
-                        error.to_string()
-                    })
+                crate::library::capture_until(
+                    state,
+                    stop,
+                    profile,
+                    |frame| latest.publish(frame),
+                    claim,
+                )
+                .map_err(|error| {
+                    eprintln!("Recording failed: {error}");
+                    failed.store(true, Ordering::Release);
+                    error.to_string()
+                })
             });
             let shutdown = Shutdown(stop);
             let result = display(&mut || {

@@ -61,7 +61,7 @@ try {
     if ($result.ExitCode) { throw 'Bridge setup failed' }
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($play)
     if ($link.TargetPath -ne "$destination\BuddyViewer.exe" -or
-        $link.Arguments -ne ('play --launch --game "{0}"' -f $game)) { throw 'Wrong Bridge shortcut' }
+        $link.Arguments -ne 'play --launch') { throw 'Wrong Bridge shortcut' }
     if ([IO.File]::ReadAllText("$destination/game.txt") -ne $game) { throw 'Game folder not saved' }
     if (@(Get-ChildItem -Force $game).Count -ne 1) { throw 'Setup modified the game folder' }
 } finally {

@@ -1,6 +1,6 @@
-#[cfg(any(feature = "desktop", unix))]
+#[cfg(any(feature = "desktop", unix, windows, test))]
 use crate::Result;
-#[cfg(all(windows, feature = "desktop"))]
+#[cfg(windows)]
 use std::env;
 use std::path::PathBuf;
 #[cfg(unix)]
@@ -35,11 +35,7 @@ pub fn game_anchor() -> Result<PathBuf> {
     #[cfg(unix)]
     let game = game_dir(&mut Command::new("/bin/sh"))?;
     #[cfg(windows)]
-    let game = env::var_os("RW_BUDDY_GAME_DIR")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| installed_game(env::current_exe().ok()?.parent()?))
-        .ok_or("Set RW_BUDDY_GAME_DIR")?;
+    let game = windows_game(None)?;
     Ok(game.join("_Logs/Buddy/native"))
 }
 
@@ -98,4 +94,107 @@ mod tests {
         sh.env("RW_BUDDY_GAME_DIR", &game);
         assert_eq!(game_dir(&mut sh).unwrap(), game);
     }
+}
+
+#[cfg(any(windows, test))]
+fn steam_install(steam: &std::path::Path) -> Result<PathBuf> {
+    fn fields(line: &str) -> Option<(&str, &str)> {
+        let mut parts = line.split('"');
+        Some((parts.nth(1)?, parts.nth(1)?))
+    }
+    let mut roots = vec![steam.to_owned()];
+    for dir in ["steamapps", "config"] {
+        if let Ok(text) = std::fs::read_to_string(steam.join(dir).join("libraryfolders.vdf")) {
+            for (key, value) in text.lines().filter_map(fields) {
+                if key.eq_ignore_ascii_case("path") || key.parse::<usize>().is_ok() {
+                    let path = PathBuf::from(value.replace(r"\\", r"\"));
+                    if path.is_absolute() {
+                        roots.push(path);
+                    }
+                }
+            }
+        }
+    }
+    let mut games = std::collections::BTreeMap::new();
+    for root in roots {
+        let apps = root.join("steamapps");
+        let text =
+            std::fs::read_to_string(apps.join("appmanifest_2071280.acf")).unwrap_or_default();
+        let name = text
+            .lines()
+            .filter_map(fields)
+            .find(|(k, _)| k.eq_ignore_ascii_case("installdir"))
+            .map_or("Ravenswatch", |(_, v)| v);
+        if name.contains(['/', '\\', ':']) || matches!(name, "" | "." | "..") {
+            continue;
+        }
+        let game = apps.join("common").join(name);
+        if game.join("Ravenswatch.exe").is_file() {
+            games.insert(game.canonicalize()?, game);
+        }
+    }
+    match games.len() {
+        1 => Ok(games.into_values().next().unwrap()),
+        0 => Err(
+            "Ravenswatch not found. Connect the Steam drive or select its folder in Setup.".into(),
+        ),
+        _ => {
+            Err("Multiple Ravenswatch installations found. Select the game folder in Setup.".into())
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn windows_game(selected: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(game) = selected.or_else(|| {
+        env::var_os("RW_BUDDY_GAME_DIR")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+    }) {
+        if game.join("Ravenswatch.exe").is_file() {
+            return Ok(game);
+        }
+        return Err(format!("Missing Ravenswatch.exe in {}", game.display()).into());
+    }
+    if let Some(game) = env::current_exe()?.parent().and_then(installed_game) {
+        return Ok(game);
+    }
+    let steam = windows_registry::CURRENT_USER
+        .open(r"Software\Valve\Steam")
+        .and_then(|k| k.get_string("SteamPath"))
+        .ok()
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("ProgramFiles(x86)").map(|p| PathBuf::from(p).join("Steam")))
+        .ok_or("Steam installation not found")?;
+    steam_install(&steam)
+}
+
+#[test]
+fn moved_library_uses_manifest_and_rejects_multiple_copies() {
+    let tmp = crate::library::tests::Temp::new();
+    let lib = tmp.0.join("Игры 2");
+    let game = lib.join("steamapps/common/Custom Game");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::create_dir_all(tmp.0.join("config")).unwrap();
+    std::fs::write(game.join("Ravenswatch.exe"), []).unwrap();
+    std::fs::write(
+        lib.join("steamapps/appmanifest_2071280.acf"),
+        r#""installdir" "Custom Game""#,
+    )
+    .unwrap();
+    for key in ["path", "2"] {
+        std::fs::write(
+            tmp.0.join("config/libraryfolders.vdf"),
+            format!(
+                r#""{key}" "{}""#,
+                lib.display().to_string().replace(r"\", r"\\")
+            ),
+        )
+        .unwrap();
+        assert_eq!(steam_install(&tmp.0).unwrap(), game);
+    }
+    let other = tmp.0.join("steamapps/common/Ravenswatch");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("Ravenswatch.exe"), []).unwrap();
+    assert!(steam_install(&tmp.0).is_err());
 }

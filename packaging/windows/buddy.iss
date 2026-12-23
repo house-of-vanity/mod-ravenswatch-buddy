@@ -38,7 +38,7 @@ Source: "..\..\data\germania-one\OFL.txt"; DestDir: "{app}\licenses"; DestName: 
 [Icons]
 Name: "{group}\Ravenswatch Buddy"; Filename: "{app}\BuddyViewer.exe"; Components: viewer; Comment: "Browse recorded runs and saves"
 
-Name: "{group}\Ravenswatch with Buddy"; Filename: "{app}\BuddyViewer.exe"; Parameters: "play --launch --game ""{code:GameDir}"""; WorkingDir: "{app}"; Components: overlay
+Name: "{group}\Ravenswatch with Buddy"; Filename: "{app}\BuddyViewer.exe"; Parameters: "play --launch"; WorkingDir: "{app}"; Components: overlay
 
 [Run]
 Filename: "{app}\BuddyViewer.exe"; Description: "Open Desktop Buddy to browse recordings"; Components: viewer; Flags: nowait postinstall skipifsilent

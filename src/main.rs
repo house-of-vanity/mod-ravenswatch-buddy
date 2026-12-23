@@ -26,7 +26,7 @@ mod modifiers;
 mod party;
 mod paths;
 mod screens;
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "desktop", windows, test))]
 mod steam;
 mod telemetry;
 mod vault;
@@ -85,7 +85,7 @@ enum Command {
     #[cfg(windows)]
     Play {
         #[arg(long)]
-        game: PathBuf,
+        game: Option<PathBuf>,
         /// Ask Steam to start the game if it is not already open.
         #[arg(long)]
         launch: bool,
@@ -401,7 +401,9 @@ fn run() -> Result<()> {
             command,
         } => std::process::exit(bridge::play(game.as_deref(), command, headless)?),
         #[cfg(windows)]
-        Command::Play { game, launch } => hud::windows::independent(&game, launch)?,
+        Command::Play { game, launch } => {
+            hud::windows::independent(&steam::windows_game(game)?, launch)?
+        }
         Command::Paths => println!("{}", serde_json::to_string(paths::current()?)?),
         Command::Capture { state } => library::capture(&state)?,
         #[cfg(feature = "desktop")]

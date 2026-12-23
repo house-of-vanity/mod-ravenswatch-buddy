@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Desktop + In-game** — Settings shows recording, telemetry and overlay status locally or over SSH, including what Bridge is waiting for.
+
+- **Desktop + In-game** — Start recording from Windows Settings even if Ravenswatch is open. Duplicate launches no longer open competing recorders or empty overlays.
+
+- **Installer** — Windows finds moved games in secondary Steam libraries without reinstalling Buddy.
+
 - **CLI** — Replay diagnostics show time to confirmed menu contents and the last reason Bridge waited for data.
 - **In-game** — The overlay estimates permanent Attack speed bonuses from Virtuoso, Blademaster and the Ace of Spades set. Low Notes adds an estimate of note frequency. Temporary effects are excluded.
 - **Desktop + In-game** — The independent Bridge identifies completed melodies from the local hero’s melody icons. Run History and the CLI show the first observation of each melody. Advice uses confirmed effects without announcing pickups.
