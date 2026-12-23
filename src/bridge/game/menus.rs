@@ -157,11 +157,24 @@ fn refugee(g: &impl Image, m: u64) -> Option<Row> {
         return None;
     }
     let id = resource(g, entity)?;
-    if crate::history::scenario_name(&id).is_none() {
-        crate::history::corpse::Corpse::parse(&id)?;
+    if !id.starts_with("Refugee_Scenario_")
+        || id.len() > 100
+        || g.ptr(m + 0x148)? != selector
+        || g.ptr(selector + 0x80)? != scenario
+        || g.ptr(scenario + 8)? != entity
+        || g.ptr(selector + 0xf8)? != m
+    {
+        return None;
     }
     let mut r = Row::new();
-    r.insert("selection_context".into(), id.into());
+    let field = if crate::history::scenario_name(&id).is_some()
+        || crate::history::corpse::Corpse::parse(&id).is_some()
+    {
+        "selection_context"
+    } else {
+        "unrecognized_scenario"
+    };
+    r.insert(field.into(), id.into());
     Some(r)
 }
 
@@ -431,6 +444,10 @@ impl Menus {
             return;
         }
         if kind == Kind::Dialogue {
+            if sample.contains_key("unrecognized_scenario") {
+                row.extend(sample);
+                return;
+            }
             publish_menu(row);
         }
         row.extend(sample);

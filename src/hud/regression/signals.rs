@@ -31,6 +31,18 @@ pub(super) fn observe(row: &Row, seen: &mut BTreeSet<&'static str>) {
             seen.insert(key);
         }
     }
+    if text(row, "unrecognized_scenario").is_some() {
+        seen.insert("unrecognized_scenario");
+    }
+    if text(row, "selection_kind") == Some("refugee")
+        && let Some(id) = text(row, "selection_context")
+    {
+        if crate::history::corpse::Corpse::parse(id).is_some() {
+            seen.insert("corpse_offer");
+        } else if crate::history::scenario_name(id).is_some() {
+            seen.insert("camp_offer");
+        }
+    }
     if crate::coach::party(row) {
         seen.insert("party");
     } else if n("hero_count") == 1 {
