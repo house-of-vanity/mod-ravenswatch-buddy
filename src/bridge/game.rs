@@ -107,7 +107,11 @@ fn resource(game: &impl Image, entity: u64) -> Option<String> {
 }
 
 fn name(key: &str) -> Option<&'static str> {
-    Some(match key.strip_prefix("Hero_")?.split('_').next()? {
+    let id = key.strip_prefix("Hero_")?;
+    if id == "Snow_Queen" || id.starts_with("Snow_Queen_") {
+        return Some("The Snow Queen");
+    }
+    Some(match id.split('_').next()? {
         "Red" | "Scarlet" => "Scarlet",
         "Piper" | "PiedPiper" => "Pied Piper",
         "SnowQueen" | "IceQueen" => "The Snow Queen",

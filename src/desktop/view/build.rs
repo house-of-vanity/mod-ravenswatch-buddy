@@ -33,7 +33,10 @@ impl App {
             ui.horizontal(|ui| {
                 let label = if row.contains_key("peer_partial") && row.contains_key("epoch") {
                     "Chapter damage"
-                } else if saved.is_none() && text(row, "grant_history") == "resumed" {
+                } else if saved.is_none()
+                    && text(row, "grant_history") == "resumed"
+                    && text(row, "bridge_provider") != "native"
+                {
                     "Since resume"
                 } else {
                     "Damage"

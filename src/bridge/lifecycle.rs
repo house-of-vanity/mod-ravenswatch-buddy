@@ -65,17 +65,23 @@ pub(super) struct Phase {
     pub generation: u64,
     loading: bool,
     new_run: bool,
+    lobby: bool,
 }
 
 impl Phase {
+    pub fn in_lobby(&self) -> bool {
+        self.lobby
+    }
     fn apply(&mut self, signal: Signal) {
         match signal {
             Signal::Lobby => {
+                self.lobby = true;
                 self.playing = false;
                 self.loading = false;
                 self.new_run = true;
             }
             Signal::Load(chapter) => {
+                self.lobby = false;
                 self.exited = false;
                 self.opening = self.run == 0
                     || self.new_run
@@ -107,6 +113,39 @@ impl Phase {
             Signal::Seed(seed) if self.playing => self.seed = Some(seed),
             _ => {}
         }
+    }
+}
+
+// An exit also occurs after Save & Quit. Require uninterrupted solo death
+// with an advancing game clock and no possible feather revival before exit.
+#[derive(Default)]
+pub(super) struct Ending {
+    zero: Option<(u64, u64)>,
+    party: bool,
+}
+impl Ending {
+    pub fn observe(&mut self, row: &crate::coach::Row) {
+        self.party |= crate::coach::party(row);
+        let n = |key: &str| row.get(key).and_then(|v| v.as_u64());
+        let Some(now) = n("play_ms").filter(|_| {
+            !self.party
+                && n("hero_count") == Some(1)
+                && n("game_session_size") == Some(1)
+                && n("revives") == Some(0)
+                && n("victory_sequence") == Some(0)
+                && row.get("hp").and_then(|v| v.as_f64()) == Some(0.)
+        }) else {
+            self.zero = None;
+            return;
+        };
+        let since = self
+            .zero
+            .filter(|&(_, last)| now >= last && now - last <= 1000)
+            .map_or(now, |(start, _)| start);
+        self.zero = Some((since, now));
+    }
+    pub fn defeat(&self) -> bool {
+        self.zero.is_some_and(|(start, end)| end - start >= 3000)
     }
 }
 
@@ -254,8 +293,32 @@ fn exit_and_direct_transition_have_different_boundaries() {
     phase.apply(Signal::Enter);
     phase.apply(Signal::Exit);
     phase.apply(Signal::Leave);
-    assert!(phase.exited && !phase.playing);
+    assert!(phase.exited && !phase.playing && !phase.in_lobby());
+    phase.apply(Signal::Lobby);
+    assert!(phase.in_lobby());
     phase.apply(Signal::Load(Some(2)));
     assert_eq!(phase.run, 2);
     assert!(phase.opening && !phase.exited);
+}
+
+#[test]
+fn solo_exit_needs_sustained_zero_health_without_revives() {
+    use serde_json::json;
+    for (field, value, expected) in [
+        ("hp", 0, true),
+        ("revives", 1, false),
+        ("hp", 1, false),
+        ("victory_sequence", 1, false),
+        ("game_session_size", 2, false),
+    ] {
+        let mut ending = Ending::default();
+        for ms in (0..=3500).step_by(250) {
+            let mut row = json!({"hero_count":1,"game_session_size":1,"play_ms":ms,"hp":0,"revives":0,"victory_sequence":0});
+            if ms == 1500 {
+                row[field] = json!(value);
+            }
+            ending.observe(row.as_object().unwrap());
+        }
+        assert_eq!(ending.defeat(), expected, "{field}={value}");
+    }
 }

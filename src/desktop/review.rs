@@ -453,6 +453,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "transformed_hero"
                 | "hero_unresolved"
                 | "hero_binding_lost"
+                | "bridge_provider"
                 | "combat_run"
                 | "recording_parent"
                 | "recording_resume"

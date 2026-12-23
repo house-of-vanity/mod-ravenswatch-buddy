@@ -17,6 +17,7 @@ pub(super) struct Collector {
     generation: u64,
     attempts: u32,
     first: bool,
+    ending: super::lifecycle::Ending,
     resume: Option<crate::inventory::Checkpoint>,
     backup: bool,
 }
@@ -35,6 +36,7 @@ impl Collector {
             generation: 0,
             attempts: 0,
             first: true,
+            ending: Default::default(),
             resume: None,
             backup,
         })
@@ -53,6 +55,7 @@ impl Collector {
             self.reader = Reader::default();
             self.attempts = 0;
             self.first = true;
+            self.ending = Default::default();
             self.resume = None;
             if let Some(chapter) = phase.chapter {
                 eprintln!("Bridge: loading chapter {}", chapter + 1);
@@ -71,7 +74,13 @@ impl Collector {
         }
         if phase.exited {
             let mut row = crate::coach::Row::new();
-            row.insert("buddy_status".into(), "ready".into());
+            if self.ending.defeat() && !phase.in_lobby() {
+                row.insert("buddy_status".into(), "defeat".into());
+                row.insert("final_run".into(), phase.run.into());
+                row.insert("result_source".into(), "solo_exit".into());
+            } else {
+                row.insert("buddy_status".into(), "ready".into());
+            }
             row.insert("backup_enabled".into(), self.backup.into());
             return Ok(Snapshot::Fresh(row));
         }
@@ -119,6 +128,7 @@ impl Collector {
         {
             row.insert("backup_enabled".into(), true.into());
         }
+        self.ending.observe(&row);
         Ok(Snapshot::Fresh(row))
     }
 }

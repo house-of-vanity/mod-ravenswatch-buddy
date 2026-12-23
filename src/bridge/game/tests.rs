@@ -165,3 +165,69 @@ fn accept_only_owned_talents_and_preserve_tier_changes() {
     g.q(0x21078, LOCAL + 8);
     assert!(loadout::talents(&g, LOCAL, BODY).is_none());
 }
+
+#[test]
+fn all_hero_templates_match_the_catalog() {
+    let names: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(include_str!("../../../data/heroes.json")).unwrap();
+    let mut keys = std::collections::BTreeSet::new();
+    for hero in [
+        "Aladdin",
+        "Beowulf",
+        "Carmilla",
+        "Geppetto",
+        "Juliet",
+        "Kintaro",
+        "Melusine",
+        "Merlin",
+        "Piper",
+        "Red",
+        "Romeo",
+        "Snow_Queen",
+        "SunWukong",
+    ] {
+        keys.insert(name(&format!("Hero_{hero}_Update6")).unwrap());
+    }
+    assert_eq!(keys, names.values().map(String::as_str).collect());
+}
+
+#[test]
+fn scene_values_require_matching_chapter_type_and_stable_table() {
+    let mut g = Fixture::new();
+    g.q(0x20000, g.base() + scene::CLASS);
+    g.q(0x20098, 0x21000);
+    g.q(0x200a0, 0x22000);
+    g.q(0x200b0, 31);
+    g.q(0x25000, g.base() + 0xf128d0);
+    for (i, key, n) in [
+        (0, 0x181d17fd, 1.),
+        (1, 0x189e4b06, 1.25),
+        (2, 0x2bc7662e, 1.),
+    ] {
+        let entry = 0x23000 + i * 256;
+        g.q(0x22000 + i * 8, entry);
+        g.q(entry, key);
+        g.q(entry + 8, 0x25000);
+        g.q(entry + 0x40, 4);
+        g.f(entry + 0x48, n);
+    }
+    let scene = scene::Scene::find(&g, 0x20000).unwrap();
+    let mut row = crate::coach::Row::new();
+    assert!(scene.read(&g, &mut row));
+    assert_eq!(row["play_ms"], 1250);
+    assert_eq!(row["run_modifiers"], "DashLowCooldown");
+    row.insert("chapter".into(), 0.into());
+    assert!(!scene.read(&g, &mut row));
+    g.q(0x23040, 7);
+    assert!(!scene.read(&g, &mut crate::coach::Row::new()));
+    g.q(0x23040, 4);
+    g.q(0x200a0, 0x26000);
+    assert!(!scene.read(&g, &mut crate::coach::Row::new()));
+}
+#[test]
+fn native_damage_never_adds_prior_score_twice() {
+    let row = json!({"bridge_provider":"native","grant_history":"resumed","checkpoint_damage":{"total":100,"attack":100},"dealt_power":20,"dealt_attack":100,"damage":120});
+    let totals = crate::combat::damage_totals(row.as_object().unwrap());
+    assert_eq!(totals.combined, 120.);
+    assert!(totals.saved.is_none());
+}

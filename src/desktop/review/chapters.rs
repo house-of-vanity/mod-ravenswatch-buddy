@@ -94,7 +94,9 @@ impl Run {
             } else if let Some(traded) = &traded {
                 pickups::carry_card_trades(row, traded, &inventory);
             }
-            row.insert("saved_damage".into(), damage.clone());
+            if text(row, "bridge_provider") != "native" {
+                row.insert("saved_damage".into(), damage.clone());
+            }
             self.observe(frame);
         }
         if let Some(mark) = next.marks.last().filter(|m| m.kind == Kind::Result) {
