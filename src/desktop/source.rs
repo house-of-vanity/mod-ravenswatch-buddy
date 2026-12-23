@@ -370,7 +370,8 @@ impl Source {
         let mut names: Vec<_> = catalog.iter().collect();
         names.sort_unstable();
         let fingerprint = blake3::hash(&serde_json::to_vec(&names)?);
-        let mut cmd = format!("{base}cat asset_map.json");
+        let stock = r#"if test ! -f asset_map.json && test -f Ravenswatch.exe; then printf stock; exit; fi; "#;
+        let mut cmd = format!("{base}{{ {stock}cat asset_map.json; }}");
         if let Ok(saved) = fs::read_to_string(&marker)
             && let Some((hash, stamp)) = saved.split_once(' ')
             && hash.len() == 64
@@ -379,14 +380,18 @@ impl Source {
             && !shared.is_empty()
         {
             cmd = format!(
-                r#"{base}if test "$(sha256sum asset_map.json)" != "{hash}  asset_map.json"; then cat asset_map.json; fi"#
+                r#"{base}{{ {stock}if test "$(sha256sum asset_map.json)" != "{hash}  asset_map.json"; then cat asset_map.json; fi; }}"#
             );
         }
         let raw = Self::ssh(host, &cmd, MAX_SSH_METADATA_BYTES)?;
         if raw.is_empty() && !shared.is_empty() {
             return Ok(root);
         }
-        let map: BTreeMap<String, String> = serde_json::from_slice(&raw)?;
+        let map: BTreeMap<String, String> = if raw == b"stock" {
+            crate::hud::icons::stock_paths().into_iter().collect()
+        } else {
+            serde_json::from_slice(&raw)?
+        };
         let mut files = BTreeMap::new();
         for (encoded, original) in map {
             let original = original.replace('\\', "/");
