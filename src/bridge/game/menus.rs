@@ -1,4 +1,4 @@
-//! Solo menus in the verified game image. Never treat a possible drop pool as visible stock.
+//! Locally owned menus in the verified game image. Never treat a possible drop pool as visible stock.
 use super::{ENTITY, Image, Region, loadout::OBJECT, resource};
 use crate::coach::Row;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +19,16 @@ enum Kind {
 impl Kind {
     fn active(row: &Row) -> Option<Self> {
         let n = |k: &str| row.get(k).and_then(|v| v.as_u64());
+        // Only talents have a two-way link from the local hero to the menu.
+        if matches!(n("game_session_size"), Some(2..=4))
+            && n("hero_count") == n("game_session_size")
+            && (n("skill_menu"), n("item_menu"), n("shop")) == (Some(1), Some(0), Some(0))
+            && !row.contains_key("hero_binding_lost")
+            && !row.contains_key("transformed_hero")
+            && !row.contains_key("hero_unresolved")
+        {
+            return Some(Self::Talent);
+        }
         if n("hero_count") != Some(1)
             || n("game_session_size") != Some(1)
             || crate::coach::party(row)
@@ -237,6 +247,8 @@ fn talents(g: &impl Image, m: u64, hero: u64, row: &Row) -> Option<Row> {
     if g.ptr(hero + 0x1380)? != list
         || g.word(hero + 0x1388)? != count
         || g.ptr(hero + 0x1008)? != m
+        || g.ptr(m + 0x148)? != hero
+        || super::owner(g, hero)? != entity
     {
         return None;
     }
