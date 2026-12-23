@@ -52,6 +52,13 @@ impl LiveProfile {
         Ok(self.enrich(Self::read(path)?, path))
     }
 
+    pub fn wait_reason(&self) -> &'static str {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(native) = &self.native {
+            return native.waiting;
+        }
+        "Waiting for game data"
+    }
     pub fn sample_recording(
         &mut self,
         path: &std::path::Path,

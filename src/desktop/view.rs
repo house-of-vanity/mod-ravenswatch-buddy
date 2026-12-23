@@ -1347,17 +1347,27 @@ impl App {
         #[cfg(windows)]
         if self.src.local {
             let selected = self.setting == fields;
-            let response = ui.button(
-                title("Launch or connect to Ravenswatch", 17.).color(if selected {
+            let runtime = &self.editor.runtime;
+            let name = if runtime.active {
+                "Bridge running"
+            } else if runtime.game {
+                "Start Buddy Bridge"
+            } else {
+                "Launch Ravenswatch"
+            };
+            let response = ui.add_enabled(
+                !runtime.active,
+                eframe::egui::Button::new(title(name, 17.).color(if selected {
                     GOLD
                 } else {
                     DUST
-                }),
+                })),
             );
             if selected && moving {
                 response.scroll_to_me(None);
             }
-            if response.clicked() || (selected && input.accept) {
+            if !runtime.active && (response.clicked() || (selected && input.accept)) {
+                self.editor.checked = None;
                 match super::bridge_settings::start() {
                     Ok(()) => self.tell("Starting Buddy Bridge…"),
                     Err(e) => self.tell(e.to_string()),

@@ -354,7 +354,7 @@ pub(crate) fn capture_until(
     loop {
         let done = stop.load(Ordering::Relaxed);
         let mut sample = profile.sample_recording(state, true)?;
-        let waiting = awaiting_choices(sample.as_ref());
+
         let interval = menu_interval(sample.as_ref(), &mut attempts);
         if let Some(snapshot) = &sample {
             publish(snapshot);
@@ -407,7 +407,11 @@ pub(crate) fn capture_until(
             }
             watcher.observe(row);
         }
-        heartbeat.update(sample.as_ref(), active.is_some() && !status, waiting);
+        heartbeat.update(
+            sample.as_ref(),
+            active.is_some() && !status,
+            profile.wait_reason(),
+        );
         if let Some(a) = &mut active
             && let Some(mut ev) = Event::changed(a.start, &previous, sample)
         {

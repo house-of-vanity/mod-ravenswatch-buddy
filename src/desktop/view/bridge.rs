@@ -64,6 +64,10 @@ impl App {
                 });
             }
         });
+        let status = &self.editor.runtime;
+        if !status.text.is_empty() {
+            ui.label(small(&status.text).color(if status.active { PAPER } else { DUST }));
+        }
         if let Some(warning) = self.editor.compatibility {
             ui.colored_label(GOLD, warning);
         }

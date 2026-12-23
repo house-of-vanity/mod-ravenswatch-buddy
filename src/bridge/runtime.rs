@@ -38,7 +38,7 @@ impl Heartbeat {
         }
     }
 
-    pub fn update(&mut self, sample: Option<&Snapshot>, recording: bool, waiting: bool) {
+    pub fn update(&mut self, sample: Option<&Snapshot>, recording: bool, reason: &str) {
         let now = Instant::now();
         if matches!(sample, Some(Snapshot::Fresh(_) | Snapshot::Inactive)) {
             self.last = Some(now);
@@ -65,13 +65,20 @@ impl Heartbeat {
                         s.push_str(&format!(" · Ch. {}", n.saturating_add(1)));
                     }
                 }
-                if waiting {
-                    s.push_str(" · Waiting for choices");
+                if let Some(wait) = row.get("menu_wait").and_then(|v| v.as_str()) {
+                    s.push_str(match wait {
+                        "unverified" => " · Verifying choices",
+                        "retry" => " · Retrying menu",
+                        "confirming" => " · Confirming choices",
+                        _ => " · Looking for choices",
+                    });
+                } else if row.contains_key("selection_kind") {
+                    s.push_str(" · Menu detected");
                 }
                 s
             }
             Some(Snapshot::Inactive) => "No active run".into(),
-            Some(Snapshot::Missing) => "Waiting for game data".into(),
+            Some(Snapshot::Missing) => reason.into(),
             _ => "Telemetry unavailable".into(),
         };
         if let Some(last) = self.last
@@ -106,10 +113,12 @@ fn status_expires_on_exit_and_distinguishes_display_from_capture() {
     let mut pulse = Heartbeat::new(&tmp.0);
     let hud = Display;
     hud.report(false);
-    pulse.update(Some(&Snapshot::Fresh(Default::default())), true, true);
+    let mut row = crate::coach::Row::new();
+    row.insert("menu_wait".into(), "confirming".into());
+    pulse.update(Some(&Snapshot::Fresh(row)), true, "");
     let path = tmp.0.join(".bridge-status");
     let status = std::fs::read_to_string(&path).unwrap();
-    assert!(status.contains("Recording") && status.contains("Waiting for choices"));
+    assert!(status.contains("Recording") && status.contains("Confirming choices"));
     drop(pulse);
     assert!(!path.exists());
 }
