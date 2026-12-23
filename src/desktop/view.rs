@@ -1016,6 +1016,24 @@ fn setting_index(current: usize, last: usize, input: &Input) -> usize {
     }
 }
 
+// Keep device row indices stable when a running Bridge disables Launch.
+fn skip_running_launch(index: usize, launch: usize, direction: i32) -> usize {
+    if index != launch {
+        index
+    } else if direction < 0 {
+        launch.saturating_sub(1)
+    } else {
+        launch + 1
+    }
+}
+
+#[test]
+fn controller_skips_running_bridge_in_both_directions() {
+    assert_eq!(skip_running_launch(4, 4, 1), 5);
+    assert_eq!(skip_running_launch(4, 4, -1), 3);
+    assert_eq!(skip_running_launch(6, 4, -1), 6);
+}
+
 #[test]
 fn settings_cards_share_one_column_at_handheld_and_wide_sizes() {
     use eframe::egui;
@@ -1343,6 +1361,11 @@ impl App {
         } else if input.step == 0 {
             self.setting = setting_index(self.setting, last, input);
         }
+        let became_disabled =
+            rows > fields && self.editor.runtime.active && self.setting == fields && input.row == 0;
+        if rows > fields && self.editor.runtime.active {
+            self.setting = skip_running_launch(self.setting, fields, input.row);
+        }
         self.bridge_panel(ui, input, fields);
         #[cfg(windows)]
         if self.src.local {
@@ -1386,7 +1409,7 @@ impl App {
             if selected && (moving || input.back) {
                 button.scroll_to_me(None);
             }
-            if button.clicked() || (selected && input.accept) {
+            if button.clicked() || (selected && input.accept && !became_disabled) {
                 self.editor.devices = !self.editor.devices;
                 if self.editor.devices {
                     button.scroll_to_me(Some(Align::Min));
