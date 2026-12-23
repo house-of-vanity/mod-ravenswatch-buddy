@@ -144,3 +144,52 @@ pub(super) fn finish(rows: &mut Arc<[Row]>, result: &Row) {
         }
     }
 }
+
+// The final actor can disappear one sample before the result page.
+// Recover only the displayed hero, never lobby names or gameplay state.
+pub(super) fn ending_identity(last: &mut Frame, prev: &Frame, result: &Row) {
+    let local = &last.party[0];
+    let prior = &prev.party[0];
+    let Some(run) = num(local, "combat_run").filter(|n| *n > 0) else {
+        return;
+    };
+    if prev.gap
+        || last.ms.saturating_sub(prev.ms) > 1500
+        || num(result, "final_run") != Some(run)
+        || num(prior, "combat_run") != Some(run)
+        || text(local, "roster_status") != "uncertain"
+        || local.contains_key("lobby_allies")
+        || local.get("local_confirmed") != Some(&Value::Bool(true))
+        || num(local, "is_connected_to_session") != Some(1)
+        || hero(local) != hero(prior)
+        || num(local, "chapter").is_none()
+        || num(local, "game_session_size") != num(prior, "game_session_size")
+    {
+        return;
+    }
+    for i in 1..last.party.len() {
+        let Some(member) = last.member(i) else {
+            continue;
+        };
+        let (Some(slot), Some(epoch)) = (member.slot, member.epoch) else {
+            continue;
+        };
+        let j = prev.selected(Some(&member));
+        if j == 0
+            || last.selected(Some(&member)) != i
+            || num(result, "final_party_epoch") != Some(epoch)
+            || num(&last.party[0], "party_epoch") != Some(epoch)
+            || last.party[0].contains_key(&format!("party_{i}_pick"))
+            || !last.party[i].contains_key("peer_partial")
+            || (1..=3)
+                .filter(|n| num(result, &format!("final_party_{n}_slot")) == Some(slot))
+                .count()
+                != 1
+        {
+            continue;
+        }
+        if let Some(name) = crate::party::matched_pick(prior, j) {
+            Arc::make_mut(&mut last.party)[i].insert("hero_name".into(), name.into());
+        }
+    }
+}

@@ -790,7 +790,11 @@ impl Progress {
                 // Stop at the last gameplay sample, before the loading screen.
                 run.trim_tail_gap();
                 if matches!(status, "victory" | "defeat") && row.contains_key("final_run") {
-                    let players = &mut run.frames.last_mut().unwrap().party;
+                    let (last_frame, previous) = run.frames.split_last_mut().unwrap();
+                    if let Some(prev) = previous.last() {
+                        party::ending_identity(last_frame, prev, &row);
+                    }
+                    let players = &mut last_frame.party;
                     party::finish(players, &row);
                     let last = &mut Arc::make_mut(players)[0];
                     // A late hit invalidates the engine total, not the verified chapter baseline.
