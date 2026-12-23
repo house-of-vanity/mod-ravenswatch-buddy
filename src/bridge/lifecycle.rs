@@ -116,6 +116,52 @@ impl Phase {
     }
 }
 
+// Starting a recording consumes the single-use continuation marker.
+// Give a loading controller a bounded chance to supply its inventory.
+#[derive(Default)]
+pub(super) struct Opening(u8);
+impl Opening {
+    pub fn wait(&mut self, row: &crate::coach::Row) -> bool {
+        if self.0 >= 4
+            || row.get("play_ms") != Some(&0.into())
+            || row.get("game_session_size") != Some(&1.into())
+            || row.get("hero_count") != Some(&1.into())
+            || crate::coach::party(row)
+        {
+            return false;
+        }
+        if [
+            "hero_name",
+            "item_stacks",
+            "talent_tiers",
+            "damage",
+            "rerolls",
+        ]
+        .iter()
+        .all(|k| row.contains_key(*k))
+        {
+            return false;
+        }
+        self.0 += 1;
+        true
+    }
+}
+#[test]
+fn incomplete_resume_waits_only_before_game_time_advances() {
+    let mut opening = Opening::default();
+    let mut row = serde_json::json!({"hero_count":1,"game_session_size":1,"play_ms":0});
+    assert!(opening.wait(row.as_object().unwrap()));
+    row["game_session_size"] = 2.into();
+    assert!(!opening.wait(row.as_object().unwrap()));
+    row["game_session_size"] = 1.into();
+    for _ in 0..3 {
+        assert!(opening.wait(row.as_object().unwrap()));
+    }
+    assert!(!opening.wait(row.as_object().unwrap()));
+    row["play_ms"] = 1.into();
+    assert!(!Opening::default().wait(row.as_object().unwrap()));
+}
+
 // An exit also occurs after Save & Quit. Require uninterrupted solo death
 // with an advancing game clock and no possible feather revival before exit.
 #[derive(Default)]
