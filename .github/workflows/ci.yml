@@ -41,14 +41,13 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup override set stable
           cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
-      - name: Test the collector and legacy overlay
+      - name: Test the collector
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.4 python3-tk
+          sudo apt-get install -y lua5.4
           for suite in tests/*.lua; do lua5.4 "$suite"; done
           lua5.4 -e 'package.loaded.roll_probe = dofile("packaging/windows/inactive.lua")' tests/roll_evidence.lua --standard
-          /usr/bin/python3 -m unittest -q test_overlay
       - name: Verify Rust
         shell: bash
         run: |

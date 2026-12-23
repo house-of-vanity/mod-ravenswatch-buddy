@@ -76,3 +76,24 @@ PATH="$tmp/bin:$PATH" REMOTE_STATE="$tmp" RW_BUDDY_HOME="$tmp/client" \
 [[ ! -e "$tmp/refetched" ]]
 cmp "$tmp/index" "$tmp/index2"
 echo 'Remote recording and artwork lookup passed'
+
+# A Deck display failure must not stop recording or change the game's exit status.
+export RW_BUDDY_HOME="$tmp/headless"
+export RW_BUDDY_DISPLAY=:23456
+python3 - <<'PY'
+import json, os, time
+with open('tests/piper.json') as f:
+    data = json.load(f)['data']
+with open(os.environ['TEST_STATE'], 'w') as f:
+    print('s\toverlay.rows\t' + json.dumps([data]), file=f)
+    print('s\toverlay.meta\t' + json.dumps(dict(heartbeat=int(time.time()))), file=f)
+PY
+code=0
+./launch.sh bash -ec 'sleep 2; exit 23' || code=$?
+[[ $code -eq 23 ]]
+grep -q 'HUD unavailable, continuing recording' "$RW_BUDDY_HOME/logs/launch.log"
+files=("$RW_BUDDY_HOME"/library/recordings/*.jsonl.zst)
+[[ ${#files[@]} -eq 1 && -s "${files[0]}" ]]
+./ravenswatch-buddy replay "${files[0]}" --instant > "$tmp/headless-replay"
+grep -q '"offer_count":2' "$tmp/headless-replay"
+echo 'Headless capture and game exit status passed'

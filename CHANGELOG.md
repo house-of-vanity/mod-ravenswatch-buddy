@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Desktop + In-game** — Buddy Bridge feeds the overlay and recorder from one live snapshot. Recording continues if the HUD cannot open. On SteamOS the play wrapper waits for the recording to finish when the game closes.
+
 ## [0.3.0] - 2026-12-23
 
 Private co-op comes to Buddy. Open the map to see how much damage your teammates dealt this chapter, then review the fight from your recording in Run History. We tested a SteamOS host with a Windows teammate. Windows co-op still needs a live test with the release installer.

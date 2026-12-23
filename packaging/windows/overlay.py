@@ -164,7 +164,7 @@ def launch(game):
                 os.startfile("steam://rungameid/2071280")
             else:
                 subprocess.Popen([game / "Ravenswatch.exe"], cwd=game)
-        result = subprocess.run([binary, "overlay", "--game", game, "--record"],
+        result = subprocess.run([binary, "bridge", "--game", game],
                                 stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
         if result.returncode:
             raise ValueError(f"Buddy could not run the overlay. Check the game folder, active RSMM "
