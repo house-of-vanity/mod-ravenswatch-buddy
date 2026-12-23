@@ -37,7 +37,7 @@
 
 ### Fixed
 
-- **CLI** — Count menus separately after continuing into another chapter, even when Bridge reuses the same menu numbers.
+- **CLI** — Count menus separately after continuing into another chapter. Replay audits report solo inventory picks separately from explicit choice events.
 
 - **Desktop + In-game** — Keep the Adventure victory breakdown when the clock freezes after the final hit. Run History also recognizes earlier solo recordings that captured the Avalon boss falling but ended with a menu marker.
 

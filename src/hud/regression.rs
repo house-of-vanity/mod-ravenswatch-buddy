@@ -1,4 +1,5 @@
 mod files;
+mod native;
 mod signals;
 use super::Panel;
 use crate::{
@@ -24,6 +25,9 @@ struct Report {
     menus: Vec<MenuRead>,
     star_spends: usize,
     selections: usize,
+    inventory_picks: usize,
+    inventory_compared: usize,
+    inventory_followed: usize,
     compared: usize,
     picked_suggestion: usize,
     absent_at_confirmation: usize,
@@ -270,6 +274,25 @@ impl Replay {
             since_resume,
             verified_total,
         });
+    }
+
+    fn observe_inventory_pick(&mut self, row: &Row) {
+        let Some(prev) = &self.previous else { return };
+        let Some(menu) = number(prev, "selection_serial").and_then(|id| self.menus.get_mut(&id))
+        else {
+            return;
+        };
+        if menu.finished || menu.gap || menu.waiting {
+            return;
+        }
+        if let Some(name) = native::pick(prev, row) {
+            menu.finished = true;
+            self.report.inventory_picks += 1;
+            if !menu.advice.is_empty() {
+                self.report.inventory_compared += 1;
+                self.report.inventory_followed += usize::from(menu.advice.contains(&name));
+            }
+        }
     }
 
     fn observe_choices(&mut self, row: &Row) {
@@ -603,6 +626,7 @@ fn audit(input: impl BufRead) -> Result<Report> {
             }
         }
         player.reconcile(&mut row);
+        replay.observe_inventory_pick(&row);
         replay.observe_choices(&row);
         replay.check(&row, event.elapsed_ms);
         replay.previous = Some(row);
@@ -724,6 +748,46 @@ mod tests {
         json!({"selection_kind":"item_or_reward","selection_serial":4,
           "selection_screen":"SelectionMenu","item_menu":1,
           "stock_sources":"owner_resource","stock_probe":item,"rerolls":stars})
+    }
+
+    #[test]
+    fn native_picks_require_one_prompt_matching_inventory_change() {
+        let mut open = chest(5, "Dash_Apply_Vulnerable");
+        open.as_object_mut().unwrap().extend(json!({"hero_name":"Melusine","bridge_provider":"native",
+            "hero_count":1,"game_session_size":1,"combat_run":1,"chapter":2,"paused":1,"play_ms":531638,
+            "inventory_status":"reconciled","item_stacks":{"Copy_Card":4},"stock_probe_status":"sampled"}).as_object().unwrap().clone());
+        let mut close = open.clone();
+        let data = close.as_object_mut().unwrap();
+        for key in [
+            "selection_screen",
+            "selection_kind",
+            "selection_serial",
+            "stock_probe",
+            "stock_sources",
+        ] {
+            data.remove(key);
+        }
+        close["paused"] = json!(0);
+        close["item_menu"] = json!(0);
+        close["play_ms"] = json!(531838);
+        close["item_stacks"]["Dash_Apply_Vulnerable"] = json!(1);
+        let report = check(&[open.clone(), close.clone(), close.clone()]);
+        assert_eq!((report.inventory_picks, report.selections), (1, 0));
+        for (k, v) in [
+            ("chapter", json!(1)),
+            ("play_ms", json!(532639)),
+            ("game_session_size", json!(2)),
+            ("item_stacks", json!({"Copy_Card":4})),
+            (
+                "item_stacks",
+                json!({"Copy_Card":5,"Dash_Apply_Vulnerable":1}),
+            ),
+        ] {
+            let mut bad = close.clone();
+            bad[k] = v;
+            assert_eq!(check(&[open.clone(), bad]).inventory_picks, 0, "{k}");
+        }
+        assert_eq!(check(&[open, Value::Null, close]).inventory_picks, 0);
     }
 
     #[test]
