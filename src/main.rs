@@ -5,6 +5,7 @@
 
 mod advisor;
 mod audit;
+mod bridge;
 mod choices;
 mod coach;
 mod combat;
@@ -28,6 +29,7 @@ mod screens;
 mod steam;
 mod telemetry;
 mod vault;
+use bridge::LiveProfile;
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -38,7 +40,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use steam::state_path;
-use telemetry::{Snapshot, inspect};
+use telemetry::Snapshot;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -75,8 +77,22 @@ enum Command {
     #[cfg(feature = "desktop")]
     /// Browse recorded runs and saved chapters.
     Desktop(DesktopArgs),
-    /// Render a passive HUD over the game.
     #[cfg(any(target_os = "linux", windows))]
+    /// Run Buddy Bridge until the game exits. The viewer can open and close independently.
+    Bridge {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(long)]
+        font: Option<PathBuf>,
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        gamescope: bool,
+        #[cfg(windows)]
+        #[arg(long)]
+        game: PathBuf,
+    },
+    #[cfg(any(target_os = "linux", windows))]
+    /// Render a passive HUD over the game.
     Overlay {
         #[arg(long)]
         state: Option<PathBuf>,
@@ -209,80 +225,6 @@ struct Event {
     version: u8,
     elapsed_ms: u64,
     snapshot: Snapshot,
-}
-
-#[derive(Default)]
-struct LiveProfile {
-    game_build: std::cell::OnceCell<Option<&'static str>>,
-    player: heroes::Player,
-    ranks: Option<inventory::Ranks>,
-    checkpoint: std::cell::OnceCell<Option<inventory::Checkpoint>>,
-    invalid_recording_poll: bool,
-}
-
-impl LiveProfile {
-    fn read(path: &std::path::Path) -> Result<Snapshot> {
-        Ok(inspect(
-            path,
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)?
-                .as_secs_f64(),
-        )?)
-    }
-
-    fn sample(&mut self, path: &std::path::Path) -> Result<Snapshot> {
-        Ok(self.enrich(Self::read(path)?, path))
-    }
-
-    fn sample_recording(
-        &mut self,
-        path: &std::path::Path,
-        tolerate_io_errors: bool,
-    ) -> Result<Option<Snapshot>> {
-        let snapshot = match Self::read(path) {
-            Ok(snapshot) => snapshot,
-            Err(_) if tolerate_io_errors => Snapshot::Invalid,
-            Err(error) => return Err(error),
-        };
-        let invalid = matches!(snapshot, Snapshot::Invalid);
-        let was_invalid = std::mem::replace(&mut self.invalid_recording_poll, invalid);
-        if invalid && !was_invalid {
-            // A poll can catch RSMM in the middle of writing the state file.
-            return Ok(None);
-        }
-        Ok(Some(self.enrich(snapshot, path)))
-    }
-
-    fn enrich(&mut self, mut snapshot: Snapshot, path: &std::path::Path) -> Snapshot {
-        if let Snapshot::Fresh(row) = &mut snapshot {
-            if let Some(build) = self.game_build.get_or_init(|| telemetry::game_build(path)) {
-                row.insert("game_build".into(), (*build).into());
-            }
-            heroes::annotate(row);
-            heroes::attach_rank(
-                row,
-                self.ranks
-                    .get_or_insert_with(|| inventory::local_ranks(path)),
-            );
-            self.player.observe(row);
-            if row.get("grant_history").and_then(|v| v.as_str()) == Some("resumed") {
-                if let Some(checkpoint) = self
-                    .checkpoint
-                    .get_or_init(|| inventory::Checkpoint::local(path))
-                {
-                    checkpoint.attach(row);
-                }
-            } else {
-                self.checkpoint.take();
-            }
-            self.player.reconcile(row);
-        } else {
-            self.player.gap(&snapshot);
-            self.ranks = None;
-            self.checkpoint.take();
-        }
-        snapshot
-    }
 }
 
 fn record(path: PathBuf, output: PathBuf, seconds: Option<u64>) -> Result<()> {
@@ -430,13 +372,26 @@ fn run() -> Result<()> {
         #[cfg(feature = "desktop")]
         Command::Desktop(args) => desktop::open(args.source, args.check)?,
         #[cfg(target_os = "linux")]
+        Command::Bridge {
+            state,
+            font,
+            gamescope,
+        } => {
+            hud::run(&state_path(state)?, font.as_deref(), gamescope, true)?;
+        }
+        #[cfg(windows)]
+        Command::Bridge { state, font, game } => {
+            let state = state.unwrap_or_else(|| game.join("mods/RavenswatchOverlay/.rsmm_state"));
+            hud::windows::run(&game, &state, font.as_deref(), true)?;
+        }
+        #[cfg(target_os = "linux")]
         Command::Overlay {
             state,
             font,
             gamescope,
         } => {
             paths::current()?.prepare()?;
-            hud::run(&state_path(state)?, font.as_deref(), gamescope)?;
+            hud::run(&state_path(state)?, font.as_deref(), gamescope, false)?;
         }
         #[cfg(windows)]
         Command::Overlay {

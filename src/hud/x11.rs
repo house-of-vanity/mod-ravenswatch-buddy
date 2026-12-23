@@ -1,7 +1,11 @@
 use super::Renderer;
-use crate::{LiveProfile, Result, telemetry::Snapshot};
+use crate::{Result, bridge, telemetry::Snapshot};
 use std::{
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -17,14 +21,28 @@ use x11rb::{
 
 use super::placement::Drag;
 
-pub fn run(path: &Path, font: Option<&Path>, gamescope: bool) -> Result<()> {
-    let mut profile = LiveProfile::default();
-    // Gamescope may switch modes after the last gameplay sample.
-    let mut results = super::damage::EndScreen::default();
-    loop {
-        // Refresh the X11 screen dimensions and saved position on a mode change.
-        run_display(path, font, gamescope, &mut profile, &mut results)?;
+pub fn run(path: &Path, font: Option<&Path>, gamescope: bool, record: bool) -> Result<()> {
+    let stop = Arc::new(AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+        signal_hook::flag::register(signal, stop.clone())?;
     }
+    bridge::session(path, record, &stop, |read| {
+        // Keep results and the writer across Gamescope surface changes.
+        let mut results = super::damage::EndScreen::default();
+        while !stop.load(Ordering::Acquire) {
+            if let Err(error) = run_display(path, font, gamescope, read, &mut results, &stop) {
+                if !record {
+                    return Err(error);
+                }
+                eprintln!("HUD unavailable, continuing recording: {error}");
+                while !stop.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    })
 }
 
 // Gamescope positions external overlays in physical output pixels, even when
@@ -60,8 +78,9 @@ fn run_display(
     path: &Path,
     font: Option<&Path>,
     gamescope: bool,
-    profile: &mut LiveProfile,
+    read: &mut dyn FnMut() -> Snapshot,
     results: &mut super::damage::EndScreen,
+    stop: &AtomicBool,
 ) -> Result<()> {
     let (conn, index) = x11rb::connect(None)?;
     let screen = &conn.setup().roots[index];
@@ -181,6 +200,9 @@ fn run_display(
     let mut shots = super::shots::Watcher::start((width_px, height_px));
     let mut next = Instant::now();
     loop {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
         if let Some(watcher) = &mut shots {
             watcher.poll((pos.0 + i32::from((w - rect.width) / 2), pos.1));
         }
@@ -269,7 +291,7 @@ fn run_display(
             continue;
         }
         next = Instant::now() + Duration::from_millis(200);
-        let snapshot = profile.sample(path).unwrap_or(Snapshot::Invalid);
+        let snapshot = read();
         let status = std::mem::discriminant(&snapshot);
         if last_status != Some(status) {
             eprintln!(

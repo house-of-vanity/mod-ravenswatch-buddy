@@ -256,10 +256,14 @@ pub fn capture(state: &Path) -> Result<()> {
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
-    capture_until(state, &stop)
+    capture_until(state, &stop, |_| {})
 }
 
-pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
+pub fn capture_until(
+    state: &Path,
+    stop: &AtomicBool,
+    mut publish: impl FnMut(&Snapshot),
+) -> Result<()> {
     crate::paths::current()?.prepare()?;
     let root = root()?;
     fs::create_dir_all(root.join("recordings"))?;
@@ -284,6 +288,9 @@ pub fn capture_until(state: &Path, stop: &AtomicBool) -> Result<()> {
     loop {
         let done = stop.load(Ordering::Relaxed);
         let mut sample = profile.sample_recording(state, true)?;
+        if let Some(snapshot) = &sample {
+            publish(snapshot);
+        }
         let mut fresh = match &mut sample {
             Some(Snapshot::Fresh(r)) => Some(r),
             _ => None,
