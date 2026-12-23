@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **CLI** — Separate recovered partial inventories from live inventory errors, pinpoint the first missing or conflicting item counters and exclude unavailable recommendations from pick comparisons.
+
 - **CLI** — Keep tracked damage when an older recording loses its game counter during a transformation. Report the missing signal separately from conflicting totals.
 
 - **CLI** — Count menus separately after continuing into another chapter. Replay audits report solo inventory picks separately from explicit choice events.

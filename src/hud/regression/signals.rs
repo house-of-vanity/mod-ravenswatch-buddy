@@ -79,3 +79,55 @@ pub(super) fn observe(row: &Row, seen: &mut BTreeSet<&'static str>) {
         });
     }
 }
+
+pub(super) fn recovered_partial(row: &Row) -> bool {
+    use super::{Value, items};
+    // Reconstructed timelines contain only witnessed stacks, never a full loadout.
+    text(row, "inventory_status") == Some("partial")
+        && !row.contains_key("grant_totals")
+        && !row.contains_key("active_items")
+        && !row.contains_key("bridge_provider")
+        && text(row, "recovered_event").is_some_and(|s| !s.is_empty())
+        && text(row, "recovered_kind").is_some()
+        && row
+            .get("item_stacks")
+            .and_then(Value::as_object)
+            .is_some_and(|m| {
+                !m.is_empty()
+                    && m.iter().all(|(id, n)| {
+                        items::catalog_item(id).is_some()
+                            && n.as_u64()
+                                .is_some_and(|v| (1..=u32::MAX as u64).contains(&v))
+                    })
+            })
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct InventoryGap {
+    elapsed_ms: u64,
+    chapter: Option<u64>,
+    grants: Option<u64>,
+    registrations: Option<u64>,
+    flagged: Option<u64>,
+    transformed: bool,
+}
+impl InventoryGap {
+    pub(super) fn new(row: &Row, elapsed_ms: u64) -> Self {
+        let grants = text(row, "grant_totals").and_then(|raw| {
+            raw.split('|')
+                .filter(|_| !raw.is_empty())
+                .try_fold(0u64, |sum, p| {
+                    sum.checked_add(p.split_once('=')?.1.parse().ok()?)
+                })
+        });
+        Self {
+            elapsed_ms,
+            chapter: number(row, "chapter"),
+            grants,
+            registrations: number(row, "item_registrations"),
+            flagged: number(row, "item_registrations_flagged"),
+            transformed: row.contains_key("transformed_hero")
+                || row.get("wukong_form").is_some_and(|v| v == true),
+        }
+    }
+}

@@ -32,6 +32,8 @@ struct Report {
     picked_suggestion: usize,
     absent_at_confirmation: usize,
     unchanged_after_spend: usize,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    first_inventory_gap: BTreeMap<String, signals::InventoryGap>,
     inventory_frames: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     inventory_probe_frames: BTreeMap<&'static str, usize>,
@@ -191,19 +193,21 @@ impl Menu {
         if !complete {
             return;
         }
-        report.compared += 1;
-        if self
-            .selected
-            .is_some_and(|pick| self.advice.contains(&pick))
-        {
-            report.picked_suggestion += 1;
-        }
-        if self
+        // Preserve stale-card warnings but exclude impossible picks from agreement rates.
+        let absent = self
             .advice
             .iter()
-            .any(|name| !self.proposals.contains(name))
-        {
+            .any(|name| !self.proposals.contains(name));
+        if absent {
             report.absent_at_confirmation += 1;
+        } else {
+            report.compared += 1;
+            if self
+                .selected
+                .is_some_and(|pick| self.advice.contains(&pick))
+            {
+                report.picked_suggestion += 1;
+            }
         }
         for name in &self.advice {
             if !self.proposals.contains(name) {
@@ -420,24 +424,7 @@ impl Replay {
                 .or_default() += 1;
         }
         if let Some(status) = text(row, "inventory_status") {
-            // Reconstructed timelines contain only witnessed stacks, never a full loadout.
-            let recovered = status == "partial"
-                && !row.contains_key("grant_totals")
-                && !row.contains_key("active_items")
-                && !row.contains_key("bridge_provider")
-                && text(row, "recovered_event").is_some_and(|s| !s.is_empty())
-                && text(row, "recovered_kind").is_some()
-                && row
-                    .get("item_stacks")
-                    .and_then(Value::as_object)
-                    .is_some_and(|m| {
-                        !m.is_empty()
-                            && m.iter().all(|(id, n)| {
-                                items::catalog_item(id).is_some()
-                                    && n.as_u64()
-                                        .is_some_and(|v| (1..=u32::MAX as u64).contains(&v))
-                            })
-                    });
+            let recovered = signals::recovered_partial(row);
             let status = if recovered {
                 "recovered_partial"
             } else if status == "registration_mismatch" && self.legacy_chapter_reload(row) {
@@ -450,6 +437,15 @@ impl Replay {
                 .inventory_frames
                 .entry(status.to_owned())
                 .or_default() += 1;
+            if matches!(
+                status,
+                "owner_unavailable" | "registration_mismatch" | "invalid"
+            ) && !report.first_inventory_gap.contains_key(status)
+            {
+                report
+                    .first_inventory_gap
+                    .insert(status.into(), signals::InventoryGap::new(row, elapsed));
+            }
             if status == "owner_unavailable" {
                 report
                     .warnings
@@ -918,6 +914,7 @@ mod tests {
         assert_eq!((repeated.unchanged_after_spend, repeated.compared), (1, 1));
         assert!(repeated.warnings.is_empty());
         let stale = roll("Damage_Power");
+        assert_eq!(stale.compared, 0);
         assert_eq!((stale.absent_at_confirmation, stale.warnings.len()), (1, 1));
     }
 
