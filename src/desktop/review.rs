@@ -711,6 +711,7 @@ impl Progress {
     fn ingest(&mut self, ev: Event, base: &impl Fn(u64) -> Run) {
         self.end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
+            self.recovery.interactions = Default::default();
             self.player.gap(&ev.snapshot);
             if matches!(ev.snapshot, Snapshot::Inactive) {
                 self.roll = Default::default();

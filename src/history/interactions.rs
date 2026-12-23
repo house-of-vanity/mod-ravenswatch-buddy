@@ -4,6 +4,7 @@ use crate::{coach::Row, items};
 #[derive(Default)]
 pub(crate) struct Interactions {
     shop: Option<Stock>,
+    camp: Option<Row>,
 }
 struct Stock {
     serial: u64,
@@ -70,8 +71,15 @@ impl Interactions {
         }
         if row.get("shop") != Some(&1.into()) {
             self.shop = None;
+            if row.get("selection_kind").is_some_and(|v| v == "refugee") {
+                self.camp = Some(row.clone());
+            } else if row.get("paused") == Some(&0.into()) || row.contains_key("selection_screen") {
+                let before = self.camp.take()?;
+                return camp_effect(&before, row);
+            }
             return None;
         }
+        self.camp = None;
         // The intermediate frame often has the new balance but no verified stock.
         if !row.contains_key("shop_slots") {
             return None;
@@ -110,4 +118,91 @@ fn one_sale_needs_correlated_stock_and_balance() {
         assert_eq!(before.purchase(&invalid), None);
     }
     assert_eq!(after.purchase(&before), None);
+}
+
+// A conversation alone is not evidence that a player took a deal.
+fn camp_effect(before: &Row, after: &Row) -> Option<String> {
+    if before.get("chapter")? != after.get("chapter")?
+        || before.get("hero_name")? != after.get("hero_name")?
+        || after.contains_key("selection_screen")
+        || after
+            .get("play_ms")?
+            .as_u64()?
+            .checked_sub(before.get("play_ms")?.as_u64()?)?
+            > 500
+    {
+        return None;
+    }
+    let id = before.get("selection_context")?.as_str()?;
+    let name = super::scenario_name(id)?;
+    let delta = |k: &str| Some(after.get(k)?.as_f64()? - before.get(k)?.as_f64()?);
+    let mut effects = vec![];
+    for (field, unit, scale) in [
+        ("shards", "shards", 1.),
+        ("armor", "armor", 1.),
+        ("attack_power", "% damage", 100.),
+        ("rerolls", "Stars of Fate", 1.),
+        ("revives", "feathers", 1.),
+    ] {
+        if let Some(value) = delta(field).map(|d| (d * scale).round())
+            && value != 0.
+        {
+            let space = if unit.starts_with('%') { "" } else { " " };
+            let label = match (unit, value.abs() == 1.) {
+                ("Stars of Fate", true) => "Star of Fate",
+                ("feathers", true) => "feather",
+                _ => unit,
+            };
+            effects.push(format!("{value:+.0}{space}{label}"));
+        }
+    }
+    if before
+        .get("inventory_status")
+        .is_some_and(|v| v == "reconciled")
+        && after.get("inventory_status") == before.get("inventory_status")
+        && let (Some(a), Some(b)) = (
+            before.get("item_stacks").and_then(|v| v.as_object()),
+            after.get("item_stacks").and_then(|v| v.as_object()),
+        )
+    {
+        for key in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
+            let change = b
+                .get(key)
+                .map_or(Some(0), |v| v.as_i64())?
+                .checked_sub(a.get(key).map_or(Some(0), |v| v.as_i64())?)?;
+            if change != 0 && items::catalog_item(key).is_some() {
+                effects.push(format!("{change:+} {}", items::name(key)));
+            }
+        }
+    }
+    (!effects.is_empty() && effects.len() <= 4).then(|| format!("{name} · {}", effects.join(" · ")))
+}
+
+#[test]
+fn camp_history_requires_a_local_change_on_close() {
+    let mut observations = Interactions::default();
+    let mut row = serde_json::json!({"hero_name":"Pied Piper","game_session_size":1,"hero_count":1,"bridge_provider":"native","chapter":2,"paused":1,"selection_kind":"refugee","selection_context":"Refugee_Scenario_Man_4","play_ms":714310,"shards":1524,"armor":108});
+    assert_eq!(observations.observe(row.as_object().unwrap()), None);
+    row.as_object_mut().unwrap().remove("selection_kind");
+    assert_eq!(observations.observe(row.as_object().unwrap()), None);
+    row["paused"] = 0.into();
+    row["play_ms"] = 714427.into();
+    row["shards"] = 1724.into();
+    row["armor"] = 98.into();
+    assert_eq!(
+        observations.observe(row.as_object().unwrap()).as_deref(),
+        Some("King’s Man · +200 shards · -10 armor")
+    );
+    assert_eq!(observations.observe(row.as_object().unwrap()), None);
+    let before = row.clone();
+    assert_eq!(
+        camp_effect(before.as_object().unwrap(), row.as_object().unwrap()),
+        None
+    );
+    row["play_ms"] = 720000.into();
+    row["shards"] = 2000.into();
+    assert_eq!(
+        camp_effect(before.as_object().unwrap(), row.as_object().unwrap()),
+        None
+    );
 }
