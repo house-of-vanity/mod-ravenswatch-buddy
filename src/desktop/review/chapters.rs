@@ -185,6 +185,12 @@ mod tests {
         last["play_ms"] = json!(1000);
         last["damage"] = json!(100 * (chapter + 1));
         last["choice_1_event"] = json!("gameplay:BOSS_DEFEATED");
+        opening["combat_run"] = json!(1);
+        opening["is_in_boss_fighting"] = json!(0);
+        row["combat_run"] = json!(1);
+        row["is_in_boss_fighting"] = json!(1);
+        last["combat_run"] = json!(1);
+        last["is_in_boss_fighting"] = json!(0);
         let lines = [
             (0, opening),
             (100, row),
@@ -216,6 +222,7 @@ mod tests {
             let run = &runs[0];
             assert_eq!(run.id, first);
             assert_eq!(run.parts.len(), 3);
+            assert_eq!(run.marks.iter().filter(|m| m.kind == Kind::Boss).count(), 3);
             assert!(
                 run.marks
                     .iter()

@@ -132,6 +132,7 @@ pub enum Kind {
     Gap,
     Result,
     Level,
+    Boss,
 }
 #[derive(Clone)]
 pub struct Mark {
@@ -386,6 +387,9 @@ impl Run {
         {
             party::build_changes(previous, &frame, &mut changes);
         }
+        if let Some(duration) = num(r, "review_boss_ms") {
+            changes.push((Kind::Boss, format!("Boss fight · {}", clock(duration))));
+        }
         if self.new_offers(&frame) {
             changes.push((Kind::Choice, format!("Choice · {}", frame.offers)));
         }
@@ -414,6 +418,19 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
             .map(|s| items::name(s))
             .collect::<Vec<_>>()
             .join(" / ")
+    } else if text(&row, "selection_kind") == "refugee"
+        && text(&row, "selection_screen") == "SelectionMenu"
+        && !crate::coach::party(&row)
+        && row.get("selection_blocked") != Some(&Value::Bool(true))
+        && !row.contains_key("hero_binding_lost")
+        && let Some(offer) = crate::history::corpse::Corpse::parse(text(&row, "selection_context"))
+    {
+        let risk = if offer.health_cost {
+            "HP loss"
+        } else {
+            "Vulnerable"
+        };
+        format!("Corpse · {} or {risk}", offer.reward)
     } else {
         String::new()
     };
@@ -755,6 +772,7 @@ struct Progress {
     legacy: legacy::Session,
     roll: crate::choices::RecordedRoll,
     timer: timing::Clock,
+    fight: timing::BossSpan,
     recovery: recovery::Build,
     last_boss: Option<(u64, Option<u64>)>,
     finale: combat::RecordedFinish,
@@ -766,6 +784,7 @@ impl Progress {
     fn ingest(&mut self, ev: Event, base: &impl Fn(u64) -> Run) {
         self.end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
+            self.fight = Default::default();
             self.finale.gap();
             self.recovery.interactions = Default::default();
             self.player.gap(&ev.snapshot);
@@ -879,6 +898,7 @@ impl Progress {
             self.runs.push(run);
         }
         let run = self.current.get_or_insert_with(|| {
+            self.fight = Default::default();
             self.recovery = Default::default();
             self.finale = Default::default();
             base(self.end)
@@ -899,7 +919,12 @@ impl Progress {
                 row = checked;
             }
         }
-        run.observe(snapshot(row, self.end - run.offset, &mut self.recovery));
+        let duration = self.fight.observe(&row);
+        let mut frame = snapshot(row, self.end - run.offset, &mut self.recovery);
+        if let Some(duration) = duration {
+            Arc::make_mut(&mut frame.party)[0].insert("review_boss_ms".into(), duration.into());
+        }
+        run.observe(frame);
     }
     // Finalization remaps timestamps and can infer legacy identity. Keep
     // the live accumulator in wall-clock time until the next sample.
@@ -2190,6 +2215,59 @@ mod tests {
     }
 
     #[test]
+    fn corpse_offer_is_distinct_from_a_confirmed_outcome() {
+        let open = json!({"hero_name":"Melusine","bridge_provider":"native","hero_count":1,"game_session_size":1,
+            "selection_screen":"SelectionMenu","selection_kind":"refugee","selection_serial":2,
+            "selection_context":"Refugee_Scenario_Corpse_Reward_Rand_PowerUp_Vulnerable","paused":1,"play_ms":100});
+        let run = timed(&[
+            (0, open.clone()),
+            (500, open),
+            (1000, json!({"paused":0,"play_ms":200})),
+        ]);
+        assert_eq!(
+            run.marks
+                .iter()
+                .filter(|m| m.label.contains("Corpse"))
+                .count(),
+            1
+        );
+        assert!(run.frames[0].offers.contains("Consumable or Vulnerable"));
+        assert!(!run.marks.iter().any(|m| m.kind == Kind::Item));
+    }
+
+    #[test]
+    fn boss_timing_needs_both_edges_and_a_continuous_chapter() {
+        let sample = |ms, fighting| json!({"combat_run":2,"bridge_provider":"native","play_ms":ms,"is_in_boss_fighting":fighting});
+        let run = timed(&[
+            (0, sample(0, 0)),
+            (100, sample(100, 1)),
+            (15200, sample(15200, 1)),
+            (15400, sample(15400, 0)),
+            (15500, sample(15500, 0)),
+        ]);
+        assert_eq!(
+            run.marks
+                .iter()
+                .filter(|m| m.label == "Boss fight · 00:15")
+                .count(),
+            1
+        );
+        for gap in [
+            json!({}),
+            sample(50, 1),
+            json!({"combat_run":2,"chapter":1,"is_in_boss_fighting":1,"play_ms":500}),
+        ] {
+            let run = timed(&[
+                (0, sample(0, 0)),
+                (100, sample(100, 1)),
+                (200, gap),
+                (15400, sample(15400, 0)),
+            ]);
+            assert!(!run.marks.iter().any(|m| m.label.starts_with("Boss fight")));
+        }
+    }
+
+    #[test]
     fn independent_clock_excludes_safe_zone_menus_and_map_loading() {
         let run = timed(&[
             (0, json!({"bridge_provider":"native","play_ms":0})),
@@ -2215,7 +2293,7 @@ mod tests {
                 json!({"bridge_provider":"native","play_ms":3500,"chapter":1}),
             ),
         ]);
-        assert_eq!((run.end(), run.timing), (12001, Timing::Game));
+        assert_eq!((run.end(), run.timing), (12000, Timing::Game));
     }
 
     #[test]

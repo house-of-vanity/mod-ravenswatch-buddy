@@ -519,9 +519,15 @@ fn native_camp_requires_a_live_dialogue_and_known_scenario() {
         0x25000,
         b"Refugee_Scenario_Corpse_Reward_Rand_Unknown_Lose_Health.entity.ot\0",
     );
-    for _ in 0..2 {
-        assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
-    }
+    assert!(!observe(&g, 1, 1).contains_key("unrecognized_scenario"));
+    let unknown = observe(&g, 1, 1);
+    assert!(
+        !unknown.contains_key("selection_screen") && !unknown.contains_key("selection_context")
+    );
+    assert_eq!(
+        unknown["unrecognized_scenario"],
+        "Refugee_Scenario_Corpse_Reward_Rand_Unknown_Lose_Health"
+    );
     g.put(
         0x25000,
         b"Refugee_Scenario_Corpse_Reward_Rand_Armor_Vulnerable.entity.ot\0",

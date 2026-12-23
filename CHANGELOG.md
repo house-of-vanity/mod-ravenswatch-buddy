@@ -39,6 +39,10 @@
 
 ### Fixed
 
+- **Desktop + In-game** — Name camp residents, explain trade costs and account for health, Stars and shards. Record supported crit and Vitality exchanges and distinguish corpse offers from confirmed outcomes.
+- **Desktop** — Time complete boss fights on the game clock and prevent pauses from accumulating timing drift.
+- **CLI** — Distinguish camp and corpse offers in audits. Bridge records unknown scenario IDs for later identification without guessing rewards.
+
 - **Desktop** — Keep confirmed ally icons when the roster clears on the last frame. Identify duo revivals and downs when the local hero stays standing. Show ally stack increases and talent upgrades when both snapshots contain reliable builds.
 
 - **In-game** — Reduce repeated reads of health, progression and item data. Discard samples when the character, Stars or score source changes during collection.

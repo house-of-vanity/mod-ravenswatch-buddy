@@ -204,7 +204,8 @@ fn ambiguous_tier_deltas_are_not_individual_purchases() {
 
 // A conversation alone is not evidence that a player took a deal.
 fn camp_effect(before: &Row, after: &Row) -> Option<String> {
-    if before.get("chapter")? != after.get("chapter")?
+    if before.get("combat_run") != after.get("combat_run")
+        || before.get("chapter")? != after.get("chapter")?
         || before.get("hero_name")? != after.get("hero_name")?
         || after.contains_key("selection_screen")
         || after
@@ -239,6 +240,50 @@ fn camp_effect(before: &Row, after: &Row) -> Option<String> {
                 _ => unit,
             };
             effects.push(format!("{value:+.0}{space}{label}"));
+        }
+    }
+    // Crit and Vitality are fractions. Restrict changes to known contracts
+    // so temporary buffs expiring after a conversation cannot look like trades.
+    let points = |field| delta(field).map(|d| (d * 100.).round() as i32);
+    let vitality = points("vitality");
+    let crit = points("crit_chance");
+    match name {
+        "Victor"
+            if matches!(
+                (vitality, crit),
+                (Some(-10), Some(10)) | (Some(-30), Some(20))
+            ) =>
+        {
+            effects.push(format!("{} Vitality", vitality?));
+            effects.push(format!("+{}% crit chance", crit?));
+        }
+        "Afiong" => {
+            if let Some(n @ (2 | 10)) = crit {
+                effects.push(format!("+{n}% crit chance"));
+            }
+            if let Some(n @ (6 | 15)) = points("crit_damage") {
+                effects.push(format!("+{n}% crit damage"));
+            }
+        }
+        "Elaine" if !effects.is_empty() && delta("max_hp") == Some(0.) => {
+            let cost = before
+                .get("max_hp")
+                .and_then(|v| v.as_f64())
+                .unwrap_or_default()
+                * 0.25;
+            if cost > 0. && delta("hp").is_some_and(|d| (d + cost).abs() <= 1.) {
+                effects.push(format!("-{cost:.0} HP"));
+            }
+        }
+        _ => {
+            if let Some(n) = vitality
+                && matches!(
+                    (name, n),
+                    ("Fedelma", 15) | ("Matchstick", 5) | ("Lise", 1 | 5) | ("Wayland", 20)
+                )
+            {
+                effects.push(format!("+{n} Vitality"));
+            }
         }
     }
     if before
@@ -318,4 +363,20 @@ fn camp_history_requires_a_local_change_on_close() {
         camp_effect(before.as_object().unwrap(), row.as_object().unwrap()),
         None
     );
+}
+
+#[test]
+fn melusine_victor_trade_needs_both_sides_of_the_exchange() {
+    let before = serde_json::json!({"chapter":0,"hero_name":"Melusine","play_ms":2151985,
+        "selection_context":"Refugee_Scenario_Man_3","vitality":0.30000001,"crit_chance":0.04});
+    let mut after = serde_json::json!({"chapter":0,"hero_name":"Melusine","play_ms":2152018,
+        "vitality":-0.00000001,"crit_chance":0.24});
+    let event =
+        |v: &serde_json::Value| camp_effect(before.as_object().unwrap(), v.as_object().unwrap());
+    assert_eq!(
+        event(&after).as_deref(),
+        Some("Victor · -30 Vitality · +20% crit chance")
+    );
+    after["crit_chance"] = 0.04.into();
+    assert_eq!(event(&after), None);
 }
