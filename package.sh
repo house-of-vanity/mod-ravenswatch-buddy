@@ -96,6 +96,9 @@ with tarfile.open(f'target/{sys.argv[2]}', 'w:gz') as archive:
         if path.is_file() and path.suffix in {'.desktop', '.py', '.sh', '.jpg'}:
             archive.add(path, arcname=str(path.relative_to(linux)), filter=public)
 PY
+    payload="$archive"
+    archive="ravenswatch-buddy-$version-linux-x86_64.desktop"
+    python3 packaging/steamos.py "target/$payload" "target/$archive"
 else
     echo "Usage: $0 [--macos|--windows]" >&2
     exit 2

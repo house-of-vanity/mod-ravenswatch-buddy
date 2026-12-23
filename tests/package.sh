@@ -56,7 +56,9 @@ PY
         ;;
     Linux)
         archive="ravenswatch-buddy-$version-linux-x86_64.tar.gz"
-        (cd target && sha256sum -c "$archive.sha256")
+        entry="ravenswatch-buddy-$version-linux-x86_64.desktop"
+        (cd target && sha256sum -c "$entry.sha256")
+        python3 -B tests/steamos.py "target/$entry"
         tar -xzf "target/$archive" -C "$tmp/install"
         bin="$tmp/install/ravenswatch-buddy"
         notices="$tmp/install/licenses"
