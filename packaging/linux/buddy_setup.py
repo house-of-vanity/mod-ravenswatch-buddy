@@ -23,7 +23,6 @@ APP = Path.home() / "Applications/ravenswatch-buddy"
 ENTRY = DATA / "applications/ravenswatch-buddy.desktop"
 STATE = APP / ".buddy-install.json"
 PENDING = APP / ".steam-requested"
-MOD_FILES = ("launch.sh", "RavenswatchOverlay.zip", "rsmm_setup.py")
 FILES = (
     "ravenswatch-buddy", "viewer.sh", "steam.sh",
     "install.sh", "uninstall.sh", "buddy_setup.py", "steam_art.py",
@@ -68,24 +67,17 @@ def desktop():
             "Terminal=false\nCategories=Game;\n").encode()
 
 
-def install_files(managed, independent):
-    if not managed and (APP / "ravenswatch-buddy").exists():
-        if not all((APP / name).is_file() for name in ("RavenswatchOverlay.zip", "launch.sh")):
-            raise ValueError(f"Unrecognized installation at {APP}. Move it aside before setup.")
-    elif not managed and any((APP / name).exists() for name in FILES + MOD_FILES):
+def install_files(managed):
+    if not managed and any((APP / name).exists() for name in FILES):
         raise ValueError(f"Setup would overwrite files in {APP}. Move them aside before setup.")
-    files = FILES if independent else FILES + MOD_FILES
-    for name in files:
+    for name in FILES:
         if not (SOURCE / name).is_file():
             raise ValueError(f"Missing package file {name}. Extract the whole Linux archive.")
-    for name in files:
+    for name in FILES:
         if (APP / name).parent.is_symlink():
             raise ValueError(f"Unexpected linked installation directory for {name}.")
         executable = name.endswith(".sh") or name == "ravenswatch-buddy"
         write(APP / name, (SOURCE / name).read_bytes(), 0o755 if executable else 0o644)
-    if independent and managed:
-        for name in MOD_FILES:
-            (APP / name).unlink(missing_ok=True)
 
 
 def remove_files(state):
@@ -96,7 +88,7 @@ def remove_files(state):
         ENTRY.unlink()
     if state.get("cli") and CLI.is_symlink() and CLI.readlink() == APP / "ravenswatch-buddy":
         CLI.unlink()
-    for name in FILES + MOD_FILES:
+    for name in FILES:
         path = APP / name
         if not path.parent.is_symlink():
             path.unlink(missing_ok=True)
@@ -107,16 +99,13 @@ def remove_files(state):
             folder.rmdir()
 
 
-def game_options(native, independent=False):
-    if independent:
-        return f'"{APP}/ravenswatch-buddy" play -- %command%'
-    prefix = "RSMM_ALLOW_RAW_NATIVE=1 " if native else ""
-    return f'{prefix}"{APP}/launch.sh" %command%'
+def game_options():
+    return f'"{APP}/ravenswatch-buddy" play -- %command%'
 
 
 def show_options(line):
     message = ("In Steam open Ravenswatch > Properties > Launch Options.\n"
-               "Replace the old Buddy command and RSMM native access flag. "
+               "Replace the old Buddy command. "
                "Keep unrelated options.\n\n" + line)
     if shutil.which("qdbus6"):
         dialog("--yes-label", "Copy launch options", "--no-label", "Done", "--yesno", message)
@@ -139,16 +128,6 @@ def choose(args):
         args.steam = args.artwork = False
     if not args.steam:
         args.artwork = False
-    if args.overlay:
-        choice = dialog("--menu", "Choose how Buddy records. The independent preview needs a "
-                        "supported, unmodified game. Disable any existing loader first. "
-                        "Enhanced RSMM access applies to EVERY loaded mod.",
-                        "independent", "Independent preview · no RSMM, limited advice",
-                        "basic", "RSMM · stats, recording and starting talents",
-                        "native", "RSMM enhanced · randomized talent and chest recommendations")
-        args.independent = choice == "independent"
-        args.overlay = not args.independent
-        args.native = choice == "native"
 
 
 def setup(args, gui):
@@ -165,20 +144,13 @@ def setup(args, gui):
         if not state:
             raise ValueError("No installer-managed Buddy installation found.")
         if gui:
-            dialog("--warningyesno", "Remove Buddy and its installed mod? Recordings, saves, "
-                   "settings and the shared RSMM loader stay in place.\n\n"
+            dialog("--warningyesno", "Remove Buddy? Recordings, saves, "
+                   "settings stay in place.\n\n"
                    "Also remove Buddy from Ravenswatch launch options before playing again.")
-        if state.get("profile") and not state.get("independent"):
-            import rsmm_setup
-            cli, game = rsmm_setup.discover(SOURCE, DATA)
-            profile = Path(state["profile"])
-            if not profile.is_dir() or str(game) != state["game"]:
-                raise ValueError("Game or RSMM profile moved. Check the installation before removal.")
-            rsmm_setup.apply(SOURCE, cli, game, profile, state["mod_files"], remove=True)
         remove_files(state)
         msg = "Removed Buddy. Recordings, backups and settings are preserved."
         if state.get("profile") or state.get("independent"):
-            msg += "\nRemove Buddy's wrapper and native access flag from Ravenswatch launch options."
+            msg += "\nRemove Buddy from Ravenswatch launch options."
         if state.get("steam"):
             msg += "\nIn Steam, right-click Buddy and select Manage > Remove non-Steam game."
         print(msg)
@@ -188,23 +160,10 @@ def setup(args, gui):
 
     if gui:
         choose(args)
-    if not (args.overlay or args.independent or args.desktop):
+    if not (args.overlay or args.desktop):
         raise ValueError("Select the desktop application or the overlay.")
     if args.desktop and ENTRY.exists() and ENTRY.read_bytes() != desktop():
         raise ValueError(f"Existing shortcut differs. Check {ENTRY} before continuing.")
-    if args.overlay:
-        if not (SOURCE / "rsmm_setup.py").is_file():
-            raise ValueError("Run setup from the full Linux archive to install the RSMM overlay.")
-        import rsmm_setup
-        cli, game = rsmm_setup.discover(SOURCE, DATA)
-        profile = select(rsmm_setup.profiles(DATA), "Select the active RSMM profile. "
-                         "For terminal setup set RSMM_MODS_DIR.", gui)
-        if state.get("profile") and (state["profile"] != str(profile) or state["game"] != str(game)):
-            raise ValueError("Buddy is already installed in a different game or profile.")
-        if gui:
-            dialog("--yes-label", "Apply mods", "--yesno",
-                   f"Apply enabled mods from {profile} to {game}?\n"
-                   "RSMM will install its loader if missing. Close RSMM before continuing.")
     if args.steam:
         configs = steam_art.accounts()
         if args.account:
@@ -212,13 +171,12 @@ def setup(args, gui):
         config = select(configs, "Choose the signed-in Steam account. Start Steam first. "
                         "For terminal setup use --account ID.", gui)
 
-    independent = args.independent or (state.get("independent") and not args.overlay)
-    install_files(state.get("installed"), independent)
+    if state.get("profile") and not state.get("independent"):
+        raise ValueError("Remove the old mod installation with its original installer first.")
+    install_files(state.get("installed"))
     state["installed"] = True
-    if args.independent:
+    if args.overlay:
         state["independent"] = True
-        for key in ("profile", "game", "mod_files"):
-            state.pop(key, None)
     save(state)
     notes = []
     if args.desktop:
@@ -235,12 +193,6 @@ def setup(args, gui):
         save(state)
         notes.append(f"Desktop application installed in {APP}.")
     if args.overlay:
-        files = rsmm_setup.apply(SOURCE, cli, game, profile, state.get("mod_files", []))
-        state.pop("independent", None)
-        state.update(profile=str(profile), game=str(game), mod_files=files)
-        save(state)
-        notes.append("Overlay installed. Complete setup in Steam launch options.")
-    if args.independent:
         notes.append("Independent Bridge installed. Use a supported game without a mod loader. "
                      "Replace the old Buddy launch options in Steam. Existing mods are unchanged.")
     if args.steam:
@@ -254,12 +206,12 @@ def setup(args, gui):
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             notes.append(f"Steam integration needs attention. {error}")
     print("\n".join(notes))
-    if args.overlay or args.independent:
-        line = game_options(args.native, args.independent)
+    if args.overlay:
+        line = game_options()
         print(line)
     if gui:
         dialog("--msgbox", "\n\n".join(notes))
-        if args.overlay or args.independent:
+        if args.overlay:
             show_options(line)
 
 
@@ -269,18 +221,14 @@ def main():
     parser.add_argument("--steam", action="store_true", help="add the viewer to Steam")
     parser.add_argument("--account", help="Steam userdata folder number")
     parser.add_argument("--artwork", action="store_true", help="include Steam artwork")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--overlay", action="store_true", help="apply the overlay through RSMM")
-    mode.add_argument("--independent", action="store_true",
-                      help="install the independent Bridge preview and print Steam launch options")
-    parser.add_argument("--native", action="store_true",
-                        help="include native access for ALL mods in the suggested Steam command")
+    parser.add_argument("--overlay", "--independent", action="store_true",
+                        help="install Buddy Bridge and print Steam launch options")
     parser.add_argument("--uninstall", action="store_true")
     parser.add_argument("--yes", action="store_true", help="uninstall without graphical confirmation")
     parser.add_argument("--sync-artwork", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.steam and not args.desktop or args.artwork and not args.steam or args.native and not args.overlay:
-        parser.error("--steam requires --desktop, --artwork requires --steam, --native requires --overlay")
+    if args.steam and not args.desktop or args.artwork and not args.steam:
+        parser.error("--steam requires --desktop, --artwork requires --steam")
     gui = len(sys.argv) == 1 or (args.uninstall and not args.yes)
     if gui and not shutil.which("kdialog"):
         parser.error("Use KDE Desktop Mode or run install.sh --help for terminal options.")

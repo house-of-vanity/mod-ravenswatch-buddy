@@ -253,9 +253,25 @@ pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Resu
     run_with(game, state, font, record, None, false)
 }
 
-pub(crate) fn independent(game: &Path) -> Result<()> {
+pub(crate) fn independent(game: &Path, launch: bool) -> Result<()> {
     let preferences = bridge::preferences::Preferences::launch();
     let source = bridge::LiveProfile::independent(game, preferences)?;
+    if launch && find_game(&game.join("Ravenswatch.exe").canonicalize()?).is_none() {
+        use windows_sys::{Win32::UI::Shell::ShellExecuteW, core::w};
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                w!("open"),
+                w!("steam://rungameid/2071280"),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if result as isize <= 32 {
+            return Err("Cannot launch Ravenswatch. Check the Steam installation.".into());
+        }
+    }
     run_with(
         game,
         &game.join("_Logs/Buddy/native"),

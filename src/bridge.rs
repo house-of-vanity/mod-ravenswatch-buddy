@@ -16,17 +16,13 @@ mod windows;
 #[cfg(target_os = "linux")]
 pub(crate) use play::play;
 
-use crate::{
-    Result, Snapshot, heroes, inventory,
-    telemetry::{self, inspect},
-};
-use std::time::SystemTime;
+use crate::{Result, Snapshot, heroes, inventory, telemetry::inspect};
 
 #[derive(Default)]
 pub(crate) struct LiveProfile {
     #[cfg(any(windows, target_os = "linux"))]
     native: Option<Box<native::Collector>>,
-    game_build: std::cell::OnceCell<Option<&'static str>>,
+
     player: heroes::Player,
     ranks: Option<inventory::Ranks>,
     checkpoint: std::cell::OnceCell<Option<inventory::Checkpoint>>,
@@ -46,12 +42,7 @@ impl LiveProfile {
     }
 
     fn read(path: &std::path::Path) -> Result<Snapshot> {
-        Ok(inspect(
-            path,
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)?
-                .as_secs_f64(),
-        )?)
+        Ok(inspect(path)?)
     }
 
     pub fn sample(&mut self, path: &std::path::Path) -> Result<Snapshot> {
@@ -76,7 +67,7 @@ impl LiveProfile {
         let invalid = matches!(snapshot, Snapshot::Invalid);
         let was_invalid = std::mem::replace(&mut self.invalid_recording_poll, invalid);
         if invalid && !was_invalid {
-            // A poll can catch RSMM in the middle of writing the state file.
+            // A poll can catch a partial fixture write.
             return Ok(None);
         }
         Ok(Some(self.enrich(snapshot, path)))
@@ -84,9 +75,6 @@ impl LiveProfile {
 
     fn enrich(&mut self, mut snapshot: Snapshot, path: &std::path::Path) -> Snapshot {
         if let Snapshot::Fresh(row) = &mut snapshot {
-            if let Some(build) = self.game_build.get_or_init(|| telemetry::game_build(path)) {
-                row.insert("game_build".into(), (*build).into());
-            }
             heroes::annotate(row);
             heroes::attach_rank(
                 row,

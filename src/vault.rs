@@ -565,7 +565,7 @@ mod tests {
     }
 
     fn fixture(root: &Path) -> (PathBuf, PathBuf) {
-        let state = root.join("game/mods/Buddy/.rsmm_state");
+        let state = root.join("game/_Logs/Buddy/native");
         let path = root.join("game/_Save/Profile_1.ob");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::create_dir_all(state.parent().unwrap()).unwrap();

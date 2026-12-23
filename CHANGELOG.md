@@ -4,28 +4,25 @@
 
 ### Added
 
-- **In-game** — The overlay estimates permanent Attack speed bonuses from Virtuoso, Blademaster and the Ace of Spades set. Low Notes switches the estimate to note frequency. Temporary effects are excluded.
-
+- **In-game** — The overlay estimates permanent Attack speed bonuses from Virtuoso, Blademaster and the Ace of Spades set. Low Notes adds an estimate of note frequency. Temporary effects are excluded.
 - **Desktop + In-game** — The independent Bridge identifies completed melodies from the local hero’s melody icons. Run History and the CLI show the first observation of each melody. Advice uses confirmed effects without announcing pickups.
 - **Desktop** — Bridge settings group overlay and screenshot options separately from recordings and backups. Focus a row for a larger illustration sized to its description, including a preview rendered by the in-game overlay, or open Manage devices for connection settings.
 - **Desktop + In-game** — Configure the independent overlay, optional solo backups, retention and Linux screenshot copies with a controller or mouse. Apply changes to one device locally or over SSH. Restart Ravenswatch for changes to take effect.
 - **In-game** — The independent preview checks solo talent cards, magical object rolls, Sandman’s six visible slots and recognized refugee dialogues. It waits for matching samples before giving advice and clears old picks when the cards change.
-- **Installer** — Choose the independent Bridge preview in SteamOS setup or use `--independent` to install without running RSMM. Replace the old Steam launch options with the command shown. Disable any existing mod loader separately.
-- **CLI** — Try `play` from a source build to record and display the HUD without RSMM on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental.
-- **Desktop + In-game** — The independent Bridge reads your hero, talents, item stacks, modifiers, stats and damage from the running game. Local and SSH viewers can load icons from an unmodified game installation. Full co-op data and victory detection still use the existing integration.
+- **Installer** — SteamOS and Windows setup now launch the standalone Bridge directly. Uninstall the earlier integration with its original tools before updating. Replace the old Steam launch options with the command shown. Disable any existing mod loader separately.
+- **CLI** — Try `play` from a source build to record and display the HUD on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental.
+- **Desktop + In-game** — The independent Bridge reads your hero, talents, item stacks, modifiers, stats and damage from the running game. Local and SSH viewers can load icons from an unmodified game installation. Full co-op data and victory detection are still incomplete.
 
 ### Changed
 
+- **CLI** — Live recording uses `play`. File-based diagnostics now require an explicit JSON snapshot. Existing JSONL recordings remain readable.
 - **In-game** — Center suggestion names and explanations even when there’s no artwork, including wrapped text and refugee choices.
-
 - **Desktop + In-game** — Buddy Bridge feeds the overlay and recorder from one live snapshot. Recording continues if the HUD cannot open. On SteamOS the play wrapper waits for the recording to finish when the game closes.
 
 ### Fixed
 
 - **In-game** — Bridge reminds you to check the Hourglass near Sandman during the first 12 seconds of later timed chapters when reward status is unknown.
-
 - **In-game** — Sandman recommends an unsold item even at zero shards when Bridge confirms a free Dreamcatcher purchase. Regular discounted prices return when the free purchase is spent.
-
 - **Desktop** — Click a Bridge setting to preview it without changing its value. Use the arrows, keyboard or controller to make changes.
 - **In-game** — Check pending choices more frequently during menu transitions. Sandman can still recommend affordable purchases when Dreamcatcher makes the final price uncertain.
 - **In-game** — The independent overlay now uses Steam’s display in Game Mode even when the game opens on a separate display. A connected Bridge shows its ready message at hero selection.
@@ -70,7 +67,7 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **Desktop** — A portable Windows x64 ZIP lets you browse runs and saves without installing Buddy. Move the folder to take your library, preferences and favorites with you.
 - **Desktop + In-game** — At Sandman, Buddy compares confirmed unsold items against your Dream Shards. It shows the estimated price and remaining balance, or how much more to save. Run History shows the available stock and advice for supported recordings.
 - **In-game** — Weigh Chapter of Dreams against your purchasing power and Aladdin’s Dream Wish cost. Golden Egg estimates use observed Sandman spending in the current chapter.
-- **Installer** — Windows x64 Setup offers the desktop viewer, in-game overlay with automatic recording, or both. Choose the active RSMM profile and start **Ravenswatch with Buddy** from the Start menu.
+- **Installer** — Windows x64 Setup offers the desktop viewer, in-game overlay with automatic recording, or both. Choose the active mod manager profile and start **Ravenswatch with Buddy** from the Start menu.
 - **Desktop** — **All Devices** (`all://`) combines local runs and cached SSH recordings, skipping duplicate copies. Search by device, hero or date. Open each server to refresh its recordings. Favorites in this view stay separate.
 - **In-game** — Record damage taken, incoming hit counts, confirmed enemy kills by ability and the game's best hit. Discarded hits stay separate when the SDK reports them.
 - **CLI** — `damage` shows these combat counters when available and includes the final hit from new recordings.
@@ -96,7 +93,7 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **Desktop + In-game** — Sandman advice weighs guaranteed Shaping copies, talent upgrade value and Dreamcatcher purchase order. Buddy can suggest saving a small shortfall for a stronger purchase and checks Inflation against observed prices.
 - **Desktop + In-game** — For regular talent picks at levels 7–9, Buddy weighs your remaining Stars against stronger unlocked options. Reroll advice includes a fallback from the current offer and reserves Stars for later picks.
 - **Desktop** — Buddy opens a little taller on larger displays to give the footer more padding.
-- **Installer** — On a fresh interactive Windows installation, Setup preselects Desktop Buddy and the overlay when it detects the RSMM CLI. Otherwise it selects Desktop Buddy alone.
+- **Installer** — On a fresh interactive Windows installation, Setup preselects Desktop Buddy and the overlay when it detects the mod manager CLI. Otherwise it selects Desktop Buddy alone.
 - **Installer** — Releases include a single `SHA256SUMS` file covering all four downloads.
 - **In-game** — Talent recommendations across all 13 heroes now weigh rarity and recent enemy damage. When enough data is available, the overlay estimates how much a talent could increase total damage and explains when its effect applies.
 - **In-game** — When comparing Ace of Spades, King of Clubs and Jack of Diamonds, Buddy accounts for copies already held and how much damage each ability deals.
@@ -126,7 +123,7 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **CLI** — Choice reports and regression checks now use the same solo hero recovery as Run History. Missing player data no longer looks like a Star spend or produces advice from unverified balances.
 - **Desktop + In-game** — Match resumed chapters consistently in Run History and All Devices, even if a save finishes writing late. Conflicting checkpoints, restored saves and ambiguous retries stay separate.
 - **Desktop + In-game** — Keep the confirmed solo hero when the game loses track of the player mid-chapter. Run History retains the last verified build and applies confirmed picks. Missing balances stay blank and matching Save & Quit checkpoints can still link to the run.
-- **Installer** — Windows can remove the application and shortcuts if the original game, RSMM profile or CLI is missing. Buddy asks before leaving the mod in place.
+- **Installer** — Windows can remove the application and shortcuts if the original game, mod manager profile or CLI is missing. Buddy asks before leaving the mod in place.
 - **Desktop** — The Windows viewer loads game icons from the folder selected during overlay setup.
 - **In-game** — Windows records observed offer replacements and Star changes without requiring the experimental reroll cost probe.
 - **Desktop + In-game** — Show level 10 Ultimate upgrades in offer order when the game mixes named and numbered IDs. Pied Piper no longer shows regular Virtuoso targets during upgrade selection.

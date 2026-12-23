@@ -1,4 +1,4 @@
-//! Storage belongs to the OS user. The game and RSMM have their own roots.
+//! Storage belongs to the OS user. Game files have their own root.
 use crate::{Result, library};
 use serde::{Deserialize, Serialize};
 use std::{env, fs, path::PathBuf, sync::OnceLock};

@@ -97,7 +97,7 @@ impl Challenges {
 
 #[test]
 fn game_definitions_have_distinct_art_and_collector_ids() {
-    let source = include_str!("../../mod/RavenswatchOverlay/modifiers.lua");
+    let source = include_str!("../bridge/game/scene.rs");
     let mut art = HashMap::new();
     add_icons(&mut art);
     assert_eq!(art.len(), 26);
@@ -114,6 +114,6 @@ fn game_definitions_have_distinct_art_and_collector_ids() {
             "{}",
             m.id
         );
-        assert!(source.contains(&format!("{{\"{}\",", m.id)), "{}", m.id);
+        assert!(source.contains(&format!("\"{}\",", m.id)), "{}", m.id);
     }
 }

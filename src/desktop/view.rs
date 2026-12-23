@@ -701,9 +701,9 @@ impl App {
                     }
                     if r.result == "Recovered" {
                         ui.label(small(match r.timing {
-                            review::Timing::Estimated => "Partial history from RSMM logs · Known breaks excluded · Other idle time may remain",
-                            review::Timing::Recorded => "Partial history from RSMM logs · Last known build · Elapsed time includes breaks",
-                            review::Timing::Game => "Partial history from RSMM logs · Game clock",
+                            review::Timing::Estimated => "Partial history from logs · Known breaks excluded · Other idle time may remain",
+                            review::Timing::Recorded => "Partial history from logs · Last known build · Elapsed time includes breaks",
+                            review::Timing::Game => "Partial history from logs · Game clock",
                         }));
                     }
                     if saved && self.src.can_restore() {

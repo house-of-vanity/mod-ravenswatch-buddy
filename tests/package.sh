@@ -60,36 +60,8 @@ PY
         tar -xzf "target/$archive" -C "$tmp/install"
         bin="$tmp/install/ravenswatch-buddy"
         notices="$tmp/install/licenses"
-        [[ -x "$tmp/install/launch.sh" ]]
         [[ -x "$tmp/install/Install Ravenswatch Buddy.desktop" ]]
         python3 -B tests/installer.py "$tmp/install" -q
-        export RSMM_MODS_DIR="$tmp/profile"
-        python3 - "$tmp/install/RavenswatchOverlay.zip" <<'PY'
-import os
-from pathlib import Path
-import sys
-import zipfile
-
-root = Path("mod/RavenswatchOverlay")
-expected = {str(f.relative_to("mod")) for f in root.glob("*.lua")}
-expected.update({"RavenswatchOverlay/manifest.toml", "RavenswatchOverlay/config_schema.toml"})
-with zipfile.ZipFile(sys.argv[1]) as mod:
-    assert sorted(mod.namelist()) == sorted(expected)
-    assert mod.testzip() is None
-    if "RSMM_SRC" not in os.environ:
-        mod.extractall(os.environ["RSMM_MODS_DIR"])
-if "RSMM_SRC" in os.environ:
-    sys.path.insert(0, os.environ["RSMM_SRC"])
-    from rsmm.cli import json_bridge
-    assert Path(json_bridge.MODS_DIR).resolve() == Path(os.environ["RSMM_MODS_DIR"]).resolve()
-    sys.exit(json_bridge.main(["install-local-mod", sys.argv[1]]))
-PY
-        mod="$RSMM_MODS_DIR/RavenswatchOverlay"
-        grep -Fxq "version = \"$version\"" "$mod/manifest.toml"
-        for f in mod/RavenswatchOverlay/*.lua mod/RavenswatchOverlay/*.toml; do
-            cmp "$f" "$mod/${f##*/}"
-        done
-        [[ ! -e "$mod/.rsmm_state" ]]
         ;;
     *) exit 2 ;;
 esac
@@ -100,9 +72,3 @@ printf '%s\n' '{"version":1,"elapsed_ms":0,"snapshot":{"status":"fresh","data":{
 "$bin" desktop --source "$tmp/library" --check | grep -F 'sample Recorded Merlin'
 cd "$repo"
 bash tests/smoke.sh "$bin"
-if [[ $(uname -s) == Linux && -n ${DISPLAY:-} ]]; then
-    cd "$tmp/install"
-    mkdir tests
-    cp "$repo/tests/piper.json" tests/
-    bash "$repo/tests/launcher.sh"
-fi

@@ -2,6 +2,5 @@
 __pycache__/
 /recordings/
 .DS_Store
-.rsmm_state
 *.ob
 /docs/

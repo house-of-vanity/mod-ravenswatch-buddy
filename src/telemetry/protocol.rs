@@ -5,7 +5,7 @@ use serde_json::Value;
 const VERSION: u64 = 1;
 const LIMIT: usize = 12;
 
-// The RSMM transport supports flat scalars only. Additional scalar fields are additive.
+// Additional scalar fields are additive.
 #[derive(Deserialize)]
 struct Header<'a> {
     buddy_protocol: u64,
@@ -61,7 +61,7 @@ pub fn choices(row: &Row) -> impl DoubleEndedIterator<Item = Choice<'_>> {
 }
 
 pub fn supported(row: &Row) -> bool {
-    // Recorded rows may include nested enrichment, unlike live RSMM scalars.
+    // Recorded rows may include nested enrichment, unlike flat event fields.
     let Some(version) = row.get("buddy_protocol") else {
         return true;
     };

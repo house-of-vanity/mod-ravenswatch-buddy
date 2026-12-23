@@ -35,7 +35,8 @@ def main(target, dest):
     metadata = json.loads(cargo("metadata", "--format-version", "1", "--filter-platform", target))
     listing = cargo("tree", "--target", target, "--edges", "normal", "--prefix", "none")
     selected = {tuple(line.split()[:2]) for line in listing.splitlines()}
-    notices = {}
+    notices = {Path("packaging/licenses/ovilli.txt").read_text(encoding="utf-8").strip():
+               ["Reference for game telemetry: Ravenswatch Mod Manager v6.3.0 (MIT)"]}
     packages = []
     for package in metadata["packages"]:
         name = package["name"]

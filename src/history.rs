@@ -215,7 +215,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 continue;
             }
             if kind == "gameplay:GAIN_REROLL" {
-                // RSMM sends this on spends too. Report the net change once per sample.
+                // The game sends this on spends too. Report the net change once per sample.
                 if !reported_stars {
                     match previous_stars.zip(stars) {
                         Some((a, b)) if a != b => {

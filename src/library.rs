@@ -542,7 +542,7 @@ pub(crate) mod tests {
         fs::create_dir(root.join("recordings")).unwrap();
         let mut session = Session::new(root).unwrap();
         let id = continuity::id(&session.path).unwrap();
-        let state = root.join("game/mods/Buddy/.rsmm_state");
+        let state = root.join("game/_Logs/Buddy/native");
         let path = root.join("game/_Save/Profile_1.ob");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut watcher = vault::Watcher::new(&state);

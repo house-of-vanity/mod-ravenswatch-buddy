@@ -156,7 +156,7 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
             paths.import_preferences(&src.root)
         };
         let state = if src.host.is_none() {
-            crate::state_path(None).ok()
+            crate::steam::game_anchor().ok()
         } else {
             None
         };
