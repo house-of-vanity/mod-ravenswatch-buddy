@@ -92,7 +92,18 @@ begin
     'In Steam, use Manage > Browse local files.', False, '');
   Paths.Add('Game folder');
   Paths.Values[0] := ExpandConstant('{param:GAME}');
-  if Paths.Values[0] = '' then Paths.Values[0] := FindGame();
+  if Paths.Values[0] = '' then begin
+    Paths.Values[0] := GetPreviousData('GameFolder', '');
+    if (Paths.Values[0] = '') or
+       not FileExists(AddBackslash(Paths.Values[0]) + 'Ravenswatch.exe') then
+      Paths.Values[0] := FindGame();
+  end;
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  if WizardIsComponentSelected('overlay') then
+    SetPreviousData(PreviousDataKey, 'GameFolder', GameDir(''));
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
