@@ -223,6 +223,7 @@ impl Menu {
 
 #[derive(Default)]
 struct Replay {
+    finale: combat::RecordedFinish,
     report: Report,
     menus: BTreeMap<u64, Menu>,
     last_event: u64,
@@ -239,6 +240,7 @@ impl Replay {
 
     fn finish(&mut self, status: &str) {
         self.flush();
+        self.finale = Default::default();
         self.legacy_reload = 0;
         let Some(row) = self.previous.take() else {
             return;
@@ -576,6 +578,7 @@ fn audit(input: impl BufRead) -> Result<Report> {
         let Snapshot::Fresh(mut row) = event.snapshot else {
             active_menu = None;
             player.gap(&event.snapshot);
+            replay.finale.gap();
             replay.flush();
             continue;
         };
@@ -598,7 +601,9 @@ fn audit(input: impl BufRead) -> Result<Report> {
         player.observe(&mut row);
         signals::observe(&row, &mut replay.report.signals);
         if let Some(status) = text(&row, "buddy_status") {
-            replay.finish(if status == "ready" {
+            replay.finish(if replay.finale.recovered_victory(&row) {
+                "victory"
+            } else if status == "ready" {
                 text(&row, "run_outcome").unwrap_or("")
             } else {
                 status
@@ -626,6 +631,7 @@ fn audit(input: impl BufRead) -> Result<Report> {
             }
         }
         player.reconcile(&mut row);
+        replay.finale.observe(&row);
         replay.observe_inventory_pick(&row);
         replay.observe_choices(&row);
         replay.check(&row, event.elapsed_ms);
@@ -942,6 +948,24 @@ mod tests {
             ..Panel::default()
         };
         assert!(suggestions(&panel, &["A".into(), "B".into()])[0].starts_with("invalid slot"));
+    }
+
+    #[test]
+    fn recover_native_victory_only_on_uninterrupted_exit() {
+        let a = json!({"bridge_provider":"native","chapter":2,"game_difficulty":0,
+            "game_session_size":1,"hero_count":1,"hp":100,"defeat_sequence":0,
+            "paused":0,"is_in_boss_fighting":1,"play_ms":100,"xp":100,"damage":100});
+        let mut b = a.clone();
+        b["play_ms"] = json!(200);
+        b["xp"] = json!(15000);
+        b["damage"] = json!(200);
+        b["is_in_boss_fighting"] = json!(0);
+        let end = json!({"buddy_status":"ready"});
+        assert_eq!(
+            check(&[a.clone(), b.clone(), end.clone()]).runs[0].outcome,
+            "victory"
+        );
+        assert_eq!(check(&[a, b, Value::Null, end]).runs[0].outcome, "unknown");
     }
 
     #[test]

@@ -524,7 +524,6 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
     Ok(())
 }
 
-#[cfg(any(test, windows, target_os = "linux", feature = "desktop"))]
 // Adventure can unload Avalon before the victory flag arrives.
 #[derive(Default)]
 pub(crate) struct AdventureFinish {
@@ -532,7 +531,6 @@ pub(crate) struct AdventureFinish {
     award: Option<(u64, bool)>,
 }
 
-#[cfg(any(test, windows, target_os = "linux", feature = "desktop"))]
 impl AdventureFinish {
     pub(crate) fn observe(&mut self, row: &Row) {
         let n = |key| row.get(key).and_then(|v| v.as_u64());
@@ -566,10 +564,46 @@ impl AdventureFinish {
     pub(crate) fn confirmed(&self) -> bool {
         self.award.is_some()
     }
+}
 
-    #[cfg(feature = "desktop")]
-    pub(crate) fn saw_boss_fall(&self) -> bool {
-        matches!(self.award, Some((_, true)))
+#[derive(Default)]
+pub(crate) struct RecordedFinish {
+    finale: AdventureFinish,
+    party_seen: bool,
+}
+
+impl RecordedFinish {
+    pub(crate) fn gap(&mut self) {
+        self.finale = Default::default();
+    }
+
+    pub(crate) fn observe(&mut self, row: &Row) {
+        let num = |key| row.get(key).and_then(|v| v.as_u64());
+        self.party_seen |= crate::coach::party(row);
+        if !self.party_seen
+            && num("chapter") == Some(2)
+            && num("game_difficulty") == Some(0)
+            && row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+            && num("is_in_boss_fighting").is_some()
+            && num("hero_count") == Some(1)
+            && num("game_session_size") == Some(1)
+            && num("defeat_sequence") == Some(0)
+            && row
+                .get("hp")
+                .and_then(serde_json::Value::as_f64)
+                .is_some_and(|hp| hp > 0.)
+        {
+            self.finale.observe(row);
+        } else {
+            self.finale = Default::default();
+        }
+    }
+
+    pub(crate) fn recovered_victory(&self, marker: &Row) -> bool {
+        matches!(self.finale.award, Some((_, true)))
+            && marker.get("buddy_status").and_then(|v| v.as_str()) == Some("ready")
+            && !marker.contains_key("recording_save")
+            && !marker.contains_key("run_outcome")
     }
 }
 

@@ -742,8 +742,7 @@ struct Progress {
     timer: timing::Clock,
     recovery: recovery::Build,
     last_boss: Option<(u64, Option<u64>)>,
-    finale: combat::AdventureFinish,
-    party_seen: bool,
+    finale: combat::RecordedFinish,
     end: u64,
     number: u64,
 }
@@ -752,7 +751,7 @@ impl Progress {
     fn ingest(&mut self, ev: Event, base: &impl Fn(u64) -> Run) {
         self.end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
-            self.finale = Default::default();
+            self.finale.gap();
             self.recovery.interactions = Default::default();
             self.player.gap(&ev.snapshot);
             if matches!(ev.snapshot, Snapshot::Inactive) {
@@ -822,9 +821,7 @@ impl Progress {
                         "Victory"
                     }
                     // Earlier Bridge builds lost the win when the game clock froze.
-                    "ready" if !row.contains_key("run_outcome") && self.finale.saw_boss_fall() => {
-                        "Victory"
-                    }
+                    "ready" if self.finale.recovered_victory(&row) => "Victory",
                     // Legacy recordings predate difficulty telemetry. Avalon can lead to the epilogue.
                     "ready"
                         if chapter == Some(2)
@@ -865,27 +862,9 @@ impl Progress {
         let run = self.current.get_or_insert_with(|| {
             self.recovery = Default::default();
             self.finale = Default::default();
-            self.party_seen = false;
             base(self.end)
         });
-        self.party_seen |= crate::coach::party(&row);
-        if !self.party_seen
-            && num(&row, "chapter") == Some(2)
-            && num(&row, "game_difficulty") == Some(0)
-            && text(&row, "bridge_provider") == "native"
-            && num(&row, "is_in_boss_fighting").is_some()
-            && num(&row, "hero_count") == Some(1)
-            && num(&row, "game_session_size") == Some(1)
-            && num(&row, "defeat_sequence") == Some(0)
-            && row
-                .get("hp")
-                .and_then(Value::as_f64)
-                .is_some_and(|hp| hp > 0.)
-        {
-            self.finale.observe(&row);
-        } else {
-            self.finale = Default::default();
-        }
+        self.finale.observe(&row);
         self.legacy.observe(&row);
         self.timer.record(self.end - run.offset, &row);
         if !row.contains_key("item_stacks") {
