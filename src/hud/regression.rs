@@ -262,6 +262,7 @@ impl Replay {
         let verified_total = damage.and(total.verified).filter(|_| !since_resume);
         if damage.is_some()
             && row.contains_key("damage")
+            && !combat::missing_counter(&row)
             && verified_total.is_none()
             && !since_resume
         {
@@ -600,6 +601,9 @@ fn audit(input: impl BufRead) -> Result<Report> {
         );
         player.observe(&mut row);
         signals::observe(&row, &mut replay.report.signals);
+        if combat::missing_counter(&row) {
+            replay.report.signals.insert("unavailable_damage_counter");
+        }
         if let Some(status) = text(&row, "buddy_status") {
             replay.finish(if replay.finale.recovered_victory(&row) {
                 "victory"
@@ -966,6 +970,16 @@ mod tests {
             "victory"
         );
         assert_eq!(check(&[a, b, Value::Null, end]).runs[0].outcome, "unknown");
+    }
+
+    #[test]
+    fn uninitialized_score_is_missing_evidence_and_never_a_verified_total() {
+        let r = check(&[json!({"combat_run":1,"enemy_damage_power":37,"damage":3435973836_u64})]);
+        assert!(r.signals.contains("unavailable_damage_counter"));
+        assert_eq!(r.runs[0].verified_total, None);
+        assert_eq!(r.runs[0].damage, Some(37.));
+        assert!(r.warnings.is_empty());
+        assert_eq!(combat::game_total(3435973836., 3435973836.), None);
     }
 
     #[test]
