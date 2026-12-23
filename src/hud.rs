@@ -78,8 +78,13 @@ fn bonuses(row: &Row) -> Vec<(String, String)> {
             break;
         }
     }
-    if let Some((label, percent)) = crate::heroes::identify(row).and_then(|h| h.attack_rate(row)) {
-        lines.push((label.into(), format!("{percent:+}%")));
+    if let Some((speed, notes)) = crate::heroes::identify(row).and_then(|h| h.attack_rate(row)) {
+        if speed > 0 {
+            lines.push(("Est. attack speed".into(), format!("{speed:+}%")));
+        }
+        if let Some(rate) = notes {
+            lines.push(("Est. note rate".into(), format!("{rate:+}%")));
+        }
     }
     lines
 }
@@ -91,9 +96,10 @@ fn attack_speed_tracks_permanent_bonuses_and_piper_note_frequency() {
     assert_eq!(rate(&row), [("Est. attack speed".into(), "+25%".into())]);
     row["held_talents"] =
         "Skill Controller Attack Move Speed|Skill Controller Basic Big Shots".into();
-    assert_eq!(rate(&row), [("Est. note rate".into(), "-25%".into())]);
+    assert_eq!(rate(&row)[1], ("Est. note rate".into(), "-25%".into()));
     row["item_stacks"]["Damage_Attack"] = 4.into();
-    assert_eq!(rate(&row)[0].1, "-16%");
+    assert_eq!(rate(&row)[0].1, "+40%");
+    assert_eq!(rate(&row)[1].1, "-16%");
     row["talent_tiers"] = "".into();
     assert!(rate(&row).is_empty());
     row["hero_name"] = "Geppetto".into();
@@ -222,6 +228,7 @@ impl Panel {
                 "Unlocked".into()
             }
             AdviceKind::Preview => "Preview".into(),
+            AdviceKind::Reminder if self.detail == "Check near Sandman" => "Reminder".into(),
             AdviceKind::Reminder => "Collect rewards".into(),
             AdviceKind::Reroll | AdviceKind::Action | AdviceKind::Info => tag.into(),
         };

@@ -193,7 +193,7 @@ impl Hero {
     }
 
     // Only unconditional speed sources. A held proc says nothing about its uptime.
-    pub(crate) fn attack_rate(&self, row: &Row) -> Option<(&'static str, i32)> {
+    pub(crate) fn attack_rate(&self, row: &Row) -> Option<(i32, Option<i32>)> {
         if row.contains_key("transformed_hero") {
             return None;
         }
@@ -222,12 +222,9 @@ impl Hero {
                 return None;
             }
         }
-        if low_notes {
-            // Model note frequency separately from additive attack-speed bonuses.
-            Some(("Est. note rate", ((100 + speed) * 60 + 50) / 100 - 100))
-        } else {
-            (speed > 0).then_some(("Est. attack speed", speed))
-        }
+        // Apply the note-frequency penalty after additive speed bonuses.
+        let notes = low_notes.then_some(((100 + speed) * 60 + 50) / 100 - 100);
+        (speed > 0 || low_notes).then_some((speed, notes))
     }
 
     pub fn held_ultimate(&self, row: &Row) -> Option<&str> {
