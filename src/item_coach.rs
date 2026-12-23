@@ -314,6 +314,20 @@ mod tests {
     }
 
     #[test]
+    fn melusine_light_feet_uses_the_actual_slot_and_preserves_uncertain_ties() {
+        let mut row = json!({"hero_name":"Melusine","hero_count":1,"game_session_size":1,"hp":1138,"max_hp":1138,"revives":7,
+            "inventory_status":"reconciled","item_stacks":{"Convert_Vitality_Into_AP":1},"active_items":"Convert_Vitality_Into_AP",
+            "run_modifiers":"DashLowCooldown|DreamShardsAtStart|MoreStartingHp|NoBossTimer|OneMoreAbilityCharge",
+            "item_menu":1,"selection_screen":"SelectionMenu","selection_kind":"item_or_reward",
+            "stock_sources":"owner_resource|owner_resource|owner_resource|owner_resource",
+            "stock_probe":"Avoid_Death_Once_Per_Chapter|Dash_Heal_For_Damage_Taken|Dash_Apply_Vulnerable|Clear_Dash_Cooldown_On_Defense"});
+        let read = |r: &Value| recommend(r.as_object().unwrap()).unwrap();
+        assert_eq!(read(&row).title, "Pick 3  ·  Ring of Dispel");
+        row.as_object_mut().unwrap().remove("revives");
+        assert_eq!(read(&row).detail, "Slots 1, 2, 3");
+    }
+
+    #[test]
     fn red_chest_tie_only_shows_offered_leaders() {
         let r = json!({"hero_name":"Juliet","item_menu":1,"selection_screen":"SelectionMenu",
             "selection_kind":"item_or_reward","stock_sources":"owner_resource|owner_resource|owner_resource",

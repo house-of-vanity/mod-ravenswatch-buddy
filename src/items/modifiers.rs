@@ -1,6 +1,55 @@
 use super::Build;
 
 impl Build<'_> {
+    // A close Dash choice can favor a new debuff over redundant protection.
+    // Only break an existing tie. Never displace a higher-scoring offer.
+    pub(super) fn dash_tie(&self, picks: &mut [super::Pick]) {
+        let row = self.row;
+        if !self.rules.light_feet
+            || self.risk > 0.
+            || self.statuses.contains("Vulnerable")
+            || self.has("Dash_Apply_Vulnerable")
+            || crate::coach::party(row)
+            || row.contains_key("transformed_hero")
+            || row
+                .get("inventory_status")
+                .is_none_or(|s| s != "reconciled")
+            || self.stacks.is_none()
+            || !["hero_count", "game_session_size"]
+                .iter()
+                .all(|k| row.get(*k).is_some_and(|v| v == 1))
+            || row
+                .get("revives")
+                .and_then(|v| v.as_u64())
+                .is_none_or(|n| n < 2)
+            || row
+                .get("hp")
+                .and_then(|v| v.as_f64())
+                .zip(row.get("max_hp").and_then(|v| v.as_f64()))
+                .is_none_or(|(hp, max)| hp <= 0. || hp != max)
+        {
+            return;
+        }
+        let leaders = super::top_choices(picks);
+        if leaders.len() < 2
+            || leaders.iter().any(|p| {
+                !matches!(
+                    p.id,
+                    "Dash_Apply_Vulnerable"
+                        | "Dash_Heal_For_Damage_Taken"
+                        | "Avoid_Death_Once_Per_Chapter"
+                ) || p.score >= 99
+            })
+        {
+            return;
+        }
+        if let Some(i) = leaders.iter().position(|p| p.id == "Dash_Apply_Vulnerable") {
+            picks[i].score += 1;
+            picks[i].reason = "Light Feet · Full health, Dash to apply Vulnerable".into();
+            picks.swap(0, i);
+        }
+    }
+
     // Adjust the best ordinary explanation once, before conflicts and set bonuses.
     // These are relative preferences, not estimates of hidden game multipliers.
     pub(super) fn modifier_fit(&self, id: &str, points: u8) -> Option<(u8, &'static str)> {
@@ -123,6 +172,36 @@ mod tests {
 
     fn pick(row: &Value, id: &'static str) -> Pick {
         Build::from(row.as_object().unwrap()).score(id).unwrap()
+    }
+
+    #[test]
+    fn light_feet_breaks_only_verified_full_health_ties() {
+        let row = json!({"hero_name":"Melusine","hero_count":1,"game_session_size":1,"hp":100,"max_hp":100,"revives":7,
+            "inventory_status":"reconciled","item_stacks":{},"run_modifiers":"DashLowCooldown"});
+        let mut ids = [
+            "Dash_Heal_For_Damage_Taken".to_string(),
+            "Dash_Apply_Vulnerable".to_string(),
+        ];
+        let best = |r: &Value, offers: &[String]| {
+            let picks = rank(r.as_object().unwrap(), offers).unwrap();
+            super::super::winner(&picks).map(|p| p.id)
+        };
+        for _ in 0..2 {
+            assert_eq!(best(&row, &ids), Some("Dash_Apply_Vulnerable"));
+            for (key, value) in [
+                ("hp", json!(99)),
+                ("revives", json!(1)),
+                ("hero_count", json!(2)),
+                ("game_session_size", json!(null)),
+                ("inventory_status", json!("partial")),
+                ("transformed_hero", json!("Pied Piper")),
+            ] {
+                let mut changed = row.clone();
+                changed[key] = value;
+                assert_eq!(best(&changed, &ids), None, "{key}");
+            }
+            ids.reverse();
+        }
     }
 
     #[test]

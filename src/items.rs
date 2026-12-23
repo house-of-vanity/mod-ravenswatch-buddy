@@ -1013,6 +1013,7 @@ pub fn rank(row: &Row, choices: &[String]) -> Result<Vec<Pick>> {
     }
     build.compare_cards(&mut picks);
     picks.sort_by_key(|p| std::cmp::Reverse(p.score));
+    build.dash_tie(&mut picks);
     Ok(picks)
 }
 

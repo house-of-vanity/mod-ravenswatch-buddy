@@ -27,6 +27,8 @@
 
 ### Changed
 
+- **Desktop + In-game** — With Light Feet, a solo hero at full health with spare feathers can prefer Ring of Dispel over equally ranked defensive choices when it adds Vulnerable.
+
 - **Installer** — Download one installer per platform. SteamOS includes an offline desktop installer that configures empty Ravenswatch launch options while Steam is closed. Windows Setup now defaults to both components and checks Steam libraries on other drives. The portable ZIP is no longer published.
 - **Desktop + In-game** — Unsupported game updates leave Steam launch available and pause the overlay, recording and automatic backups. Settings shows the last compatibility problem locally and over SSH. Buddy checks again on each launch.
 - **Desktop + CLI** — Show confirmed Sandman purchases, including free purchases, and observed resource changes after refugee conversations in standalone solo history. Sold slots no longer appear as fresh rolls.
