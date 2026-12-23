@@ -1055,7 +1055,12 @@ fn settings_cards_share_one_column_at_handheld_and_wide_sizes() {
     app.src.local = false;
     app.src.host = Some("deck".into());
     app.editor.devices = true;
-    for width in [580., 900., 1600.] {
+    for width in [480., 580., 725., 726., 760., 900., 1280., 1600., 2560.] {
+        app.src.host = Some(if width == 480. || width == 760. {
+            "steamdeck-".repeat(12)
+        } else {
+            "deck".into()
+        });
         let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1700.))),

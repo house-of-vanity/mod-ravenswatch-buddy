@@ -37,6 +37,8 @@
 
 ### Fixed
 
+- **Desktop** — Keep the restart notice readable on narrow screens and prevent long device names from crowding the Apply action.
+
 - **Desktop** — Rotate the Windows Bridge launch log at 1 MiB on the next launch from Settings, retaining one previous log.
 
 - **Installer** — Windows upgrades remember the selected game folder while it still contains Ravenswatch.exe. An explicit folder selection takes precedence.

@@ -165,6 +165,21 @@ impl App {
         } else {
             format!("{shortcut}  ·  Apply to {device}")
         };
+        let notice = "Restart Ravenswatch to use new settings.";
+        let caption_width = ui
+            .painter()
+            .layout_no_wrap(caption.clone(), face(17.), PAPER)
+            .size()
+            .x;
+        let notice_width = ui
+            .painter()
+            .layout_no_wrap(notice.into(), FontId::proportional(12.), DUST)
+            .size()
+            .x;
+        let stacked = caption_width.max(165.) + notice_width + 36. > ui.available_width();
+        if stacked {
+            ui.label(small(notice));
+        }
         let mut apply = false;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 37.),
@@ -174,11 +189,16 @@ impl App {
                     dirty || retry,
                     Button::new(title(caption, 17.).color(if dirty { BG } else { DUST }))
                         .fill(if dirty { GOLD } else { PANEL })
+                        .truncate()
                         .min_size(vec2(165., 35.))
                         .stroke(Stroke::new(1.5_f32, EDGE)),
                 );
                 apply = (dirty || retry) && (button.clicked() || input.action);
-                ui.label(small("Restart Ravenswatch to use new settings."));
+                if stacked {
+                    button.on_hover_text(&device);
+                } else {
+                    ui.label(small(notice));
+                }
             },
         );
         if apply {
