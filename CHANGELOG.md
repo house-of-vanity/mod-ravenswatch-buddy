@@ -37,10 +37,6 @@
 
 ### Fixed
 
-- **CLI** — Separate recovered partial inventories from live inventory errors, pinpoint the first missing or conflicting item counters and exclude unavailable recommendations from pick comparisons.
-
-- **CLI** — Keep tracked damage when an older recording loses its game counter during a transformation. Report the missing signal separately from conflicting totals.
-
 - **CLI** — Count menus separately after continuing into another chapter. Replay audits report solo inventory picks separately from explicit choice events.
 
 - **Desktop + In-game** — Keep the Adventure victory breakdown when the clock freezes after the final hit. Run History and CLI audits also recognize earlier solo recordings that captured the Avalon boss falling but ended with a menu marker.
@@ -48,6 +44,10 @@
 - **Desktop + In-game** — Recognize solo corpse gambles, show the reward and risk above the minimap and record observed stat changes when the interaction closes.
 
 - **Desktop + CLI** — Sandman history now includes individual talent upgrades, their new rarity and the observed price in existing and new Bridge recordings.
+
+- **CLI** — Separate recovered partial inventories from live inventory errors, pinpoint the first missing or conflicting item counters and exclude unavailable recommendations from pick comparisons.
+
+- **CLI** — Keep tracked damage when an older recording loses its game counter during a transformation. Report the missing signal separately from conflicting totals.
 
 - **In-game** — Start menu searches near the last confirmed interface and reuse the search buffer. Reopened menus still require fresh confirmation.
 - **Desktop + In-game** — A partially loaded melody slot no longer hides other confirmed melodies.

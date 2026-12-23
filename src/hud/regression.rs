@@ -991,6 +991,24 @@ mod tests {
     }
 
     #[test]
+    fn first_counter_gap_preserves_the_original_disagreement() {
+        let mut row = json!({"chapter":0,"hero_name":"Pied Piper","grant_history":"first_chapter","grant_observer":true,
+            "grant_totals":"Damage_Attack=2|Damage_Power=1","item_registrations":3,"item_registrations_flagged":3});
+        let first = row.clone();
+        row["item_registrations"] = json!(4);
+        let gap = row.clone();
+        row["item_registrations"] = json!(5);
+        let r = check(&[first, gap, row]);
+        let evidence = json!(r.first_inventory_gap);
+        let sample = &evidence["registration_mismatch"];
+        assert_eq!(sample["elapsed_ms"], 1);
+        assert_eq!(sample["grants"], 3);
+        assert_eq!(sample["registrations"], 4);
+        assert_eq!(sample["flagged"], 3);
+        assert_eq!(r.inventory_frames["registration_mismatch"], 2);
+    }
+
+    #[test]
     fn reconstructed_stacks_are_partial_and_cannot_exempt_live_inventory() {
         let mut row = json!({"inventory_status":"partial","recovered_event":"Selected","recovered_kind":"item","item_stacks":{"Damage_Attack":1}});
         let r = check(&[row.clone()]);
