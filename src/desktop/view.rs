@@ -1131,6 +1131,20 @@ fn settings_controller_reaches_libraries_and_confirms_only_inactive_removal() {
             }
         });
     };
+    app.setting = 10;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            app.options(
+                ui,
+                &Input {
+                    step: 1,
+                    ..Default::default()
+                },
+            )
+        });
+    });
+    assert_eq!(app.setting, 5);
+    app.setting = 0;
     for i in 1..=5 {
         frame(&mut app, 1, false, false, false);
         assert_eq!(app.setting, i);
@@ -1361,6 +1375,8 @@ impl App {
             address + libraries.len() + self.servers.0.len()
         };
         let moving = input.step != 0 || input.row != 0;
+        // The device list can collapse while a controller direction is held.
+        self.setting = self.setting.min(last);
         if self.setting >= address && input.step != 0 {
             self.setting = address + setting_index(self.setting - address, last - address, input);
         } else if input.step == 0 {
