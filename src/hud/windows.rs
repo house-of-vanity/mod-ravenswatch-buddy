@@ -255,8 +255,15 @@ pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Resu
 
 pub(crate) fn independent(game: &Path, launch: bool) -> Result<()> {
     let preferences = bridge::preferences::Preferences::launch();
-    let source = bridge::LiveProfile::independent(game, preferences)?;
-    if launch && find_game(&game.join("Ravenswatch.exe").canonicalize()?).is_none() {
+    let source = bridge::LiveProfile::independent(game, preferences);
+    if launch
+        && game
+            .join("Ravenswatch.exe")
+            .canonicalize()
+            .ok()
+            .and_then(|exe| find_game(&exe))
+            .is_none()
+    {
         use windows_sys::{Win32::UI::Shell::ShellExecuteW, core::w};
         let result = unsafe {
             ShellExecuteW(
@@ -277,7 +284,7 @@ pub(crate) fn independent(game: &Path, launch: bool) -> Result<()> {
         &game.join("_Logs/Buddy/native"),
         None,
         true,
-        Some(source),
+        Some(source?),
         preferences.hide_overlay,
     )
 }
