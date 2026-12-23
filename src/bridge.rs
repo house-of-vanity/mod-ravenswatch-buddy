@@ -50,7 +50,7 @@ impl LiveProfile {
     ) -> Result<Option<Snapshot>> {
         #[cfg(target_os = "linux")]
         if let Some(provider) = &mut self.native {
-            let frame = provider.sample()?;
+            let frame = provider.sample(path)?;
             return Ok(Some(self.enrich(frame, path)));
         }
         let snapshot = match Self::read(path) {

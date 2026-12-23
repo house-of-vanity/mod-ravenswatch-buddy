@@ -12,6 +12,7 @@ enum Signal {
     Load(Option<u8>),
     Enter,
     Leave,
+    Exit,
     Seed(u32),
 }
 
@@ -30,7 +31,8 @@ fn parse(line: &[u8]) -> Option<Signal> {
             Signal::Load(Some(3))
         }
         "LevelGs::StateInGame" => Signal::Enter,
-        "LevelGs::_Unload" | "LevelGs::StateSpawnUiOut" => Signal::Leave,
+        "LevelGs::_Unload" | "LevelGs::StateSpawnUiTransition" => Signal::Leave,
+        "LevelGs::StateSpawnUiOut" => Signal::Exit,
         s if s.starts_with("Lobby | Host: ")
             && (s.ends_with("| Enter | StateHeroSelection")
                 || s.ends_with("| Enter | StateInGame | In Game")) =>
@@ -58,6 +60,8 @@ pub(super) struct Phase {
     pub chapter: Option<u8>,
     pub seed: Option<u32>,
     pub playing: bool,
+    pub exited: bool,
+    pub opening: bool,
     pub generation: u64,
     loading: bool,
     new_run: bool,
@@ -72,10 +76,11 @@ impl Phase {
                 self.new_run = true;
             }
             Signal::Load(chapter) => {
-                if self.run == 0
+                self.exited = false;
+                self.opening = self.run == 0
                     || self.new_run
-                    || matches!((self.chapter, chapter), (Some(old), Some(new)) if new <= old)
-                {
+                    || matches!((self.chapter, chapter), (Some(old), Some(new)) if new <= old);
+                if self.opening {
                     self.run += 1;
                 }
                 self.generation += 1;
@@ -87,6 +92,12 @@ impl Phase {
             }
             Signal::Enter if self.loading => {
                 self.playing = true;
+                self.loading = false;
+            }
+            Signal::Exit => {
+                self.exited = true;
+                self.new_run = true;
+                self.playing = false;
                 self.loading = false;
             }
             Signal::Leave => {
@@ -228,4 +239,23 @@ mod tests {
         assert_eq!(j.phase.generation, 0);
         assert!(j.pending.is_empty());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn exit_and_direct_transition_have_different_boundaries() {
+    let mut phase = Phase::default();
+    phase.apply(Signal::Load(Some(0)));
+    phase.apply(Signal::Enter);
+    phase.apply(Signal::Leave);
+    phase.apply(Signal::Load(Some(1)));
+    assert_eq!(phase.run, 1);
+    assert!(!phase.opening && !phase.exited);
+    phase.apply(Signal::Enter);
+    phase.apply(Signal::Exit);
+    phase.apply(Signal::Leave);
+    assert!(phase.exited && !phase.playing);
+    phase.apply(Signal::Load(Some(2)));
+    assert_eq!(phase.run, 2);
+    assert!(phase.opening && !phase.exited);
 }

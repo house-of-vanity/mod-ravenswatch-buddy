@@ -77,6 +77,9 @@ enum Command {
         game: Option<PathBuf>,
         #[arg(long)]
         headless: bool,
+        /// Archive matching solo checkpoints after Save & Quit.
+        #[arg(long)]
+        backup: bool,
         #[arg(last = true, required = true)]
         command: Vec<std::ffi::OsString>,
     },
@@ -382,8 +385,9 @@ fn run() -> Result<()> {
         Command::Play {
             game,
             headless,
+            backup,
             command,
-        } => std::process::exit(bridge::play(game.as_deref(), command, headless)?),
+        } => std::process::exit(bridge::play(game.as_deref(), command, headless, backup)?),
         Command::Paths => println!("{}", serde_json::to_string(paths::current()?)?),
         Command::Capture { state } => library::capture(&state_path(state)?)?,
         #[cfg(feature = "desktop")]

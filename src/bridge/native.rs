@@ -12,10 +12,13 @@ pub(super) struct Collector {
     reader: Reader,
     generation: u64,
     attempts: u32,
+    first: bool,
+    resume: Option<crate::inventory::Checkpoint>,
+    backup: bool,
 }
 
 impl Collector {
-    pub fn new(game: &Path) -> Result<Self> {
+    pub fn new(game: &Path, backup: bool) -> Result<Self> {
         let exe = game.join("Ravenswatch.exe");
         if !crate::telemetry::verified(&exe)? {
             return Err("Unsupported Ravenswatch build. Independent recording is disabled.".into());
@@ -27,10 +30,13 @@ impl Collector {
             reader: Reader::default(),
             generation: 0,
             attempts: 0,
+            first: true,
+            resume: None,
+            backup,
         })
     }
 
-    pub fn sample(&mut self) -> Result<Snapshot> {
+    pub fn sample(&mut self, anchor: &Path) -> Result<Snapshot> {
         if let Err(e) = self.journal.poll() {
             if e.kind() == std::io::ErrorKind::NotFound {
                 return Ok(Snapshot::Missing);
@@ -42,6 +48,8 @@ impl Collector {
             self.generation = phase.generation;
             self.reader = Reader::default();
             self.attempts = 0;
+            self.first = true;
+            self.resume = None;
             if let Some(chapter) = phase.chapter {
                 eprintln!("Bridge: loading chapter {}", chapter + 1);
             }
@@ -56,6 +64,12 @@ impl Collector {
                 }
             }
             self.attempts = self.attempts.saturating_add(1);
+        }
+        if phase.exited {
+            let mut row = crate::coach::Row::new();
+            row.insert("buddy_status".into(), "ready".into());
+            row.insert("backup_enabled".into(), self.backup.into());
+            return Ok(Snapshot::Fresh(row));
         }
         if !phase.playing {
             return Ok(Snapshot::Inactive);
@@ -79,6 +93,28 @@ impl Collector {
             row.insert("random_seed".into(), seed.into());
         }
         self.reader.enrich(game, &mut row);
+        // Wait for the scene before assigning a session to a solo checkpoint.
+        if self.first {
+            if !row.contains_key("game_session_size") || !row.contains_key("hero_count") {
+                return Ok(Snapshot::Missing);
+            }
+            self.first = false;
+            if phase.opening && matches!(phase.chapter, Some(1..=3)) {
+                self.resume = crate::inventory::Checkpoint::local(anchor)
+                    .filter(|cp| cp.native_opening(&row));
+            }
+        }
+        if let Some(cp) = &self.resume
+            && !crate::coach::party(&row)
+        {
+            cp.mark_resume(&mut row);
+        }
+        if self.backup
+            && row.get("game_session_size") == Some(&1.into())
+            && row.get("hero_count") == Some(&1.into())
+        {
+            row.insert("backup_enabled".into(), true.into());
+        }
         Ok(Snapshot::Fresh(row))
     }
 }
