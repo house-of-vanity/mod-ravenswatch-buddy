@@ -13,7 +13,8 @@ class SetupGame {
         string game = AppDomain.CurrentDomain.BaseDirectory;
         if (!File.Exists(Path.Combine(game, "test-only"))) return 1;
         string state = Path.Combine(game, "mods", "RavenswatchOverlay", ".rsmm_state");
-        using (var window = new GameWindow { Text = "Ravenswatch - fixture", ShowInTaskbar = false,
+        // ShowInTaskbar=false creates a hidden owner, which makes the form a dialog.
+        using (var window = new GameWindow { Text = "Ravenswatch - fixture",
             StartPosition = FormStartPosition.Manual, Left = -4000, Width = 900, Height = 600 })
         using (var timer = new Timer { Interval = 250 }) {
             window.Show();
