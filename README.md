@@ -37,7 +37,7 @@ If Steam has a custom command, remains open, or has no Ravenswatch entry yet, Se
 - **Screenshot copies** — On Linux, enable Steam’s uncompressed PNG copies and keep the overlay visible. **Auto** uses your configured screenshot directory. **On** falls back to `~/.screenshots`. The directory must exist. **Off** disables Buddy copies only. Steam keeps the original.
 - **Mac** — Use the normal desktop viewer and the gaming device’s SSH library. The gaming device records independently.
 
-This preview reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. In solo runs it checks talent offers, magical object choices, Sandman’s visible stock and known refugee dialogues. Opening advice can also use the fixed starting pool. These menu readers are experimental. Exact refugee trades, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded.
+This preview reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. In co-op, talent advice requires a verified local menu owner. Solo runs also support magical object choices, Sandman’s visible stock and known refugee dialogues. Opening advice can also use the fixed starting pool. These menu readers are experimental. Exact refugee trades, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded.
 
 To uninstall, remove the Buddy launch command from Steam and run `sh ~/Applications/ravenswatch-buddy/uninstall.sh`. Recordings and backups stay in place.
 

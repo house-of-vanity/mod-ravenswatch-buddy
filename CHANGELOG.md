@@ -4,6 +4,9 @@
 
 ### Added
 
+- **CLI** — Replay summaries count named map marker reveals and hides, including confirmed Magic Mirror reveals.
+- **In-game** — Co-op talent advice checks who owns the menu. Reroll advice tracks hand changes and clears stale offers when a Star is spent.
+
 - **Desktop** — Open a recordings folder directly. Incomplete SSH archives are retried while the previous recording remains available.
 
 - **Desktop + In-game** — Settings shows recording, telemetry and overlay status locally or over SSH, including what Bridge is waiting for.
