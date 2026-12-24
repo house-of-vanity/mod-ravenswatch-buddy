@@ -111,6 +111,30 @@ impl Face<'_> {
             .sum()
     }
 
+    // Prefer a complete clause on each line. Otherwise balance the measured widths.
+    pub(super) fn split_hint<'a>(&self, text: &'a str, width: u32) -> Option<(&'a str, &'a str)> {
+        if self.measure(text, 13.) <= width as f32 {
+            return None;
+        }
+        let candidates = |separator: &'static str| {
+            text.match_indices(separator)
+                .map(move |(i, _)| {
+                    (
+                        text[..i].trim_end(),
+                        text[i + separator.len()..].trim_start(),
+                    )
+                })
+                .filter(|(a, b)| {
+                    !a.is_empty() && !b.is_empty() && !a.ends_with('·') && !b.starts_with('·')
+                })
+        };
+        let longest = |&(a, b): &(&str, &str)| self.measure(a, 13.).max(self.measure(b, 13.));
+        let best = |sep| candidates(sep).min_by(|a, b| longest(a).total_cmp(&longest(b)));
+        best(" · ")
+            .filter(|pair| longest(pair) <= width as f32)
+            .or_else(|| best(" "))
+    }
+
     pub(super) fn centered(
         &self,
         img: &mut RgbaImage,

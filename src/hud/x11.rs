@@ -139,7 +139,7 @@ fn run_display(
     };
     eprintln!("HUD surface {width_px}x{height_px}");
     let mut renderer = Renderer::new(width_px, font)?.with_game(path.ancestors().nth(3));
-    let placement = renderer.layout(width_px, height_px);
+    let mut placement = renderer.layout(width_px, height_px);
     conn.change_window_attributes(
         screen.root,
         &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
@@ -353,7 +353,8 @@ fn run_display(
                         None
                     });
                 }
-                let rgba = renderer.draw(p);
+                let (rgba, lift) = renderer.draw_with_lift(p);
+                placement.lift = lift;
                 if interactive {
                     mask = super::parchment::mask(&rgba);
                 }

@@ -231,8 +231,9 @@ fn display(
         if next != previous {
             if let Some((panel, ..)) = &next {
                 renderer.scale = (f32::from(w) / 1920.).clamp(0.85, 2.5);
-                let layout = renderer.layout(w, h);
-                let image = renderer.draw(panel);
+                let mut layout = renderer.layout(w, h);
+                let (image, lift) = renderer.draw_with_lift(panel);
+                layout.lift = lift;
                 let (x, y) = layout.visible(layout.default, image.height() as u16);
                 origin.x += x + (renderer.dimensions().0.saturating_sub(image.width()) / 2) as i32;
                 origin.y += y;
