@@ -301,7 +301,7 @@ fn menu_interval(sample: Option<&Snapshot>, state: &mut Discovery) -> Duration {
         return match probe {
             "search" if *attempts < 24 => {
                 *attempts += 1;
-                Duration::from_millis(25)
+                Duration::from_millis(12)
             }
             "confirm" if *attempts < 26 => {
                 *attempts += 1;
@@ -315,14 +315,15 @@ fn menu_interval(sample: Option<&Snapshot>, state: &mut Discovery) -> Duration {
     } else if let Some(Snapshot::Fresh(row)) = sample {
         // Cold searches can outlast the first burst. Reserve a short confirmation
         // even after backing off, without spinning on a permanently invalid menu.
-        let limit = match row.get("menu_wait").and_then(|v| v.as_str()) {
+        let wait = row.get("menu_wait").and_then(|v| v.as_str());
+        let limit = match wait {
             Some("searching") => 64,
             Some("confirming") => 66,
             _ => 32,
         };
         if *attempts < limit {
             *attempts += 1;
-            return Duration::from_millis(25);
+            return Duration::from_millis(if wait == Some("searching") { 12 } else { 25 });
         }
     }
     Duration::from_millis(250)
@@ -797,7 +798,7 @@ fn dialogue_search_is_bounded_and_reserves_a_quick_confirmation() {
         .as_millis()
     };
     for _ in 0..24 {
-        assert_eq!(delay("search"), 25);
+        assert_eq!(delay("search"), 12);
     }
     assert_eq!(delay("search"), 250);
     assert_eq!(delay("confirm"), 25);
@@ -820,13 +821,13 @@ fn cold_reward_has_its_own_budget_and_a_fast_final_confirmation() {
         .as_millis()
     };
     for _ in 0..64 {
-        assert_eq!(delay(2, "searching"), 25);
+        assert_eq!(delay(2, "searching"), 12);
     }
     assert_eq!(delay(2, "searching"), 250);
     assert_eq!(delay(2, "confirming"), 25);
     assert_eq!(delay(2, "confirming"), 25);
     assert_eq!(delay(2, "confirming"), 250);
-    assert_eq!(delay(3, "searching"), 25);
+    assert_eq!(delay(3, "searching"), 12);
 }
 
 #[cfg(any(test, windows, target_os = "linux"))]

@@ -709,6 +709,38 @@ fn primed_reward_rechecks_owner_and_waits_for_confirmation() {
     }
 }
 
+#[test]
+fn reward_location_survives_closing_but_stock_is_read_again() {
+    let mut g = reward_menu(1);
+    g.q(0x22000, 0x23000);
+    g.offer_item(0x23000, "Armor_Per_Object");
+    let mut menus = menus::Menus::default();
+    for _ in 0..2 {
+        selection(&g, &mut menus, [0, 1, 0]);
+    }
+    selection(&g, &mut menus, [0, 0, 0]);
+    g.offer_item(0x23000, "Reduce_Dash_CD");
+    struct Cached(Fixture);
+    impl Image for Cached {
+        fn base(&self) -> u64 {
+            self.0.base()
+        }
+        fn copy(&self, address: u64, dst: &mut [u8]) -> bool {
+            self.0.copy(address, dst)
+        }
+        fn regions(&self) -> Vec<Region> {
+            panic!("should reuse the verified address")
+        }
+    }
+    let g = Cached(g);
+    let mut row =
+        json!({"hero_count":1,"game_session_size":1,"skill_menu":0,"item_menu":1,"shop":0});
+    menus.observe(&g, LOCAL, row.as_object_mut().unwrap());
+    assert_eq!(row["menu_wait"], "confirming");
+    menus.observe(&g, LOCAL, row.as_object_mut().unwrap());
+    assert_eq!(row["stock_probe"], "Reduce_Dash_CD");
+}
+
 fn scene_fixture() -> Fixture {
     let mut g = Fixture::new();
     g.q(0x20000, g.base() + scene::CLASS);

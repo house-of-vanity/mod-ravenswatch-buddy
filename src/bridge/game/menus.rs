@@ -4,7 +4,7 @@ use crate::coach::Row;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const SELECTION: u64 = 0xf24af0;
-const SANDMAN: u64 = 0xf34000;
+pub(super) const SANDMAN: u64 = 0xf34000;
 const DROP: u64 = 0xf1c890;
 const ITEM_VIEW: u64 = 0xf27358;
 
@@ -325,9 +325,11 @@ pub(super) struct Menus {
 }
 
 impl Menus {
+    const MAX_HINTS: usize = 12;
+
     // Reuse blocks already read for chapter discovery. A candidate is never a hand.
     pub(super) fn prime(&mut self, g: &impl Image, address: u64) {
-        if self.candidates.len() < 12
+        if self.candidates.len() < Self::MAX_HINTS
             && super::valid(address)
             && !self.candidates.contains(&address)
             && g.ptr(address + 8)
@@ -336,6 +338,16 @@ impl Menus {
         {
             self.candidates.push(address);
         }
+    }
+
+    // Keep locations across intervening menus, never the offers themselves.
+    fn remember(&mut self, menu: u64) {
+        self.last_ui = Some(menu);
+        self.candidates.retain(|&m| m != menu);
+        if self.candidates.len() == Self::MAX_HINTS {
+            self.candidates.remove(0);
+        }
+        self.candidates.push(menu);
     }
 
     fn warm_menu(&mut self, g: &impl Image, hero: u64, row: &Row) {
@@ -353,10 +365,10 @@ impl Menus {
             .copied()
             .chain(self.last_ui.filter(|m| !self.candidates.contains(m)))
             .filter(|&m| self.sample(g, m, hero, row).is_some());
-        if let Some(m) = valid.next()
-            && valid.next().is_none()
-        {
+        let found = valid.next().filter(|_| valid.next().is_none());
+        if let Some(m) = found {
             self.located = Some(m);
+            self.last_ui = Some(m);
         }
     }
 
@@ -427,7 +439,7 @@ impl Menus {
                     && let Some(data) = self.sample(g, m, hero, row)
                 {
                     self.located = Some(m);
-                    self.last_ui = Some(m);
+                    self.remember(m);
                     self.cooldown = 3;
                     self.ranges.clear();
                     return Some(data);

@@ -7,6 +7,8 @@ use std::{
     path::Path,
 };
 
+#[cfg(any(test, target_os = "linux"))]
+mod steam;
 #[cfg(target_os = "linux")]
 mod watch;
 #[cfg(target_os = "linux")]
