@@ -8,6 +8,9 @@
 
 ### Fixed
 
+- **In-game** — On SteamOS and Linux, Auto now detects Steam’s enabled PNG folder when Buddy has no folder configured. Steam’s originals stay untouched.
+- **In-game** — Remember menu locations across visits, check for Sandman while loading and shorten the delay between search attempts without skipping offer confirmation.
+
 - **In-game** — Show the ready banner at the first main menu, including when you resume without visiting hero selection.
 
 - **In-game** — Prepare the overlay during chapter loading. Keep a resumed solo run linked when early Hourglass rewards change your level or shards before the first reading, and skip the hint if those shards were already collected.
