@@ -65,7 +65,7 @@ pub(super) struct Phase {
     pub exited: bool,
     pub opening: bool,
     pub generation: u64,
-    loading: bool,
+    pub loading: bool,
     new_run: bool,
     lobby: bool,
 }
@@ -545,6 +545,9 @@ impl Hourglass {
         if self.started.is_none() {
             return;
         }
+        if self.shards.is_none() && row.get("resume_chapter") == row.get("chapter") {
+            self.shards = row.get("resume_shards").and_then(|v| v.as_f64());
+        }
         let gained = row
             .get("shards")
             .and_then(|v| v.as_f64())
@@ -586,4 +589,80 @@ fn hourglass_expires_even_when_the_chapter_clock_is_frozen() {
         assert!(sample(20 + delay, reward));
         assert!(sample(21 + delay, json!({})));
     }
+}
+
+#[derive(Default)]
+pub(super) struct Startup {
+    loading: Option<std::time::Instant>,
+    entered: Option<std::time::Instant>,
+}
+impl Startup {
+    pub fn load(&mut self, now: std::time::Instant) {
+        *self = Self {
+            loading: Some(now),
+            entered: None,
+        };
+    }
+    pub fn enter(&mut self, now: std::time::Instant) -> bool {
+        if self.entered.is_some() {
+            return false;
+        }
+        self.entered = Some(now);
+        true
+    }
+    pub fn delay(
+        &self,
+        now: std::time::Instant,
+        loading: bool,
+        playing: bool,
+    ) -> Option<std::time::Duration> {
+        use std::time::Duration;
+        if loading
+            && self
+                .loading
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(20))
+        {
+            Some(Duration::from_millis(75))
+        } else if playing
+            && self
+                .entered
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(6))
+        {
+            Some(Duration::from_millis(12))
+        } else {
+            None
+        }
+    }
+}
+#[test]
+fn discovery_bursts_are_bounded_and_reset_per_load() {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let mut startup = Startup::default();
+    startup.load(now);
+    let at = |n| now + Duration::from_secs(n);
+    assert_eq!(
+        startup.delay(now, true, false),
+        Some(Duration::from_millis(75))
+    );
+    assert_eq!(startup.delay(at(20), true, false), None);
+    assert!(startup.enter(at(21)));
+    assert!(!startup.enter(at(22)));
+    assert_eq!(
+        startup.delay(at(22), false, true),
+        Some(Duration::from_millis(12))
+    );
+    assert_eq!(startup.delay(at(22), false, false), None);
+    assert_eq!(startup.delay(at(27), false, true), None);
+    startup.load(at(50));
+    assert!(startup.enter(at(51)));
+}
+
+#[test]
+fn opening_shards_hide_hint_even_if_collected_before_first_frame() {
+    let mut hint = Hourglass::default();
+    let mut row = serde_json::json!({"chapter":2,"resume_chapter":2,"resume_shards":133,"shards":279,"play_ms":0,"paused":0});
+    hint.observe(row.as_object_mut().unwrap(), std::time::Instant::now());
+    assert_eq!(row["recording_hide_hourglass"], true);
+    assert!(row.get("hourglass_used").is_none());
 }

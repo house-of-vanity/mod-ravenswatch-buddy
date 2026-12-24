@@ -45,6 +45,11 @@ impl LiveProfile {
     }
 
     #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn startup_delay(&self) -> Option<std::time::Duration> {
+        self.native.as_ref()?.startup_delay()
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn menu_changed(&self) -> bool {
         self.native
             .as_ref()
