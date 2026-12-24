@@ -545,6 +545,9 @@ impl Hourglass {
         if self.started.is_none() {
             return;
         }
+        if self.shards.is_none() && row.get("resume_chapter") == row.get("chapter") {
+            self.shards = row.get("resume_shards").and_then(|v| v.as_f64());
+        }
         let gained = row
             .get("shards")
             .and_then(|v| v.as_f64())
@@ -653,4 +656,13 @@ fn discovery_bursts_are_bounded_and_reset_per_load() {
     assert_eq!(startup.delay(at(27), false, true), None);
     startup.load(at(50));
     assert!(startup.enter(at(51)));
+}
+
+#[test]
+fn opening_shards_hide_hint_even_if_collected_before_first_frame() {
+    let mut hint = Hourglass::default();
+    let mut row = serde_json::json!({"chapter":2,"resume_chapter":2,"resume_shards":133,"shards":279,"play_ms":0,"paused":0});
+    hint.observe(row.as_object_mut().unwrap(), std::time::Instant::now());
+    assert_eq!(row["recording_hide_hourglass"], true);
+    assert!(row.get("hourglass_used").is_none());
 }
