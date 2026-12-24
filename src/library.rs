@@ -299,11 +299,11 @@ fn menu_interval(sample: Option<&Snapshot>, state: &mut Discovery) -> Duration {
     {
         // A map or pause screen can also start a search. Limit the burst on handhelds.
         return match probe {
-            "search" if *attempts < 12 => {
+            "search" if *attempts < 24 => {
                 *attempts += 1;
-                Duration::from_millis(75)
+                Duration::from_millis(25)
             }
-            "confirm" if *attempts < 14 => {
+            "confirm" if *attempts < 26 => {
                 *attempts += 1;
                 Duration::from_millis(25)
             }
@@ -794,8 +794,8 @@ fn dialogue_search_is_bounded_and_reserves_a_quick_confirmation() {
         )
         .as_millis()
     };
-    for _ in 0..12 {
-        assert_eq!(delay("search"), 75);
+    for _ in 0..24 {
+        assert_eq!(delay("search"), 25);
     }
     assert_eq!(delay("search"), 250);
     assert_eq!(delay("confirm"), 25);

@@ -491,17 +491,7 @@ fn native_camp_requires_a_live_dialogue_and_known_scenario() {
     };
     assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
     observe(&g, 0, 1);
-    g.member(MENU, 0xf24af0, 0x20800);
-    g.q(MENU + 0x148, 0x21000);
-    g.q(MENU + 0x88, 2);
-    g.q(MENU + 0x158, g.base() + 0x2f11b0);
-    g.q(0x21000, g.base() + 0xf1e4b0);
-    g.q(0x210f8, MENU);
-    g.q(0x21080, 0x22000);
-    g.member(0x22000, 0xf0e918, 0x23000);
-    g.q(0x23028, 0x24000);
-    g.q(0x24008, 0x25000);
-    g.put(0x25000, b"Refugee_Scenario_Old_Man_4.entity.ot\0");
+    add_refugee(&mut g);
     let first = observe(&g, 1, 1);
     assert!(!first.contains_key("selection_screen"));
     assert_eq!(first["recording_dialogue_probe"], "confirm");
@@ -783,4 +773,50 @@ fn watch_only_reads_validated_menu_flags_and_detects_both_edges() {
     g.image.f(0x23848, 1.);
     g.image.q(0x22040, 0);
     assert!(!reader.menu_changed(&g));
+}
+
+fn add_refugee(g: &mut Fixture) {
+    g.member(MENU, 0xf24af0, 0x20800);
+    g.q(MENU + 0x148, 0x21000);
+    g.q(MENU + 0x88, 2);
+    g.q(MENU + 0x158, g.base() + 0x2f11b0);
+    g.q(0x21000, g.base() + 0xf1e4b0);
+    g.q(0x210f8, MENU);
+    g.q(0x21080, 0x22000);
+    g.member(0x22000, 0xf0e918, 0x23000);
+    g.q(0x23028, 0x24000);
+    g.q(0x24008, 0x25000);
+    g.put(0x25000, b"Refugee_Scenario_Old_Man_4.entity.ot\0");
+}
+
+#[test]
+fn primed_dialogue_needs_no_search_and_clears_on_close() {
+    struct NoSearch(Fixture);
+    impl Image for NoSearch {
+        fn base(&self) -> u64 {
+            self.0.base()
+        }
+        fn copy(&self, address: u64, dst: &mut [u8]) -> bool {
+            self.0.copy(address, dst)
+        }
+        fn regions(&self) -> Vec<Region> {
+            panic!("primed dialogue should not rescan")
+        }
+    }
+    let mut g = NoSearch(Fixture::new());
+    add_refugee(&mut g.0);
+    let mut menus = menus::Menus::default();
+    menus.prime(&g, MENU);
+    let mut frame = |paused| {
+        let mut row = json!({"paused":paused,"hero_count":1,"game_session_size":1,"skill_menu":0,"item_menu":0,"shop":0});
+        menus.observe(&g, LOCAL, row.as_object_mut().unwrap());
+        row
+    };
+    for _ in 0..2 {
+        assert!(frame(0).get("selection_context").is_none());
+        let pending = frame(1);
+        assert!(pending.get("selection_context").is_none());
+        assert_eq!(pending["recording_dialogue_probe"], "confirm");
+        assert_eq!(frame(1)["selection_context"], "Refugee_Scenario_Old_Man_4");
+    }
 }
