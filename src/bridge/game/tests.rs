@@ -523,8 +523,11 @@ fn native_camp_requires_a_live_dialogue_and_known_scenario() {
     g.q(0x23028, 0x24000);
     g.q(0x24008, 0x25000);
     g.put(0x25000, b"Refugee_Scenario_Old_Man_4.entity.ot\0");
-    assert!(!observe(&g, 1, 1).contains_key("selection_screen"));
+    let first = observe(&g, 1, 1);
+    assert!(!first.contains_key("selection_screen"));
+    assert_eq!(first["recording_dialogue_probe"], "confirm");
     let row = observe(&g, 1, 1);
+    assert!(!row.contains_key("recording_dialogue_probe"));
     assert_eq!(row["selection_context"], "Refugee_Scenario_Old_Man_4");
     let crate::screens::Screen::Hint(advice) = crate::screens::classify(&row) else {
         panic!("missing camp hint")

@@ -440,6 +440,10 @@ impl Menus {
                 };
                 row.insert("menu_wait".into(), reason.into());
             }
+            // Pausing alone is ambiguous. Request a brief faster scan without publishing a choice.
+            if kind == Kind::Dialogue && !self.exhausted && self.located.is_none() {
+                row.insert("recording_dialogue_probe".into(), "search".into());
+            }
             self.pending = None;
             return;
         };
@@ -452,6 +456,8 @@ impl Menus {
         {
             if kind != Kind::Dialogue {
                 row.insert("menu_wait".into(), "confirming".into());
+            } else {
+                row.insert("recording_dialogue_probe".into(), "confirm".into());
             }
             self.pending = Some((sample, stars));
             return;
