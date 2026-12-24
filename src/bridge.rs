@@ -44,6 +44,13 @@ impl LiveProfile {
         })
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn menu_changed(&self) -> bool {
+        self.native
+            .as_ref()
+            .is_some_and(|provider| provider.menu_changed())
+    }
+
     fn read(path: &std::path::Path) -> Result<Snapshot> {
         Ok(inspect(path)?)
     }

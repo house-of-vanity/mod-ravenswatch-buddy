@@ -246,29 +246,8 @@ fn all_hero_templates_match_the_catalog() {
 
 #[test]
 fn scene_values_require_matching_chapter_type_and_stable_table() {
-    let mut g = Fixture::new();
-    g.q(0x20000, g.base() + scene::CLASS);
-    g.q(0x20098, 0x21000);
-    g.q(0x200a0, 0x22000);
-    g.q(0x200b0, 31);
-    g.q(0x25000, g.base() + 0xf128d0);
-    for (i, key, n) in [
-        (0, 0x181d17fd, 1.),
-        (1, 0x189e4b06, 1.25),
-        (2, 0x2bc7662e, 1.),
-        (3, 0x187310ec, 1.),
-        (4, 0x25c606ac, 0.25),
-        (5, 0x1e533557, 1080.),
-        (6, 0x1e5c3007, 1.1),
-        (7, 0x18ab57ca, 1.),
-    ] {
-        let entry = 0x23000 + i * 256;
-        g.q(0x22000 + i * 8, entry);
-        g.q(entry, key);
-        g.q(entry + 8, 0x25000);
-        g.q(entry + 0x40, 4);
-        g.f(entry + 0x48, n);
-    }
+    let mut g = scene_fixture();
+
     let scene = scene::Scene::find(&g, 0x20000).unwrap();
     let mut row = crate::coach::Row::new();
     assert!(scene.read(&g, &mut row));
@@ -738,4 +717,70 @@ fn primed_reward_rechecks_owner_and_waits_for_confirmation() {
     for _ in 0..2 {
         assert!(!selection(&g, &mut menus, [0, 1, 0]).contains_key("stock_probe"));
     }
+}
+
+fn scene_fixture() -> Fixture {
+    let mut g = Fixture::new();
+    g.q(0x20000, g.base() + scene::CLASS);
+    g.q(0x20098, 0x21000);
+    g.q(0x200a0, 0x22000);
+    g.q(0x200b0, 31);
+    g.q(0x25000, g.base() + 0xf128d0);
+    for (i, key, n) in [
+        (0, 0x181d17fd, 1.),
+        (1, 0x189e4b06, 1.25),
+        (2, 0x2bc7662e, 1.),
+        (3, 0x187310ec, 1.),
+        (4, 0x25c606ac, 0.25),
+        (5, 0x1e533557, 1080.),
+        (6, 0x1e5c3007, 1.1),
+        (7, 0x18ab57ca, 1.),
+        (8, 0x1e408ac5, 0.),
+        (9, 0x162b18c8, 0.),
+        (10, 0x1b4aab3e, 0.),
+        (11, 0xd53e08e5, 0.),
+    ] {
+        let entry = 0x23000 + i * 256;
+        g.q(0x22000 + i * 8, entry);
+        g.q(entry, key);
+        g.q(entry + 8, 0x25000);
+        g.q(entry + 0x40, 4);
+        g.f(entry + 0x48, n);
+    }
+
+    g
+}
+
+#[test]
+fn watch_only_reads_validated_menu_flags_and_detects_both_edges() {
+    let mut g = CountReads {
+        image: scene_fixture(),
+        calls: Default::default(),
+        replace: None,
+        seen: Default::default(),
+    };
+    let mut reader = Reader {
+        scene: scene::Scene::find(&g, 0x20000),
+        ..Default::default()
+    };
+    reader.enrich(&g, &mut crate::coach::Row::new());
+    g.calls.set(0);
+    assert!(!reader.menu_changed(&g));
+    assert!(g.calls.get() <= 30);
+    for n in 8..12 {
+        let field = 0x23048 + n * 256;
+        g.image.f(field, 1.);
+        assert!(reader.menu_changed(&g));
+        reader.enrich(&g, &mut crate::coach::Row::new());
+        assert!(!reader.menu_changed(&g));
+        g.image.f(field, 0.);
+        assert!(reader.menu_changed(&g));
+        reader.enrich(&g, &mut crate::coach::Row::new());
+        g.image.f(field, 2.);
+        assert!(!reader.menu_changed(&g));
+        g.image.f(field, 0.);
+    }
+    g.image.f(0x23848, 1.);
+    g.image.q(0x22040, 0);
+    assert!(!reader.menu_changed(&g));
 }

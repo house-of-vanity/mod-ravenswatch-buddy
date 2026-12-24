@@ -399,6 +399,9 @@ pub(crate) fn capture_until(
         let mut sample = profile.sample_recording(state, true)?;
 
         let interval = menu_interval(sample.as_ref(), &mut discovery);
+        #[cfg(any(windows, target_os = "linux"))]
+        let watch =
+            matches!(&sample, Some(Snapshot::Fresh(row)) if row.contains_key("bridge_provider"));
         if let Some(snapshot) = &sample {
             publish(snapshot);
         }
@@ -492,6 +495,11 @@ pub(crate) fn capture_until(
         }
         if done {
             break;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        if watch {
+            wait_for_menu(interval, stop, || profile.menu_changed());
+            continue;
         }
         std::thread::sleep(interval);
     }
@@ -817,4 +825,31 @@ fn cold_reward_has_its_own_budget_and_a_fast_final_confirmation() {
     assert_eq!(delay(2, "confirming"), 25);
     assert_eq!(delay(2, "confirming"), 250);
     assert_eq!(delay(3, "searching"), 25);
+}
+
+#[cfg(any(test, windows, target_os = "linux"))]
+fn wait_for_menu(interval: Duration, stop: &AtomicBool, changed: impl Fn() -> bool) {
+    let end = Instant::now() + interval;
+    let tick = Duration::from_millis(25);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        std::thread::sleep(left.min(tick));
+        if left <= tick || stop.load(Ordering::Relaxed) || changed() {
+            break;
+        }
+    }
+}
+
+#[test]
+fn menu_watch_interrupts_idle_wait_but_does_not_duplicate_fast_polls() {
+    let stop = AtomicBool::new(false);
+    let polls = std::cell::Cell::new(0);
+    let changed = || {
+        polls.set(polls.get() + 1);
+        true
+    };
+    wait_for_menu(Duration::from_millis(250), &stop, changed);
+    assert_eq!(polls.get(), 1);
+    wait_for_menu(Duration::from_millis(25), &stop, changed);
+    assert_eq!(polls.get(), 1);
 }
