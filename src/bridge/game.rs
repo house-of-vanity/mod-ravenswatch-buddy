@@ -342,6 +342,8 @@ impl Reader {
         let find = memchr::memmem::Finder::new(&needle);
         let xp_needle = (game.base() + LEVEL).to_le_bytes();
         let xp_find = memchr::memmem::Finder::new(&xp_needle);
+        let ui_needle = (game.base() + menus::SELECTION).to_le_bytes();
+        let ui_find = memchr::memmem::Finder::new(&ui_needle);
         let scene_needle = (game.base() + scene::CLASS).to_le_bytes();
         let scene_find = memchr::memmem::Finder::new(&scene_needle);
         let mut block = vec![0; 256 * 1024];
@@ -367,6 +369,9 @@ impl Reader {
             budget = budget.saturating_sub(n);
             if !game.copy(start, &mut block[..n]) {
                 continue;
+            }
+            for offset in ui_find.find_iter(&block[..n]) {
+                self.menus.prime(game, start + offset as u64);
             }
             for offset in scene_find.find_iter(&block[..n]) {
                 if let Some(scene) = scene::Scene::find(game, start + offset as u64)

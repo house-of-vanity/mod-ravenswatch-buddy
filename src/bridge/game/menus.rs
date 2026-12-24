@@ -3,7 +3,7 @@ use super::{ENTITY, Image, Region, loadout::OBJECT, resource};
 use crate::coach::Row;
 use std::collections::{BTreeMap, BTreeSet};
 
-const SELECTION: u64 = 0xf24af0;
+pub(super) const SELECTION: u64 = 0xf24af0;
 const SANDMAN: u64 = 0xf34000;
 const DROP: u64 = 0xf1c890;
 const ITEM_VIEW: u64 = 0xf27358;
@@ -318,10 +318,47 @@ pub(super) struct Menus {
     exhausted: bool,
     // UI components tend to share the same heap across encounters.
     last_ui: Option<u64>,
+    candidates: Vec<u64>,
+    discovery: Option<std::time::Instant>,
+    discovery_ms: Option<u64>,
     block: Vec<u8>,
 }
 
 impl Menus {
+    // Reuse blocks already read for chapter discovery. A candidate is never a hand.
+    pub(super) fn prime(&mut self, g: &impl Image, address: u64) {
+        if self.candidates.len() < 12
+            && super::valid(address)
+            && !self.candidates.contains(&address)
+            && g.ptr(address + 8)
+                .and_then(|owner| members(g, owner))
+                .is_some_and(|list| list.contains(&address))
+        {
+            self.candidates.push(address);
+        }
+    }
+
+    fn warm_item(&mut self, g: &impl Image, hero: u64, row: &Row) {
+        // The hero's talent UI is a useful locality hint even before the first level-up.
+        if self.last_ui.is_none()
+            && let Some(m) = g.ptr(hero + 0x1008)
+            && g.typed(m, SELECTION)
+            && g.ptr(m + 0x148) == Some(hero)
+        {
+            self.last_ui = Some(m);
+        }
+        let mut valid = self
+            .candidates
+            .iter()
+            .copied()
+            .filter(|&m| self.sample(g, m, hero, row).is_some());
+        if let Some(m) = valid.next()
+            && valid.next().is_none()
+        {
+            self.located = Some(m);
+        }
+    }
+
     fn sample(&self, g: &impl Image, m: u64, hero: u64, row: &Row) -> Option<Row> {
         let kind = self.kind?;
         if !g.typed(m, kind.class()) || !members(g, g.ptr(m + 8)?)?.contains(&m) {
@@ -405,10 +442,15 @@ impl Menus {
             *self = Self {
                 kind: active,
                 last_ui: self.last_ui,
+                candidates: std::mem::take(&mut self.candidates),
+                discovery: active.map(|_| std::time::Instant::now()),
                 block: std::mem::take(&mut self.block),
                 serial: self.serial + u64::from(active.is_some()),
                 ..Self::default()
             };
+            if active == Some(Kind::Item) {
+                self.warm_item(g, hero, row);
+            }
         }
         let Some(kind) = active else { return };
         let (screen, tag) = match kind {
@@ -485,6 +527,12 @@ impl Menus {
                 row.insert("selection_blocked".into(), true.into());
                 return;
             }
+        }
+        if let Some(start) = self.discovery.take() {
+            self.discovery_ms = Some(start.elapsed().as_millis() as u64);
+        }
+        if let Some(ms) = self.discovery_ms {
+            row.insert("menu_discovery_ms".into(), ms.into());
         }
         row.extend(sample);
     }

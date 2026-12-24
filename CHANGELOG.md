@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **In-game** — The overlay now labels the existing speed bonus “Attack speed”.
+
 ### Fixed
+
+- **In-game** — Clear the main menu banner as loading begins. Dismiss the Hourglass hint after opening rewards or 12 seconds, even when the chapter clock stands still.
+- **In-game** — Look for item menus during chapter startup and confirm choices sooner after a long search. Record how long each menu took to identify for troubleshooting.
 
 - **In-game** — Long single hints wrap into two centered lines and expand upward above the minimap. Equal picks keep their side-by-side layout.
 - **In-game** — Refugee offers get a shorter discovery and confirmation interval. Arjan’s copy price and affordability check now include Dreamcatcher discounts.

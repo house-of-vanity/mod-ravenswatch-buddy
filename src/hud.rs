@@ -46,7 +46,7 @@ fn bonuses(row: &Row) -> Vec<(String, String)> {
 fn attack_speed_tracks_permanent_bonuses_and_piper_note_frequency() {
     let mut row = serde_json::json!({"hero_name":"Pied Piper","held_talents":"Skill Controller Attack Move Speed","talent_tiers":"Skill Controller Attack Move Speed=3","item_stacks":{"Damage_Attack":3}});
     let rate = |r: &serde_json::Value| bonuses(r.as_object().unwrap());
-    assert_eq!(rate(&row), [("Est. attack speed".into(), "+25%".into())]);
+    assert_eq!(rate(&row), [("Attack speed".into(), "+25%".into())]);
     row["held_talents"] =
         "Skill Controller Attack Move Speed|Skill Controller Basic Big Shots".into();
     assert_eq!(rate(&row)[1], ("Est. note rate".into(), "-25%".into()));
@@ -124,6 +124,7 @@ fn hourglass_prompt(row: &Row) -> Option<&'static str> {
         return None;
     }
     if row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+        && !row.contains_key("recording_hide_hourglass")
         && !row.contains_key("hourglass_used")
         && row
             .get("last_map_hourglass_time_ratio")
@@ -632,6 +633,7 @@ mod tests {
             ("chapter", 0.into()),
             ("shop", 1.into()),
             ("play_ms", 12000.into()),
+            ("recording_hide_hourglass", true.into()),
             ("hourglass_used", true.into()),
             ("last_map_hourglass_time_ratio", 0.into()),
             ("paused", 1.into()),
