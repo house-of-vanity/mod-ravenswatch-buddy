@@ -670,3 +670,20 @@ fn opening_shards_hide_hint_even_if_collected_before_first_frame() {
     assert_eq!(row["recording_hide_hourglass"], true);
     assert!(row.get("hourglass_used").is_none());
 }
+
+#[test]
+fn startup_banner_clears_on_direct_resume_and_never_resets_a_live_run() {
+    let mut journal = Journal::new(Path::new("."), SystemTime::UNIX_EPOCH);
+    let version = b"00-00-00 INFO     | Build version: 1.06.02.03.27532 2026/11/23 #faedd199ce\r\n";
+    journal.ingest(version);
+    assert!(journal.phase.in_lobby());
+    assert_eq!(journal.phase.run, 0);
+    journal.ingest(b"00-01-00 INFO     | LevelGs::StateSpawnUiIn\r\n");
+    assert!(!journal.phase.in_lobby());
+    journal.ingest(b"00-01-03 INFO     | LevelGs::StateLoadingResource - Loading level Map_Avalon_LiveOps_Update5.level.ot\n00-01-17 INFO     | LevelGs::StateInGame\n");
+    journal.ingest(version);
+    assert!(!journal.phase.in_lobby());
+    assert!(journal.phase.playing && journal.phase.opening);
+    assert_eq!(journal.phase.chapter, Some(2));
+    assert_eq!(journal.phase.run, 1);
+}
