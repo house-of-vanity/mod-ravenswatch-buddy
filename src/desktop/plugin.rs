@@ -3,6 +3,47 @@ pub use super::App as Desktop;
 use super::*;
 pub use crate::hud::control::{Control, Paint, install_sink};
 pub use crate::hud::layout::BLOCKS;
+/// Match the standalone viewer: Gamescope unless explicitly forced windowed.
+pub fn gamescope_mode() -> bool {
+    gaming_mode(
+        std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some(),
+        std::env::var_os("RW_BUDDY_WINDOWED").is_some(),
+    )
+}
+
+fn gaming_mode(gamescope: bool, windowed: bool) -> bool {
+    gamescope && !windowed
+}
+
+/// The host initializes this before SDL/controllers and polls it even when
+/// another game's view is active. Register only once per Gaming Mode process.
+pub fn gamescope_stop() -> Result<Arc<AtomicBool>> {
+    gamescope_stop_for(gamescope_mode())
+}
+
+fn gamescope_stop_for(game_mode: bool) -> Result<Arc<AtomicBool>> {
+    if !game_mode {
+        return Ok(Arc::new(AtomicBool::new(false)));
+    }
+    static STOP: std::sync::OnceLock<std::result::Result<Arc<AtomicBool>, String>> =
+        std::sync::OnceLock::new();
+    match STOP.get_or_init(|| register_stop().map_err(|error| error.to_string())) {
+        Ok(stop) => Ok(stop.clone()),
+        Err(error) => Err(error.clone().into()),
+    }
+}
+
+pub(super) fn register_stop() -> std::io::Result<Arc<AtomicBool>> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let interrupt = signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone())?;
+    if let Err(error) = signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone()) {
+        // Do not leave a partial signal registration behind on failure.
+        signal_hook::low_level::unregister(interrupt);
+        return Err(error);
+    }
+    Ok(stop)
+}
+
 pub fn layout_path() -> Result<PathBuf> {
     Ok(crate::paths::current()?.config.join("hud.json"))
 }
@@ -75,13 +116,20 @@ pub fn prepare() -> Result<Prepared> {
 
 impl Prepared {
     pub fn open(self, ctx: &egui::Context) -> Desktop {
+        let game_mode = gamescope_mode();
+        // A host should already have initialized this Gaming Mode flag before
+        // controller startup. Desktop embedding does not install handlers.
+        let stop = gamescope_stop_for(game_mode).unwrap_or_else(|error| {
+            eprintln!("Ravenswatch Buddy: cannot register Steam shutdown signals: {error}");
+            Arc::new(AtomicBool::new(false))
+        });
         Desktop::new(
             ctx,
-            false,
+            game_mode,
             self.source,
             self.value,
             input::Controls::new(),
-            Arc::new(AtomicBool::new(false)),
+            stop,
         )
     }
 }
@@ -246,5 +294,27 @@ pub fn record() -> Result<()> {
         Some("launch") => crate::hud::windows::independent(&game, true),
         Some("native") => crate::hud::windows::independent(&game, false),
         _ => Err("Expected launch or native".into()),
+    }
+}
+
+#[cfg(test)]
+mod gamescope_tests {
+    use super::*;
+
+    #[test]
+    fn detection_matches_standalone_and_windowed_override_wins() {
+        assert!(gaming_mode(true, false));
+        assert!(!gaming_mode(true, true));
+        assert!(!gaming_mode(false, false));
+        assert!(!gaming_mode(false, true));
+    }
+
+    #[test]
+    fn hosted_desktop_shutdown_flags_are_not_global() {
+        let first = gamescope_stop_for(false).unwrap();
+        let second = gamescope_stop_for(false).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        first.store(true, Ordering::Relaxed);
+        assert!(!second.load(Ordering::Relaxed));
     }
 }

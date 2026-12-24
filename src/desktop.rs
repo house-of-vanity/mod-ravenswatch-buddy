@@ -91,8 +91,7 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
     let icon = include_bytes!("../data/app-icon-macos.png");
     #[cfg(not(target_os = "macos"))]
     let icon = include_bytes!("../data/app-icon.png");
-    let game_mode = std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some()
-        && std::env::var_os("RW_BUDDY_WINDOWED").is_none();
+    let game_mode = plugin::gamescope_mode();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(eframe::icon_data::from_png_bytes(icon)?)
@@ -104,10 +103,12 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
         ..Default::default()
     };
     // Steam sends SIGTERM. Claim it before SDL can translate it to an SDL_QUIT event.
-    let stop = Arc::new(AtomicBool::new(false));
-    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
-        signal_hook::flag::register(signal, stop.clone())?;
-    }
+    let stop = if game_mode {
+        plugin::gamescope_stop()?
+    } else {
+        // Standalone desktop has always owned its process's shutdown.
+        plugin::register_stop()?
+    };
     let controls = input::Controls::new();
     eframe::run_native(
         "Ravenswatch Buddy",
