@@ -83,8 +83,9 @@ pub(crate) fn render(
             .as_deref()
             .map(Path::new),
     );
-    let placement = renderer.layout(width, height);
-    let hud = renderer.draw(&panel);
+    let mut placement = renderer.layout(width, height);
+    let (hud, lift) = renderer.draw_with_lift(&panel);
+    placement.lift = lift;
     let (x, y) = placement.visible(placement.default, hud.height() as u16);
     let left = (renderer.dimensions().0.saturating_sub(hud.width())) / 2;
     let pos = at.map_or((x + left as i32, y), |[x, y]| (i32::from(x), i32::from(y)));

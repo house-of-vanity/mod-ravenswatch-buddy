@@ -278,6 +278,23 @@ fn awaiting_choices(sample: Option<&Snapshot>) -> bool {
     })
 }
 fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
+    if let Some(Snapshot::Fresh(row)) = sample
+        && row.get("bridge_provider").is_some_and(|s| s == "native")
+        && let Some(probe) = row.get("recording_dialogue_probe").and_then(|v| v.as_str())
+    {
+        // A map or pause screen can also start a search. Limit the burst on handhelds.
+        return match probe {
+            "search" if *attempts < 12 => {
+                *attempts += 1;
+                Duration::from_millis(75)
+            }
+            "confirm" if *attempts < 14 => {
+                *attempts += 1;
+                Duration::from_millis(25)
+            }
+            _ => Duration::from_millis(250),
+        };
+    }
     if !awaiting_choices(sample) {
         *attempts = 0;
     } else if *attempts < 32 {
@@ -732,4 +749,26 @@ fn discovery_polling_is_bounded_and_only_for_unresolved_native_menus() {
     assert_eq!(delay(&row), 250);
     row.remove("shop_slots");
     assert_eq!(delay(&row), 25);
+}
+
+#[test]
+fn dialogue_search_is_bounded_and_reserves_a_quick_confirmation() {
+    let mut attempts = 0;
+    let mut delay = |probe: &str| {
+        let row = serde_json::json!({"bridge_provider":"native","recording_dialogue_probe":probe});
+        menu_interval(
+            Some(&Snapshot::Fresh(row.as_object().unwrap().clone())),
+            &mut attempts,
+        )
+        .as_millis()
+    };
+    for _ in 0..12 {
+        assert_eq!(delay("search"), 75);
+    }
+    assert_eq!(delay("search"), 250);
+    assert_eq!(delay("confirm"), 25);
+    assert_eq!(delay("confirm"), 25);
+    assert_eq!(delay("confirm"), 250);
+    assert_eq!(menu_interval(None, &mut attempts).as_millis(), 250);
+    assert_eq!(attempts, 0);
 }

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **In-game** — Long single hints wrap into two centered lines and expand upward above the minimap. Equal picks keep their side-by-side layout.
+- **In-game** — Refugee offers get a shorter discovery and confirmation interval. Arjan’s copy price and affordability check now include Dreamcatcher discounts.
+
 ## [0.4.0] - 2026-12-24
 
 Buddy now runs alongside Ravenswatch without a mod manager. Start the game, get suggestions during your run and follow along from another computer. The gaming device records even when Desktop Buddy is closed.
