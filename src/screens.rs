@@ -173,8 +173,23 @@ pub fn classify(row: &Row) -> Screen {
         let stars = row.get("rerolls").and_then(Value::as_u64);
         let short = |cost| crate::items::balance(row).is_some_and(|n| n < cost);
         let cost = match resident {
-            Some("Arjan") if short(100) => "Consumable costs 5 Armor · Save 100 shards for a copy",
-            Some("Arjan") => "100 shards · Duplicate a random owned object",
+            Some("Arjan") => {
+                let Some(price) = crate::items::global_price_factor(row)
+                    .map(|factor| (100. * factor).round() as u32)
+                    .filter(|&n| n > 0)
+                else {
+                    return hint(
+                        "Arjan",
+                        "Duplicate a random object · Or pay 5 Armor for a consumable",
+                    );
+                };
+                let detail = if short(price) {
+                    format!("Copy costs {price} shards · Consumable costs 5 Armor")
+                } else {
+                    format!("{price} shards · Duplicate a random object")
+                };
+                return hint("Arjan", &detail);
+            }
             Some("Shylock") => "Rare → 300 shards · Epic → 450 · Check sets first",
             Some("Maria") => "Swap within a rarity or keep your set and take a consumable",
             Some("Dodger") => "Keep your object for a Star or trade for a random one",
@@ -203,7 +218,7 @@ pub fn classify(row: &Row) -> Screen {
             Some("Lise") if short(40) => "Decline payment for 1 Vitality",
             Some("Lise") => "40 shards for 5 Vitality · 1 for free",
             Some("Rosina") if risky => "Blue potion · Take 50 Shield",
-            Some("Rosina") => "Red grants Strength for 90s · Blue grants Shield",
+            Some("Rosina") => "Red · Strength for 90s · Blue · Shield",
             _ => trade,
         };
         return hint(resident.unwrap_or("Refugees’ Camp"), cost);
@@ -576,4 +591,24 @@ fn camp_hints_follow_the_confirmed_deal_and_balance() {
         assert_eq!(h.title, name);
         assert!(h.detail.contains(detail), "{name}: {}", h.detail);
     }
+}
+
+#[test]
+fn arjan_uses_the_global_discount_for_price_and_affordability() {
+    let mut row = serde_json::json!({"hero_name":"Pied Piper","hp":90,"hero_count":1,"game_session_size":1,
+        "selection_screen":"SelectionMenu","selection_kind":"refugee","selection_context":"Refugee_Scenario_Old_Man_4",
+        "shards":90,"dream_shard_costs_modifier":1,"reduce_all_dream_shard_prices":0.8999999761581421,
+        "reduce_sandman_dream_shard_prices":0.5});
+    let detail = |r: &Value| match classify(r.as_object().unwrap()) {
+        Screen::Hint(h) => h.detail,
+        _ => panic!("missing Arjan"),
+    };
+    assert_eq!(detail(&row), "90 shards · Duplicate a random object");
+    row["shards"] = 89.into();
+    assert_eq!(
+        detail(&row),
+        "Copy costs 90 shards · Consumable costs 5 Armor"
+    );
+    row["reduce_all_dream_shard_prices"] = Value::Null;
+    assert!(!detail(&row).contains("shards"));
 }
