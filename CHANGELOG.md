@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- **In-game** — Show the ready banner at the first main menu, including when you resume without visiting hero selection.
+
 - **In-game** — Prepare the overlay during chapter loading. Keep a resumed solo run linked when early Hourglass rewards change your level or shards before the first reading, and skip the hint if those shards were already collected.
 
 - **In-game** — Check for menu openings and closings between regular updates. Reuse earlier menu locations for refugee and shop advice, and wake the SteamOS and Windows overlays when new data arrives.
