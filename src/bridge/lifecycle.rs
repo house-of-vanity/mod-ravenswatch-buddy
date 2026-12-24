@@ -9,6 +9,7 @@ use std::{
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Signal {
     Lobby,
+    Transition,
     Load(Option<u8>),
     Enter,
     Leave,
@@ -30,6 +31,7 @@ fn parse(line: &[u8]) -> Option<Signal> {
         "LevelGs::StateLoadingResource - Loading level Baba_Yaga_Map_Update3.level.ot" => {
             Signal::Load(Some(3))
         }
+        "LevelGs::StateSpawnUiIn" => Signal::Transition,
         "LevelGs::StateInGame" => Signal::Enter,
         "LevelGs::_Unload" | "LevelGs::StateSpawnUiTransition" => Signal::Leave,
         "LevelGs::StateSpawnUiOut" => Signal::Exit,
@@ -79,6 +81,11 @@ impl Phase {
                 self.playing = false;
                 self.loading = false;
                 self.new_run = true;
+            }
+            Signal::Transition if !self.playing => {
+                // The chapter name arrives later. Do not start a recording yet.
+                self.lobby = false;
+                self.exited = false;
             }
             Signal::Load(chapter) => {
                 self.lobby = false;
@@ -503,4 +510,21 @@ fn explicit_loss_needs_solo_zero_health_and_no_revive() {
         assert_eq!(end.defeat_source(), None);
         row[key] = 0.into();
     }
+}
+
+#[test]
+fn transition_hides_lobby_before_chapter_is_known() {
+    let mut phase = Phase::default();
+    for line in [
+        "00-01-13 INFO     | Lobby | Host: true | Enter | StateInGame | In Game",
+        "00-01-13 INFO     | LevelGs::StateSpawnUiIn",
+    ] {
+        phase.apply(parse(line.as_bytes()).unwrap());
+    }
+    assert!(!phase.in_lobby() && !phase.playing && !phase.exited);
+    assert_eq!(phase.generation, 0);
+    phase.apply(Signal::Load(Some(1)));
+    phase.apply(Signal::Enter);
+    assert!(phase.opening && phase.playing);
+    assert_eq!(phase.run, 1);
 }
