@@ -848,3 +848,28 @@ fn menu_probe_validates_indirect_values_and_rejects_bad_types() {
     g.q(0x23808, 0);
     assert!(!reader.menu_changed(&g));
 }
+
+#[test]
+fn startup_prepares_the_right_chapter_and_rechecks_after_loading() {
+    let mut g = scene_fixture();
+    for (i, key) in [(12, 0x1599ae4c), (13, 0x186c0ec3)] {
+        let entry = 0x23000 + i * 256;
+        g.q(0x22000 + i * 8, entry);
+        g.q(entry, key);
+        g.q(entry + 8, 0x25000);
+        g.q(entry + 0x40, 4);
+        g.f(entry + 0x48, 1.);
+    }
+    let mut wrong = Reader::chapter(Some(2));
+    wrong.prepare(&g);
+    assert!(wrong.scene.is_none());
+    let mut reader = Reader::chapter(Some(1));
+    reader.prepare(&g);
+    assert!(reader.scene.is_some());
+    reader.enter(&g);
+    assert!(reader.scene.is_some());
+    assert_eq!(reader.poll(&g).unwrap().hero_name, Some("Pied Piper"));
+    g.f(0x23c48, 0.);
+    reader.enter(&g);
+    assert!(reader.scene.is_none());
+}

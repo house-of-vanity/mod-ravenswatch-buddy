@@ -400,6 +400,8 @@ pub(crate) fn capture_until(
 
         let interval = menu_interval(sample.as_ref(), &mut discovery);
         #[cfg(any(windows, target_os = "linux"))]
+        let interval = profile.startup_delay().unwrap_or(interval);
+        #[cfg(any(windows, target_os = "linux"))]
         let watch =
             matches!(&sample, Some(Snapshot::Fresh(row)) if row.contains_key("bridge_provider"));
         if let Some(snapshot) = &sample {
