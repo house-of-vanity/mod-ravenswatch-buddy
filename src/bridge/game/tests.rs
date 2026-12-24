@@ -714,3 +714,28 @@ fn sample_read_budget() {
         assert!(sample(&changed, LOCAL, GROUP).is_none());
     }
 }
+
+#[test]
+fn primed_reward_rechecks_owner_and_waits_for_confirmation() {
+    let mut g = reward_menu(1);
+    g.q(0x22000, 0x23000);
+    g.offer_item(0x23000, "Armor_Per_Object");
+    let mut menus = menus::Menus::default();
+    menus.prime(&g, MENU);
+    assert!(!selection(&g, &mut menus, [0, 0, 0]).contains_key("stock_probe"));
+    let first = selection(&g, &mut menus, [0, 1, 0]);
+    assert_eq!(first["menu_wait"], "confirming");
+    assert!(!first.contains_key("menu_discovery_ms"));
+    let hand = selection(&g, &mut menus, [0, 1, 0]);
+    assert_eq!(hand["stock_probe"], "Armor_Per_Object");
+    assert!(hand["menu_discovery_ms"].is_u64());
+    assert_eq!(
+        selection(&g, &mut menus, [0, 1, 0])["menu_discovery_ms"],
+        hand["menu_discovery_ms"]
+    );
+    selection(&g, &mut menus, [0, 0, 0]);
+    g.q(MENU + 8, 0);
+    for _ in 0..2 {
+        assert!(!selection(&g, &mut menus, [0, 1, 0]).contains_key("stock_probe"));
+    }
+}
