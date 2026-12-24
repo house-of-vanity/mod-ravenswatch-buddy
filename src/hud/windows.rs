@@ -179,7 +179,7 @@ impl Window {
 
 fn display(
     game: HWND,
-    read: &mut dyn FnMut() -> Snapshot,
+    feed: &mut bridge::Feed<'_>,
     mut renderer: Renderer,
     stop: &AtomicBool,
 ) -> Result<()> {
@@ -205,7 +205,7 @@ fn display(
                 && rect.right >= 500
                 && rect.bottom >= 300
         };
-        let snapshot = read();
+        let snapshot = feed.read();
         collector_seen |= matches!(snapshot, Snapshot::Fresh(_) | Snapshot::Inactive);
         let status = match &snapshot {
             Snapshot::Fresh(_) => "active",
@@ -244,7 +244,7 @@ fn display(
             health.report(next.is_some());
             previous = next;
         }
-        thread::sleep(Duration::from_millis(200));
+        feed.wait(Duration::from_millis(200));
     }
     if !collector_seen {
         return Err("No live Buddy data arrived. Check the selected game folder and start Buddy before Ravenswatch.".into());
@@ -317,7 +317,7 @@ fn run_with(
     };
     eprintln!("Found Ravenswatch, waiting for game data");
     let stop = AtomicBool::new(false);
-    let show = |read: &mut dyn FnMut() -> Snapshot| {
+    let show = |feed: &mut bridge::Feed<'_>| {
         if hide_overlay {
             while unsafe { IsWindow(window) } != 0 {
                 thread::sleep(Duration::from_millis(250));
@@ -326,7 +326,7 @@ fn run_with(
         }
         let mut render = || {
             let renderer = Renderer::new(1920, font)?.with_game(Some(game));
-            display(window, read, renderer, &stop)
+            display(window, feed, renderer, &stop)
         };
         let result = render();
         if let Err(error) = &result

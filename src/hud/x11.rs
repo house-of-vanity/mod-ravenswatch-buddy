@@ -26,8 +26,8 @@ pub fn run(path: &Path, font: Option<&Path>, gamescope: bool, record: bool) -> R
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
-    bridge::session(path, record, &stop, |read| {
-        render(path, font, gamescope, record, &stop, read)
+    bridge::session(path, record, &stop, |feed| {
+        render(path, font, gamescope, record, &stop, feed)
     })
 }
 
@@ -37,8 +37,8 @@ pub(crate) fn independent(
     stop: &AtomicBool,
     profile: bridge::LiveProfile,
 ) -> Result<()> {
-    bridge::with_profile(path, true, stop, profile, |read| {
-        render(path, None, gamescope, true, stop, read)
+    bridge::with_profile(path, true, stop, profile, |feed| {
+        render(path, None, gamescope, true, stop, feed)
     })
 }
 
@@ -48,12 +48,12 @@ fn render(
     gamescope: bool,
     record: bool,
     stop: &AtomicBool,
-    read: &mut dyn FnMut() -> Snapshot,
+    feed: &mut bridge::Feed<'_>,
 ) -> Result<()> {
     // Keep results and the writer across Gamescope surface changes.
     let mut results = super::damage::EndScreen::default();
     while !stop.load(Ordering::Acquire) {
-        if let Err(error) = run_display(path, font, gamescope, read, &mut results, stop) {
+        if let Err(error) = run_display(path, font, gamescope, feed, &mut results, stop) {
             if !record {
                 return Err(error);
             }
@@ -106,7 +106,7 @@ fn run_display(
     path: &Path,
     font: Option<&Path>,
     gamescope: bool,
-    read: &mut dyn FnMut() -> Snapshot,
+    feed: &mut bridge::Feed<'_>,
     results: &mut super::damage::EndScreen,
     stop: &AtomicBool,
 ) -> Result<()> {
@@ -320,12 +320,13 @@ fn run_display(
             }
             conn.flush()?;
         }
-        if Instant::now() < next {
-            thread::sleep(Duration::from_millis(if drag.is_some() { 12 } else { 30 }));
+        let remaining = next.saturating_duration_since(Instant::now());
+        let tick = Duration::from_millis(if drag.is_some() { 12 } else { 30 });
+        if !remaining.is_zero() && !feed.wait(remaining.min(tick)) {
             continue;
         }
         next = Instant::now() + Duration::from_millis(200);
-        let snapshot = read();
+        let snapshot = feed.read();
         let status = std::mem::discriminant(&snapshot);
         if last_status != Some(status) {
             eprintln!(
