@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- **In-game** — Prepare the overlay during chapter loading. Keep a resumed solo run linked when early Hourglass rewards change your level or shards before the first reading, and skip the hint if those shards were already collected.
+
 - **In-game** — Check for menu openings and closings between regular updates. Reuse earlier menu locations for refugee and shop advice, and wake the SteamOS and Windows overlays when new data arrives.
 
 - **In-game** — Clear the main menu banner as loading begins. Dismiss the Hourglass hint after opening rewards or 12 seconds, even when the chapter clock stands still.
