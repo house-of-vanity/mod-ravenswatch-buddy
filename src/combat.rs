@@ -309,7 +309,7 @@ pub(crate) fn ability_bonuses(row: &Row, limit: usize) -> Vec<(String, String)> 
     }
     if let Some((speed, notes)) = crate::heroes::identify(row).and_then(|h| h.attack_rate(row)) {
         if speed > 0 {
-            lines.push(("Est. attack speed".into(), format!("{speed:+}%")));
+            lines.push(("Attack speed".into(), format!("{speed:+}%")));
         }
         if let Some(rate) = notes {
             lines.push(("Est. note rate".into(), format!("{rate:+}%")));
