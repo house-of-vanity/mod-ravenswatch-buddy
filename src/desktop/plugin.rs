@@ -69,10 +69,19 @@ pub fn archive_name(name: &str) -> bool {
 }
 
 pub fn verify_archive(file: &mut std::fs::File) -> Result<()> {
-    use std::io::{BufRead, Read};
     let mut decoder = zstd::Decoder::new(file)?;
     decoder.window_log_max(26)?;
-    let mut rows = std::io::BufReader::new(decoder.take(256 << 20));
+    verify_rows(decoder)
+}
+
+/// Validate an atomically synced, newline-terminated prefix of a live run.
+pub fn verify_live(file: &mut std::fs::File) -> Result<()> {
+    verify_rows(file)
+}
+
+fn verify_rows(reader: impl std::io::Read) -> Result<()> {
+    use std::io::{BufRead, Read};
+    let mut rows = std::io::BufReader::new(reader.take(256 << 20));
     let mut events = 0;
     let mut last = 0;
     let mut line = Vec::new();
@@ -227,7 +236,10 @@ impl Desktop {
             ui.add_enabled_ui(enabled, |ui| {
                 ui.checkbox(
                     &mut self.editor.draft.backup_saves,
-                    tr("Back up solo Save & Quit checkpoints", "Копии соло-сохранений (Save & Quit)"),
+                    tr(
+                        "Back up solo Save & Quit checkpoints",
+                        "Копии соло-сохранений (Save & Quit)",
+                    ),
                 );
                 let limit_label = |n: u8| match n {
                     0 => tr("Unlimited", "Без лимита").to_owned(),
