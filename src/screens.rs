@@ -174,8 +174,9 @@ pub fn classify(row: &Row) -> Screen {
         let short = |cost| crate::items::balance(row).is_some_and(|n| n < cost);
         let cost = match resident {
             Some("Arjan") => {
+                // Arjan took 89 shards at the recorded 0.899999976 multiplier.
                 let Some(price) = crate::items::global_price_factor(row)
-                    .map(|factor| (100. * factor).round() as u32)
+                    .map(|factor| (100. * factor).floor() as u32)
                     .filter(|&n| n > 0)
                 else {
                     return hint(
@@ -597,17 +598,17 @@ fn camp_hints_follow_the_confirmed_deal_and_balance() {
 fn arjan_uses_the_global_discount_for_price_and_affordability() {
     let mut row = serde_json::json!({"hero_name":"Pied Piper","hp":90,"hero_count":1,"game_session_size":1,
         "selection_screen":"SelectionMenu","selection_kind":"refugee","selection_context":"Refugee_Scenario_Old_Man_4",
-        "shards":90,"dream_shard_costs_modifier":1,"reduce_all_dream_shard_prices":0.8999999761581421,
+        "shards":89,"dream_shard_costs_modifier":1,"reduce_all_dream_shard_prices":0.8999999761581421,
         "reduce_sandman_dream_shard_prices":0.5});
     let detail = |r: &Value| match classify(r.as_object().unwrap()) {
         Screen::Hint(h) => h.detail,
         _ => panic!("missing Arjan"),
     };
-    assert_eq!(detail(&row), "90 shards · Duplicate a random object");
-    row["shards"] = 89.into();
+    assert_eq!(detail(&row), "89 shards · Duplicate a random object");
+    row["shards"] = 88.into();
     assert_eq!(
         detail(&row),
-        "Copy costs 90 shards · Consumable costs 5 Armor"
+        "Copy costs 89 shards · Consumable costs 5 Armor"
     );
     row["reduce_all_dream_shard_prices"] = Value::Null;
     assert!(!detail(&row).contains("shards"));
