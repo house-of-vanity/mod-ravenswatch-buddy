@@ -8,6 +8,7 @@ use std::{
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Signal {
+    Startup,
     Lobby,
     Transition,
     Load(Option<u8>),
@@ -28,6 +29,8 @@ fn parse(line: &[u8]) -> Option<Signal> {
         return None;
     }
     Some(match msg {
+        // Resume can skip hero selection and go straight to level loading.
+        s if s.starts_with("Build version: ") => Signal::Startup,
         "LevelGs::StateLoadingResource - Loading level Baba_Yaga_Map_Update3.level.ot" => {
             Signal::Load(Some(3))
         }
@@ -76,6 +79,7 @@ impl Phase {
     }
     fn apply(&mut self, signal: Signal) {
         match signal {
+            Signal::Startup if self.generation == 0 => self.lobby = true,
             Signal::Lobby => {
                 self.lobby = true;
                 self.playing = false;
