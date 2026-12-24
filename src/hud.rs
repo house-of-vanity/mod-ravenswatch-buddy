@@ -124,6 +124,7 @@ fn hourglass_prompt(row: &Row) -> Option<&'static str> {
         return None;
     }
     if row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+        && !row.contains_key("recording_hide_hourglass")
         && !row.contains_key("hourglass_used")
         && row
             .get("last_map_hourglass_time_ratio")
@@ -632,6 +633,7 @@ mod tests {
             ("chapter", 0.into()),
             ("shop", 1.into()),
             ("play_ms", 12000.into()),
+            ("recording_hide_hourglass", true.into()),
             ("hourglass_used", true.into()),
             ("last_map_hourglass_time_ratio", 0.into()),
             ("paused", 1.into()),

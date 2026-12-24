@@ -18,6 +18,7 @@ pub(super) struct Collector {
     generation: u64,
     attempts: u32,
     first: bool,
+    hourglass: super::lifecycle::Hourglass,
     opening: super::lifecycle::Opening,
     ending: super::lifecycle::Ending,
     resume: Option<crate::inventory::Checkpoint>,
@@ -37,6 +38,7 @@ impl Collector {
             generation: 0,
             attempts: 0,
             first: true,
+            hourglass: Default::default(),
             opening: Default::default(),
             ending: Default::default(),
             resume: None,
@@ -58,6 +60,7 @@ impl Collector {
             self.reader = Reader::default();
             self.attempts = 0;
             self.first = true;
+            self.hourglass = Default::default();
             self.opening = Default::default();
             self.ending = Default::default();
             self.resume = None;
@@ -146,6 +149,7 @@ impl Collector {
             cp.mark_resume(&mut row);
         }
         self.preferences.attach(&mut row);
+        self.hourglass.observe(&mut row, std::time::Instant::now());
         self.ending.observe(&row);
         Ok(Snapshot::Fresh(row))
     }
