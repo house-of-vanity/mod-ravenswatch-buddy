@@ -2,89 +2,33 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+Buddy now runs alongside Ravenswatch without a mod manager. Start the game, get suggestions during your run and follow along from another computer. The gaming device records even when Desktop Buddy is closed.
+
 ### Added
 
-- **Desktop + In-game** — Talent advice recognizes 39 more combinations across all 13 heroes, including Geppetto’s explosive dummies, Piper’s extra waves and Melusine’s Sing Stance attacks.
-
-- **CLI** — Replay summaries count named map marker reveals and hides, including confirmed Magic Mirror reveals.
-- **In-game** — Co-op talent advice checks who owns the menu. Reroll advice tracks hand changes and clears stale offers when a Star is spent.
-
-- **Desktop** — Open a recordings folder directly. Incomplete SSH archives are retried while the previous recording remains available.
-
-- **Desktop + In-game** — Settings shows recording, telemetry and overlay status locally or over SSH, including what Bridge is waiting for.
-
-- **Desktop + In-game** — Start recording from Windows Settings even if Ravenswatch is open. Duplicate launches no longer open competing recorders or empty overlays.
-
-- **Installer** — Windows finds moved games in secondary Steam libraries without reinstalling Buddy.
-
-- **CLI** — Replay diagnostics show time to confirmed menu contents and the last reason Bridge waited for data.
-- **In-game** — The overlay estimates permanent Attack speed bonuses from Virtuoso, Blademaster and the Ace of Spades set. Low Notes adds an estimate of note frequency. Temporary effects are excluded.
-- **Desktop + In-game** — The independent Bridge identifies completed melodies from the local hero’s melody icons. Run History and the CLI show the first observation of each melody. Advice uses confirmed effects without announcing pickups.
-- **Desktop** — Bridge settings group overlay and screenshot options separately from recordings and backups. Focus a row for a larger illustration sized to its description, including a preview rendered by the in-game overlay, or open Manage devices for connection settings.
-- **Desktop + In-game** — Configure the independent overlay, optional solo backups, retention and Linux screenshot copies with a controller or mouse. Apply changes to one device locally or over SSH. Restart Ravenswatch for changes to take effect.
-- **In-game** — Record a single verified pending melody and its note balance separately from completed effects, without a new notification.
-- **In-game** — The independent preview checks solo talent cards, magical object rolls, Sandman’s six visible slots and recognized refugee dialogues. It waits for matching samples before giving advice and clears old picks when the cards change.
-- **Installer** — SteamOS and Windows setup now launch the standalone Bridge directly. Set the SteamOS launch command once. Updates use the same path and preferences stay in Desktop Buddy.
-- **In-game** — Record additional movement, healing, health orb, boss damage and shard modifiers. Skip invalid hero overrides instead of substituting base stats.
-- **CLI** — Show native run damage and ability shares in `damage`, including solo cooldown and critical chance modifiers beyond the overlay limit. Attack speed and note rate remain estimates.
-- **CLI** — Try `play` from a source build to record and display the HUD on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental.
-- **Desktop + In-game** — The independent Bridge reads your hero, talents, item stacks, modifiers, stats and damage from the running game. Local and SSH viewers can load icons from an unmodified game installation. Full co-op data and victory detection are still incomplete.
+- **Desktop + In-game** — Standalone Bridge reads your build, modifiers, game clock and damage from the running game. It requires a clean installation of **Ravenswatch 1.06.02.03.27532**. [#100](https://github.com/pegasd/mod-ravenswatch-buddy/pull/100)
+- **Desktop** — Configure the overlay, optional solo backups, retention and Linux screenshot copies with a controller, keyboard or mouse. Apply settings to one device locally or over SSH, then restart the game. [#107](https://github.com/pegasd/mod-ravenswatch-buddy/pull/107)
+- **Desktop + In-game** — Check Bridge status in Settings. On Windows you can also start recording an open game from there. [#110](https://github.com/pegasd/mod-ravenswatch-buddy/pull/110) [#116](https://github.com/pegasd/mod-ravenswatch-buddy/pull/116)
+- **In-game** — Talent advice recognizes 39 more combinations across all 13 heroes and accounts for unlock ranks. [#120](https://github.com/pegasd/mod-ravenswatch-buddy/pull/120)
+- **Desktop + In-game** — See more precise refugee trade costs, confirmed exchanges and boss fight times. The Chronicle records completed melodies without interrupting play. [#105](https://github.com/pegasd/mod-ravenswatch-buddy/pull/105) [#118](https://github.com/pegasd/mod-ravenswatch-buddy/pull/118)
 
 ### Changed
 
-- **Desktop + In-game** — With Light Feet, a solo hero at full health with spare feathers can prefer Ring of Dispel over equally ranked defensive choices when it adds Vulnerable.
-
-- **Installer** — Download one installer per platform. SteamOS includes an offline desktop installer that configures empty Ravenswatch launch options while Steam is closed. Windows Setup now defaults to both components and checks Steam libraries on other drives. The portable ZIP is no longer published.
-- **Desktop + In-game** — Unsupported game updates leave Steam launch available and pause the overlay, recording and automatic backups. Settings shows the last compatibility problem locally and over SSH. Buddy checks again on each launch.
-- **Desktop + CLI** — Show confirmed Sandman purchases, including free purchases, and observed resource changes after refugee conversations in standalone solo history. Sold slots no longer appear as fresh rolls.
-- **CLI** — Live recording uses `play`. File-based diagnostics now require an explicit JSON snapshot. Existing JSONL recordings remain readable.
-- **In-game** — Center suggestion names and explanations even when there’s no artwork, including wrapped text and refugee choices.
-- **Desktop + In-game** — Buddy Bridge feeds the overlay and recorder from one live snapshot. Recording continues if the HUD cannot open. On SteamOS the play wrapper waits for the recording to finish when the game closes.
-- **Desktop** — Align device management with Bridge settings at all window widths. Controller navigation skips Apply and supports forgetting inactive devices with confirmation.
+- **Installer** — On SteamOS, open the self-contained `.desktop` installer. With Steam closed it can fill empty launch options. When upgrading, disable the old collector and replace its launch command using the setup instructions. Custom commands stay untouched. [#101](https://github.com/pegasd/mod-ravenswatch-buddy/pull/101) [#109](https://github.com/pegasd/mod-ravenswatch-buddy/pull/109)
+- **Installer** — Windows Setup installs the viewer and Bridge by default. Start **Ravenswatch with Buddy** from the Start menu. Windows support is experimental and the portable ZIP has been retired. [#109](https://github.com/pegasd/mod-ravenswatch-buddy/pull/109)
+- **Desktop + In-game** — Unsupported game updates pause recording, the overlay and automatic backups. You can still play. Buddy checks again at the next launch. [#108](https://github.com/pegasd/mod-ravenswatch-buddy/pull/108)
+- **Desktop + In-game** — Co-op talent advice checks who owns the menu. Teammate details and end-of-run detection can still be incomplete. [#119](https://github.com/pegasd/mod-ravenswatch-buddy/pull/119)
 
 ### Fixed
 
-- **Desktop + In-game** — Name camp residents, explain trade costs and account for health, Stars and shards. Record supported crit and Vitality exchanges and distinguish corpse offers from confirmed outcomes.
-- **Desktop** — Time complete boss fights on the game clock and prevent pauses from accumulating timing drift.
-- **CLI** — Distinguish camp and corpse offers in audits. Bridge records unknown scenario IDs for later identification without guessing rewards.
+- **In-game** — The overlay follows Steam’s display in Game Mode. Choice suggestions update faster and stale cards clear after spending a Star. [#114](https://github.com/pegasd/mod-ravenswatch-buddy/pull/114) [#119](https://github.com/pegasd/mod-ravenswatch-buddy/pull/119)
+- **In-game** — Sandman suggestions account for confirmed free Dreamcatcher purchases and return to discounted prices afterward. [#111](https://github.com/pegasd/mod-ravenswatch-buddy/pull/111)
+- **Desktop** — Matching chapters stay together across Save & Quit, while restored saves start separate runs. Improved solo victory detection and damage tracking across transformations. [#102](https://github.com/pegasd/mod-ravenswatch-buddy/pull/102) [#112](https://github.com/pegasd/mod-ravenswatch-buddy/pull/112) [#113](https://github.com/pegasd/mod-ravenswatch-buddy/pull/113)
+- **Desktop** — Verified ally artwork stays visible at results, and the Chronicle identifies a teammate’s downs and revivals when the evidence is clear. [#117](https://github.com/pegasd/mod-ravenswatch-buddy/pull/117)
 
-- **Desktop** — Keep confirmed ally icons when the roster clears on the last frame. Identify duo revivals and downs when the local hero stays standing. Show ally stack increases and talent upgrades when both snapshots contain reliable builds.
-
-- **In-game** — Reduce repeated reads of health, progression and item data. Discard samples when the character, Stars or score source changes during collection.
-
-- **CLI** — Count menus separately after continuing into another chapter. Replay audits report solo inventory picks separately from explicit choice events.
-
-- **Desktop + In-game** — Keep the Adventure victory breakdown when the clock freezes after the final hit. Run History and CLI audits also recognize earlier solo recordings that captured the Avalon boss falling but ended with a menu marker.
-
-- **Desktop** — Keep the restart notice readable on narrow screens and prevent long device names from crowding the Apply action. Keep controller focus on a visible row when the device list closes.
-
-- **Desktop** — Rotate the Windows Bridge launch log at 1 MiB on the next launch from Settings, retaining one previous log.
-
-- **Installer** — Windows upgrades remember the selected game folder while it still contains Ravenswatch.exe. An explicit folder selection takes precedence.
-
-- **Desktop** — Show a remote compatibility warning even when the first game launch created no recording library.
-
-- **Desktop + In-game** — Recognize solo corpse gambles, show the reward and risk above the minimap and record observed stat changes when the interaction closes.
-
-- **Desktop + CLI** — Sandman history now includes individual talent upgrades, their new rarity and the observed price in existing and new Bridge recordings.
-
-- **CLI** — Separate recovered partial inventories from live inventory errors, pinpoint the first missing or conflicting item counters and exclude unavailable recommendations from pick comparisons.
-
-- **CLI** — Keep tracked damage when an older recording loses its game counter during a transformation. Report the missing signal separately from conflicting totals.
-
-- **In-game** — Start menu searches near the last confirmed interface and reuse the search buffer. Reopened menus still require fresh confirmation.
-- **Desktop + In-game** — A partially loaded melody slot no longer hides other confirmed melodies.
-- **Desktop + In-game** — Preserve exits followed immediately by a lobby transition, check solo defeat signals against health and feathers, and wait briefly for inventory on resume.
-- **Desktop + In-game** — Recognize solo victories when the game reports its final sequence, with a fallback for Adventure runs that exit just after the final boss XP award and hit.
-- **Desktop + In-game** — Keep solo chapters together after Save & Quit when the saved inventory differs from the live one but both chapter boundaries match. Restored saves remain separate.
-- **CLI** — Check cumulative damage across resumed standalone chapters.
-- **Desktop** — Bridge settings and previews appear immediately. Pending values show an ellipsis and cannot be changed until the device responds.
-- **In-game** — Read Hourglass time, safe zone, overtime and boss state. Skip the reminder when the previous map awarded no time.
-- **In-game** — Bridge reminds you to check the Hourglass near Sandman during the first 12 seconds of later timed chapters when reward status is unknown.
-- **In-game** — Sandman recommends an unsold item even at zero shards when Bridge confirms a free Dreamcatcher purchase. Regular discounted prices return when the free purchase is spent.
-- **Desktop** — Click a Bridge setting to preview it without changing its value. Use the arrows, keyboard or controller to make changes.
-- **In-game** — Check pending choices more frequently during menu transitions. Sandman can still recommend affordable purchases when Dreamcatcher makes the final price uncertain.
-- **In-game** — The independent overlay now uses Steam’s display in Game Mode even when the game opens on a separate display. A connected Bridge shows its ready message at hero selection.
+[Full changelog](https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.3.0...v0.4.0)
 
 ## [0.3.0] - 2026-12-23
 
@@ -209,7 +153,8 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **Installer** — Drag-to-install disk image for Apple silicon Macs.
 - **Desktop + In-game** — Opt-in chapter backups, local whole-profile recovery, and separate retention settings for runs and saves.
 
-[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pegasd/mod-ravenswatch-buddy/releases/tag/v0.1.0
