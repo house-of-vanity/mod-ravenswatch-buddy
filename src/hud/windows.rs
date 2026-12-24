@@ -334,14 +334,14 @@ impl Window {
 
 fn display(
     game: HWND,
-    read: &mut dyn FnMut() -> Snapshot,
+    feed: &mut bridge::Feed<'_>,
     renderer: Renderer,
     stop: &AtomicBool,
 ) -> Result<()> {
     let hud = Window::new()?;
     display_frames(
         &hud,
-        read,
+        feed,
         renderer,
         stop,
         super::control::Control::read,
@@ -366,7 +366,7 @@ fn display(
 
 fn display_frames(
     hud: &Window,
-    read: &mut dyn FnMut() -> Snapshot,
+    feed: &mut bridge::Feed<'_>,
     mut renderer: Renderer,
     stop: &AtomicBool,
     mut preferences: impl FnMut() -> Option<super::control::Control>,
@@ -383,6 +383,7 @@ fn display_frames(
     let mut anchor = None;
     let mut drag = None;
     let mut surface = None;
+    let mut rendered_lift = 0;
     let mut due = Instant::now();
     let mut save = false;
     while !stop.load(Ordering::Relaxed) {
@@ -417,12 +418,18 @@ fn display_frames(
         if let (Some((px, py, ax, ay)), Some((left, top, dx, height))) = (drag, surface) {
             let mut cursor = POINT::default();
             if active && unsafe { GetCursorPos(&mut cursor) } != 0 {
-                let layout = renderer.layout(rect.right as u16, rect.bottom as u16);
+                let mut layout = renderer.layout(rect.right as u16, rect.bottom as u16);
+                layout.lift = rendered_lift;
                 let (_, top_at_start) = layout.visible((ax, ay), height);
                 let preferred = if cursor.y == py {
                     layout.clamp((ax + cursor.x - px, ay))
                 } else {
-                    layout.visible((ax + cursor.x - px, top_at_start + cursor.y - py), height)
+                    let lift = i32::from(layout.lift);
+                    let (x, y) = layout.visible(
+                        (ax + cursor.x - px, top_at_start + cursor.y - py + lift),
+                        height,
+                    );
+                    layout.clamp((x, y + lift))
                 };
                 let (x, y) = layout.visible(preferred, height);
                 anchor = Some(preferred);
@@ -444,8 +451,9 @@ fn display_frames(
                 }
             }
         }
-        if Instant::now() < due {
-            thread::sleep(Duration::from_millis(if control.mouse { 10 } else { 32 }));
+        let remaining = due.saturating_duration_since(Instant::now());
+        let tick = Duration::from_millis(if control.mouse { 10 } else { 32 });
+        if !remaining.is_zero() && !feed.wait(remaining.min(tick)) {
             continue;
         }
         due = Instant::now() + Duration::from_millis(150);
@@ -461,7 +469,7 @@ fn display_frames(
                 save = true;
             }
         }
-        let snapshot = read();
+        let snapshot = feed.read();
         collector_seen |= matches!(snapshot, Snapshot::Fresh(_) | Snapshot::Inactive);
         let status = match &snapshot {
             Snapshot::Fresh(_) => "active",
@@ -492,14 +500,16 @@ fn display_frames(
             let resized = previous.as_ref().map(|(_, w, h, _, _)| (*w, *h)) != Some((w, h));
             if let Some((panel, ..)) = &next {
                 renderer.scale = (f32::from(w) / 1920.).clamp(0.85, 2.5);
-                let layout = renderer.layout(w, h);
+                let mut layout = renderer.layout(w, h);
                 if resized || anchor.is_none() {
                     anchor = Some(layout.load());
                 }
                 if save && let Err(e) = layout.save(anchor.unwrap()) {
                     eprintln!("HUD position: {e}");
                 }
-                let mut image = renderer.draw(panel);
+                let (mut image, lift) = renderer.draw_with_lift(panel);
+                rendered_lift = lift;
+                layout.lift = lift;
                 control.tint(&mut image);
                 let (x, y) = layout.visible(anchor.unwrap(), image.height() as u16);
                 let dx = (renderer.dimensions().0.saturating_sub(image.width()) / 2) as i32;
@@ -644,7 +654,7 @@ fn run_with(
     };
     eprintln!("Found Ravenswatch, waiting for game data");
     let stop = AtomicBool::new(false);
-    let show = |read: &mut dyn FnMut() -> Snapshot| {
+    let show = |feed: &mut bridge::Feed<'_>| {
         if hide_overlay {
             while unsafe { IsWindow(window) } != 0 {
                 thread::sleep(Duration::from_millis(250));
@@ -658,7 +668,7 @@ fn run_with(
             } else {
                 None
             };
-            display(window, read, renderer, &stop)
+            display(window, feed, renderer, &stop)
         };
         let result = render();
         if let Err(error) = &result
@@ -760,7 +770,7 @@ mod tests {
         };
         display_frames(
             &hud,
-            &mut || panel.clone(),
+            &mut bridge::Feed::for_test(&mut || panel.clone()),
             renderer,
             &stop,
             prefs,

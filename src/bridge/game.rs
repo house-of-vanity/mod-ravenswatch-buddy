@@ -272,6 +272,8 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
 #[derive(Default)]
 pub(super) struct Reader {
     scene: Option<scene::Scene>,
+    chapter: Option<u8>,
+    flags: [Option<u64>; 4],
     menus: menus::Menus,
     local: Option<u64>,
     group: Option<u64>,
@@ -280,6 +282,50 @@ pub(super) struct Reader {
 }
 
 impl Reader {
+    pub fn chapter(chapter: Option<u8>) -> Self {
+        Self {
+            chapter,
+            ..Default::default()
+        }
+    }
+
+    // Only keep candidates during loading. Revalidate on the first playable frame.
+    pub fn prepare(&mut self, game: &impl Image) {
+        if self.scene.is_none() || self.local.is_none() || self.group.is_none() {
+            let _ = self.poll(game);
+        }
+    }
+
+    pub fn enter(&mut self, game: &impl Image) {
+        self.retry = 0;
+        if self
+            .scene
+            .as_ref()
+            .is_some_and(|s| !self.accept_scene(game, s))
+        {
+            self.scene = None;
+        }
+    }
+
+    fn accept_scene(&self, game: &impl Image, scene: &scene::Scene) -> bool {
+        let mut row = crate::coach::Row::new();
+        if let Some(chapter) = self.chapter {
+            row.insert("chapter".into(), chapter.into());
+        }
+        scene.read(game, &mut row)
+            && ["hero_count", "game_session_size"].iter().all(|&k| {
+                row.get(k)
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|n| (1..=4).contains(&n))
+            })
+    }
+
+    pub fn menu_changed(&self, game: &impl Image) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.menu_changed(game, self.flags))
+    }
+
     pub fn enrich(&mut self, game: &impl Image, row: &mut crate::coach::Row) {
         if let Some(scene) = &self.scene
             && !scene.read(game, row)
@@ -287,6 +333,7 @@ impl Reader {
             self.scene = None;
             self.retry = 4;
         }
+        self.flags = scene::Scene::flags(row);
         if let Some(hero) = self.local {
             stats::observe(game, hero, row);
             if let Some(ids) = loadout::melodies(game, hero) {
@@ -324,7 +371,7 @@ impl Reader {
                 }
                 Some(result)
             } else {
-                *self = Self::default();
+                *self = Self::chapter(self.chapter);
                 None
             }
         } else {
@@ -342,6 +389,10 @@ impl Reader {
         let find = memchr::memmem::Finder::new(&needle);
         let xp_needle = (game.base() + LEVEL).to_le_bytes();
         let xp_find = memchr::memmem::Finder::new(&xp_needle);
+        let ui_needle = (game.base() + menus::SELECTION).to_le_bytes();
+        let ui_find = memchr::memmem::Finder::new(&ui_needle);
+        let shop_needle = (game.base() + menus::SANDMAN).to_le_bytes();
+        let shop_find = memchr::memmem::Finder::new(&shop_needle);
         let scene_needle = (game.base() + scene::CLASS).to_le_bytes();
         let scene_find = memchr::memmem::Finder::new(&scene_needle);
         let mut block = vec![0; 256 * 1024];
@@ -368,9 +419,15 @@ impl Reader {
             if !game.copy(start, &mut block[..n]) {
                 continue;
             }
+            for offset in shop_find
+                .find_iter(&block[..n])
+                .chain(ui_find.find_iter(&block[..n]))
+            {
+                self.menus.prime(game, start + offset as u64);
+            }
             for offset in scene_find.find_iter(&block[..n]) {
                 if let Some(scene) = scene::Scene::find(game, start + offset as u64)
-                    && scene.read(game, &mut crate::coach::Row::new())
+                    && self.accept_scene(game, &scene)
                 {
                     self.scene = Some(scene);
                     if current.is_some() {

@@ -18,6 +18,8 @@ pub(super) struct Collector {
     generation: u64,
     attempts: u32,
     first: bool,
+    startup: super::lifecycle::Startup,
+    hourglass: super::lifecycle::Hourglass,
     opening: super::lifecycle::Opening,
     ending: super::lifecycle::Ending,
     resume: Option<crate::inventory::Checkpoint>,
@@ -37,11 +39,28 @@ impl Collector {
             generation: 0,
             attempts: 0,
             first: true,
+            startup: Default::default(),
+            hourglass: Default::default(),
             opening: Default::default(),
             ending: Default::default(),
             resume: None,
             preferences,
         })
+    }
+
+    pub fn startup_delay(&self) -> Option<std::time::Duration> {
+        if !self.first || self.game.is_none() {
+            return None;
+        }
+        let phase = &self.journal.phase;
+        self.startup
+            .delay(std::time::Instant::now(), phase.loading, phase.playing)
+    }
+
+    pub fn menu_changed(&self) -> bool {
+        self.game
+            .as_ref()
+            .is_some_and(|game| self.reader.menu_changed(game))
     }
 
     pub fn sample(&mut self, anchor: &Path) -> Result<Snapshot> {
@@ -55,9 +74,11 @@ impl Collector {
         let phase = &self.journal.phase;
         if phase.generation != self.generation {
             self.generation = phase.generation;
-            self.reader = Reader::default();
+            self.reader = Reader::chapter(phase.chapter);
+            self.startup.load(std::time::Instant::now());
             self.attempts = 0;
             self.first = true;
+            self.hourglass = Default::default();
             self.opening = Default::default();
             self.ending = Default::default();
             self.resume = None;
@@ -97,12 +118,22 @@ impl Collector {
             return Ok(Snapshot::Fresh(row));
         }
         if !phase.playing {
+            if phase.loading
+                && phase.chapter.is_some()
+                && self.startup_delay().is_some()
+                && let Some(game) = &self.game
+            {
+                self.reader.prepare(game);
+            }
             return Ok(Snapshot::Inactive);
         }
         let Some(game) = &self.game else {
             self.waiting = "Waiting for game process";
             return Ok(Snapshot::Missing);
         };
+        if self.first && self.startup.enter(std::time::Instant::now()) {
+            self.reader.enter(game);
+        }
         let Some(hero) = self.reader.poll(game) else {
             self.waiting = "Waiting for hero data";
             return Ok(Snapshot::Missing);
@@ -146,6 +177,7 @@ impl Collector {
             cp.mark_resume(&mut row);
         }
         self.preferences.attach(&mut row);
+        self.hourglass.observe(&mut row, std::time::Instant::now());
         self.ending.observe(&row);
         Ok(Snapshot::Fresh(row))
     }

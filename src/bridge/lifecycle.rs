@@ -8,7 +8,9 @@ use std::{
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Signal {
+    Startup,
     Lobby,
+    Transition,
     Load(Option<u8>),
     Enter,
     Leave,
@@ -27,9 +29,12 @@ fn parse(line: &[u8]) -> Option<Signal> {
         return None;
     }
     Some(match msg {
+        // Resume can skip hero selection and go straight to level loading.
+        s if s.starts_with("Build version: ") => Signal::Startup,
         "LevelGs::StateLoadingResource - Loading level Baba_Yaga_Map_Update3.level.ot" => {
             Signal::Load(Some(3))
         }
+        "LevelGs::StateSpawnUiIn" => Signal::Transition,
         "LevelGs::StateInGame" => Signal::Enter,
         "LevelGs::_Unload" | "LevelGs::StateSpawnUiTransition" => Signal::Leave,
         "LevelGs::StateSpawnUiOut" => Signal::Exit,
@@ -63,7 +68,7 @@ pub(super) struct Phase {
     pub exited: bool,
     pub opening: bool,
     pub generation: u64,
-    loading: bool,
+    pub loading: bool,
     new_run: bool,
     lobby: bool,
 }
@@ -74,11 +79,17 @@ impl Phase {
     }
     fn apply(&mut self, signal: Signal) {
         match signal {
+            Signal::Startup if self.generation == 0 => self.lobby = true,
             Signal::Lobby => {
                 self.lobby = true;
                 self.playing = false;
                 self.loading = false;
                 self.new_run = true;
+            }
+            Signal::Transition if !self.playing => {
+                // The chapter name arrives later. Do not start a recording yet.
+                self.lobby = false;
+                self.exited = false;
             }
             Signal::Load(chapter) => {
                 self.lobby = false;
@@ -503,4 +514,176 @@ fn explicit_loss_needs_solo_zero_health_and_no_revive() {
         assert_eq!(end.defeat_source(), None);
         row[key] = 0.into();
     }
+}
+
+#[test]
+fn transition_hides_lobby_before_chapter_is_known() {
+    let mut phase = Phase::default();
+    for line in [
+        "00-01-13 INFO     | Lobby | Host: true | Enter | StateInGame | In Game",
+        "00-01-13 INFO     | LevelGs::StateSpawnUiIn",
+    ] {
+        phase.apply(parse(line.as_bytes()).unwrap());
+    }
+    assert!(!phase.in_lobby() && !phase.playing && !phase.exited);
+    assert_eq!(phase.generation, 0);
+    phase.apply(Signal::Load(Some(1)));
+    phase.apply(Signal::Enter);
+    assert!(phase.opening && phase.playing);
+    assert_eq!(phase.run, 1);
+}
+
+// A hint can expire without claiming that the game reported an interaction.
+#[derive(Default)]
+pub(super) struct Hourglass {
+    started: Option<std::time::Instant>,
+    shards: Option<f64>,
+    dismissed: bool,
+}
+
+impl Hourglass {
+    pub fn observe(&mut self, row: &mut crate::coach::Row, now: std::time::Instant) {
+        if row.get("paused") == Some(&0.into()) {
+            self.started.get_or_insert(now);
+        }
+        if self.started.is_none() {
+            return;
+        }
+        if self.shards.is_none() && row.get("resume_chapter") == row.get("chapter") {
+            self.shards = row.get("resume_shards").and_then(|v| v.as_f64());
+        }
+        let gained = row
+            .get("shards")
+            .and_then(|v| v.as_f64())
+            .is_some_and(|n| self.shards.replace(n).is_some_and(|prev| n > prev));
+        self.dismissed |= gained
+            || row.get("is_in_safe_zone") == Some(&0.into())
+            || row.contains_key("stock_probe")
+            || self
+                .started
+                .is_some_and(|start| now.duration_since(start).as_secs() >= 12);
+        if self.dismissed {
+            row.insert("recording_hide_hourglass".into(), true.into());
+        }
+    }
+}
+
+#[test]
+fn hourglass_expires_even_when_the_chapter_clock_is_frozen() {
+    use serde_json::json;
+    let start = std::time::Instant::now();
+    for (reward, delay) in [
+        (json!({"shards":220}), 6),
+        (json!({"stock_probe":"Armor_Per_Object"}), 7),
+        (json!({}), 12),
+    ] {
+        let mut hint = Hourglass::default();
+        let mut sample = |seconds, extra: serde_json::Value| {
+            let mut row = json!({"shards":216,"paused":0,"is_in_safe_zone":1,"play_ms":0})
+                .as_object()
+                .unwrap()
+                .clone();
+            row.extend(extra.as_object().unwrap().clone());
+            hint.observe(&mut row, start + std::time::Duration::from_secs(seconds));
+            row.contains_key("recording_hide_hourglass")
+        };
+        assert!(!sample(0, json!({"paused":1})));
+        assert!(!sample(20, json!({})));
+        assert!(!sample(20 + delay - 1, json!({"shop":1})));
+        assert!(sample(20 + delay, reward));
+        assert!(sample(21 + delay, json!({})));
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Startup {
+    loading: Option<std::time::Instant>,
+    entered: Option<std::time::Instant>,
+}
+impl Startup {
+    pub fn load(&mut self, now: std::time::Instant) {
+        *self = Self {
+            loading: Some(now),
+            entered: None,
+        };
+    }
+    pub fn enter(&mut self, now: std::time::Instant) -> bool {
+        if self.entered.is_some() {
+            return false;
+        }
+        self.entered = Some(now);
+        true
+    }
+    pub fn delay(
+        &self,
+        now: std::time::Instant,
+        loading: bool,
+        playing: bool,
+    ) -> Option<std::time::Duration> {
+        use std::time::Duration;
+        if loading
+            && self
+                .loading
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(20))
+        {
+            Some(Duration::from_millis(75))
+        } else if playing
+            && self
+                .entered
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(6))
+        {
+            Some(Duration::from_millis(12))
+        } else {
+            None
+        }
+    }
+}
+#[test]
+fn discovery_bursts_are_bounded_and_reset_per_load() {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let mut startup = Startup::default();
+    startup.load(now);
+    let at = |n| now + Duration::from_secs(n);
+    assert_eq!(
+        startup.delay(now, true, false),
+        Some(Duration::from_millis(75))
+    );
+    assert_eq!(startup.delay(at(20), true, false), None);
+    assert!(startup.enter(at(21)));
+    assert!(!startup.enter(at(22)));
+    assert_eq!(
+        startup.delay(at(22), false, true),
+        Some(Duration::from_millis(12))
+    );
+    assert_eq!(startup.delay(at(22), false, false), None);
+    assert_eq!(startup.delay(at(27), false, true), None);
+    startup.load(at(50));
+    assert!(startup.enter(at(51)));
+}
+
+#[test]
+fn opening_shards_hide_hint_even_if_collected_before_first_frame() {
+    let mut hint = Hourglass::default();
+    let mut row = serde_json::json!({"chapter":2,"resume_chapter":2,"resume_shards":133,"shards":279,"play_ms":0,"paused":0});
+    hint.observe(row.as_object_mut().unwrap(), std::time::Instant::now());
+    assert_eq!(row["recording_hide_hourglass"], true);
+    assert!(row.get("hourglass_used").is_none());
+}
+
+#[test]
+fn startup_banner_clears_on_direct_resume_and_never_resets_a_live_run() {
+    let mut journal = Journal::new(Path::new("."), SystemTime::UNIX_EPOCH);
+    let version = b"00-00-00 INFO     | Build version: 1.06.02.03.27532 2026/11/23 #faedd199ce\r\n";
+    journal.ingest(version);
+    assert!(journal.phase.in_lobby());
+    assert_eq!(journal.phase.run, 0);
+    journal.ingest(b"00-01-00 INFO     | LevelGs::StateSpawnUiIn\r\n");
+    assert!(!journal.phase.in_lobby());
+    journal.ingest(b"00-01-03 INFO     | LevelGs::StateLoadingResource - Loading level Map_Avalon_LiveOps_Update5.level.ot\n00-01-17 INFO     | LevelGs::StateInGame\n");
+    journal.ingest(version);
+    assert!(!journal.phase.in_lobby());
+    assert!(journal.phase.playing && journal.phase.opening);
+    assert_eq!(journal.phase.chapter, Some(2));
+    assert_eq!(journal.phase.run, 1);
 }

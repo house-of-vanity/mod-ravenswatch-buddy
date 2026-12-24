@@ -26,8 +26,8 @@ pub fn run(path: &Path, font: Option<&Path>, gamescope: bool, record: bool) -> R
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
-    bridge::session(path, record, &stop, |read| {
-        render(path, font, gamescope, record, &stop, read)
+    bridge::session(path, record, &stop, |feed| {
+        render(path, font, gamescope, record, &stop, feed)
     })
 }
 
@@ -37,8 +37,8 @@ pub(crate) fn independent(
     stop: &AtomicBool,
     profile: bridge::LiveProfile,
 ) -> Result<()> {
-    bridge::with_profile(path, true, stop, profile, |read| {
-        render(path, None, gamescope, true, stop, read)
+    bridge::with_profile(path, true, stop, profile, |feed| {
+        render(path, None, gamescope, true, stop, feed)
     })
 }
 
@@ -48,7 +48,7 @@ fn render(
     gamescope: bool,
     record: bool,
     stop: &AtomicBool,
-    read: &mut dyn FnMut() -> Snapshot,
+    feed: &mut bridge::Feed<'_>,
 ) -> Result<()> {
     // Keep results and the writer across Gamescope surface changes.
     let mut results = super::damage::EndScreen::default();
@@ -56,7 +56,7 @@ fn render(
         let external = super::control::Control::read()
             .unwrap_or_default()
             .external_layer(gamescope);
-        if let Err(error) = run_display(path, font, external, gamescope, read, &mut results, stop) {
+        if let Err(error) = run_display(path, font, external, gamescope, feed, &mut results, stop) {
             if !record {
                 return Err(error);
             }
@@ -110,7 +110,7 @@ fn run_display(
     font: Option<&Path>,
     gamescope: bool,
     auto_gamescope: bool,
-    read: &mut dyn FnMut() -> Snapshot,
+    feed: &mut bridge::Feed<'_>,
     results: &mut super::damage::EndScreen,
     stop: &AtomicBool,
 ) -> Result<()> {
@@ -143,7 +143,7 @@ fn run_display(
     };
     eprintln!("HUD surface {width_px}x{height_px}");
     let mut renderer = Renderer::new(width_px, font)?.with_game(path.ancestors().nth(3));
-    let placement = renderer.layout(width_px, height_px);
+    let mut placement = renderer.layout(width_px, height_px);
     conn.change_window_attributes(
         screen.root,
         &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
@@ -323,12 +323,13 @@ fn run_display(
             }
             conn.flush()?;
         }
-        if Instant::now() < next {
-            thread::sleep(Duration::from_millis(if drag.is_some() { 12 } else { 30 }));
+        let remaining = next.saturating_duration_since(Instant::now());
+        let tick = Duration::from_millis(if drag.is_some() { 12 } else { 30 });
+        if !remaining.is_zero() && !feed.wait(remaining.min(tick)) {
             continue;
         }
         next = Instant::now() + Duration::from_millis(200);
-        let snapshot = read();
+        let snapshot = feed.read();
         let status = std::mem::discriminant(&snapshot);
         if last_status != Some(status) {
             eprintln!(
@@ -369,7 +370,8 @@ fn run_display(
         }
         let layer = control.use_layer(panel.is_some());
         if layer && let Some(p) = &panel {
-            let mut image = renderer.draw(p);
+            let (mut image, lift) = renderer.draw_with_lift(p);
+            placement.lift = lift;
             control.tint(&mut image);
             let (x, y) = placement.visible(anchor, image.height() as u16);
             if super::control::paint(
@@ -392,9 +394,12 @@ fn run_display(
                         None
                     });
                 }
-                let mut rgba = renderer.draw(p);
+                let (mut rgba, lift) = renderer.draw_with_lift(p);
+                placement.lift = lift;
                 control.tint(&mut rgba);
-                mask = super::parchment::mask(&rgba);
+                if interactive {
+                    mask = super::parchment::mask(&rgba);
+                }
                 let left = (w - rgba.width() as u16) / 2;
                 visible_height = rgba.height() as u16;
                 pos = placement.visible(anchor, visible_height);

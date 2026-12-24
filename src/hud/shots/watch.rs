@@ -46,6 +46,10 @@ impl Watcher {
             })
             .filter(|p| !p.is_empty())
             .or_else(|| {
+                super::steam::directory(std::path::Path::new(&std::env::var_os("HOME")?))
+                    .map(PathBuf::into_os_string)
+            })
+            .or_else(|| {
                 if mode == Some(true) {
                     std::env::var_os("HOME")
                         .map(|home| PathBuf::from(home).join(".screenshots").into_os_string())

@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-24
+
+Buddy starts preparing the overlay while your chapter loads and checks for choices more often. Resuming a run after Save & Quit also keeps your history together when you collect Hourglass rewards right away.
+
+### Changed
+
+- **In-game** — Long hints wrap upward above the minimap. The speed bonus now reads “Attack speed”. [#122](https://github.com/pegasd/mod-ravenswatch-buddy/pull/122) [#123](https://github.com/pegasd/mod-ravenswatch-buddy/pull/123)
+
+### Fixed
+
+- **In-game** — Show the ready banner at the first main menu and clear it when loading begins. Dismiss the Hourglass reminder after opening rewards or 12 seconds, even with the chapter clock paused. [#123](https://github.com/pegasd/mod-ravenswatch-buddy/pull/123) [#126](https://github.com/pegasd/mod-ravenswatch-buddy/pull/126)
+- **In-game** — Keep resumed solo chapters linked when early Hourglass rewards change your level or shard count. Skip the reminder if you already collected the shards. [#125](https://github.com/pegasd/mod-ravenswatch-buddy/pull/125)
+- **In-game** — Check for menus between regular updates, recheck offers on return visits and apply Dreamcatcher discounts to Arjan’s duplication price. [#122](https://github.com/pegasd/mod-ravenswatch-buddy/pull/122) [#124](https://github.com/pegasd/mod-ravenswatch-buddy/pull/124) [#127](https://github.com/pegasd/mod-ravenswatch-buddy/pull/127)
+- **In-game** — On SteamOS and Linux, Auto now finds Steam’s enabled PNG folder when Buddy has no folder set and the location is unambiguous. Steam keeps the originals. [#127](https://github.com/pegasd/mod-ravenswatch-buddy/pull/127)
+
+[Full changelog](https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.4.0...v0.4.1)
+
 ## [0.4.0] - 2026-12-24
 
 Buddy now runs alongside Ravenswatch without a mod manager. Start the game, get suggestions during your run and follow along from another computer. The gaming device records even when Desktop Buddy is closed.
@@ -153,7 +170,8 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **Installer** — Drag-to-install disk image for Apple silicon Macs.
 - **Desktop + In-game** — Opt-in chapter backups, local whole-profile recovery, and separate retention settings for runs and saves.
 
-[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.1.0...v0.2.0

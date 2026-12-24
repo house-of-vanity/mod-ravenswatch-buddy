@@ -220,9 +220,35 @@ impl Checkpoint {
                 .and_then(Value::as_str)
                 .is_some_and(|v| hero_key(v) == self.hero)
             && row.get("chapter").and_then(Value::as_u64) == Some(self.chapter.into())
-            && row.get("level").and_then(Value::as_u64) == Some(self.level.into())
-            && self.matches_shards(row.get("shards"))
             && row.get("item_stacks") == Some(&self.items)
+            && ((row.get("level").and_then(Value::as_u64) == Some(self.level.into())
+                && self.matches_shards(row.get("shards")))
+                || self.opening_reward(row))
+    }
+
+    // Hourglass XP and shards can land before the first playable frame.
+    #[cfg(any(target_os = "linux", windows, test))]
+    fn opening_reward(&self, row: &Row) -> bool {
+        let n = |k: &str| row.get(k).and_then(Value::as_f64);
+        let Some(saved) = self.damage.as_ref().and_then(|d| d.get("total")?.as_f64()) else {
+            return false;
+        };
+        let level = u64::from(self.level);
+        n("play_ms") == Some(0.)
+            && n("is_in_safe_zone") == Some(1.)
+            && !row.contains_key("hero_binding_lost")
+            && !row.contains_key("transformed_hero")
+            && saved > 0.
+            && n("damage") == Some(saved)
+            && row
+                .get("level")
+                .and_then(Value::as_u64)
+                .is_some_and(|v| v == level || v == level + 1)
+            && n("shards").is_some_and(|s| {
+                s >= f64::from(self.shards)
+                    && (s == f64::from(self.shards)
+                        || n("last_map_hourglass_time_ratio").is_some_and(|r| r > 0. && r <= 1.))
+            })
     }
 
     pub fn mark_resume(&self, row: &mut Row) {
@@ -797,4 +823,33 @@ fn native_resume_requires_a_matching_local_build() {
         other.insert(key.into(), value);
         assert!(!cp.native_opening(&other), "{key}");
     }
+}
+
+#[test]
+fn native_opening_accepts_early_rewards_only_with_saved_damage_and_inventory() {
+    let mut cp = Checkpoint::parse(&tests::chapter_profile(133., 2, 8)).unwrap();
+    cp.damage = Some(json!({"total":126339.734375}));
+    let mut row = cp.summary();
+    row.extend(json!({"bridge_provider":"native","game_session_size":1,"hero_count":1,"play_ms":0,"is_in_safe_zone":1,"damage":126339.734375,"level":9,"shards":279,"last_map_hourglass_time_ratio":0.147}).as_object().unwrap().clone());
+    assert!(cp.native_opening(&row));
+    for (key, value) in [
+        ("damage", json!(126340)),
+        ("play_ms", json!(1)),
+        ("is_in_safe_zone", json!(0)),
+        ("shards", json!(132)),
+        ("level", json!(10)),
+        ("hero_count", json!(2)),
+        ("item_stacks", json!({})),
+        ("last_map_hourglass_time_ratio", json!(0)),
+    ] {
+        let mut mismatch = row.clone();
+        mismatch.insert(key.into(), value);
+        assert!(!cp.native_opening(&mismatch), "{key}");
+    }
+    cp.mark_resume(&mut row);
+    assert!(cp.matches_resume(&row));
+    assert_eq!(row["resume_level"], 8);
+    assert_eq!(row["resume_shards"], 133.);
+    assert_eq!(row["level"], 9);
+    assert_eq!(row["shards"], 279);
 }

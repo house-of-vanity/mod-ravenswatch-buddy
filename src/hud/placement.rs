@@ -12,6 +12,7 @@ pub(super) struct Drag {
 }
 
 pub(super) struct Placement {
+    pub(super) lift: u16,
     limit: Point,
     pub default: Point,
     min_x: i32,
@@ -89,6 +90,7 @@ impl Placement {
         Self {
             min_x: (i32::from(width) - i32::from(height) * 36 / 100 - i32::from(w) / 2)
                 .clamp(0, default.0),
+            lift: 0,
             limit,
             default,
             #[cfg(any(test, windows, target_os = "linux"))]
@@ -111,13 +113,18 @@ impl Placement {
     // A tall panel temporarily moves up without overwriting the saved anchor.
     pub fn visible(&self, preferred: Point, height: u16) -> Point {
         let (x, y) = self.clamp(preferred);
-        (x, y.min((self.limit.1 - i32::from(height)).max(0)))
+        (
+            x,
+            (y - i32::from(self.lift)).clamp(0, (self.limit.1 - i32::from(height)).max(0)),
+        )
     }
 
     #[cfg(any(test, target_os = "linux"))]
     pub fn drag(&self, start: Drag, x: i16, y: i16, height: u16) -> Point {
         let (dx, dy) = start.offset;
-        let mut point = self.visible((i32::from(x) - dx, i32::from(y) - dy), height);
+        let lift = i32::from(self.lift);
+        let mut point = self.visible((i32::from(x) - dx, i32::from(y) - dy + lift), height);
+        point.1 += lift;
         // Horizontal drags should not make a temporary lift permanent.
         if y == start.pointer_y {
             point.1 = start.anchor_y;

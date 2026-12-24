@@ -10,6 +10,12 @@ const TIMERS: &[(u32, &str, f32)] = &[
     (0x1e5c3007, "current_hourglass_time_ratio", 1.),
     (0x25c606ac, "last_map_hourglass_time_ratio", 1.),
 ];
+const MENU: &[(u32, &str, u32); 4] = &[
+    (0x1e408ac5, "paused", 1),
+    (0x162b18c8, "skill_menu", 1),
+    (0x1b4aab3e, "item_menu", 1),
+    (0xd53e08e5, "shop", 1),
+];
 const FIELDS: &[(u32, &str, u32)] = &[
     (0x181d17fd, "chapter", 3),
     (0xf122efd2, "is_in_boss_fighting", 1),
@@ -21,10 +27,6 @@ const FIELDS: &[(u32, &str, u32)] = &[
     (0x186c0ec3, "game_session_size", 4),
     (0x1a124d8d, "deathdoor_hero_count", 4),
     (0x1633db76, "revives", 99),
-    (0x1e408ac5, "paused", 1),
-    (0x162b18c8, "skill_menu", 1),
-    (0x1b4aab3e, "item_menu", 1),
-    (0xd53e08e5, "shop", 1),
     (0x187310ec, "dream_shard_costs_modifier", 2),
     (0x18ab42db, "defeat_sequence", 1),
     (0x18ab42d9, "victory_sequence", 1),
@@ -62,22 +64,27 @@ pub(super) struct Scene {
 }
 
 fn value(g: &impl Image, entry: u64, key: u32) -> Option<f32> {
-    if g.word(entry) != Some(key) || !g.typed(g.ptr(entry + 8)?, SETTINGS) {
+    // Read the key, type and inline value together on the frequent menu path.
+    let bytes = g.bytes::<0x51>(entry)?;
+    let owner = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    if bytes[..4] != key.to_le_bytes() || !valid(owner) || !g.typed(owner, SETTINGS) {
         return None;
     }
-    let tag = u64::from_le_bytes(g.bytes(entry + 0x40)?);
-    let data = match tag {
-        4 => entry + 0x48,
-        n if valid(n & !1) => n & !1,
+    let tag = u64::from_le_bytes(bytes[0x40..0x48].try_into().ok()?);
+    let kind = bytes[0x50];
+    let data: [u8; 4] = match tag {
+        4 => bytes[0x48..0x4c].try_into().ok()?,
+        n if valid(n & !1) => match kind {
+            0 | 1 => g.bytes(n & !1)?,
+            2 => [g.bytes::<1>(n & !1)?[0], 0, 0, 0],
+            _ => return None,
+        },
         _ => return None,
     };
-    match g.bytes::<1>(entry + 0x50)?[0] {
-        0 => g.float(data),
-        1 => Some(g.word(data)? as i32 as f32),
-        2 => match g.bytes::<1>(data)?[0] {
-            n @ 0..=1 => Some(n.into()),
-            _ => None,
-        },
+    match kind {
+        0 => Some(f32::from_le_bytes(data)).filter(|n| n.is_finite()),
+        1 => Some(i32::from_le_bytes(data) as f32),
+        2 if data[0] <= 1 => Some(data[0].into()),
         _ => None,
     }
 }
@@ -103,7 +110,7 @@ impl Scene {
             };
             let Some(key) = g.word(entry) else { continue };
             if (TIMERS.iter().any(|f| f.0 == key)
-                || FIELDS.iter().any(|f| f.0 == key)
+                || FIELDS.iter().chain(MENU).any(|f| f.0 == key)
                 || MODIFIERS.iter().any(|f| f.0 == key)
                 || matches!(
                     key,
@@ -133,17 +140,37 @@ impl Scene {
         (scene.entries.contains_key(&0x181d17fd) && scene.entries.contains_key(&0x189e4b06))
             .then_some(scene)
     }
+    fn current(&self, g: &impl Image) -> bool {
+        g.typed(self.object, CLASS) && g.ptr(self.object + 0xa0) == Some(self.slots)
+    }
+
+    fn field(&self, g: &impl Image, key: u32) -> Option<f32> {
+        let &(slot, entry) = self.entries.get(&key)?;
+        if g.ptr(slot) != Some(entry) {
+            return None;
+        }
+        value(g, entry, key)
+    }
+
+    pub fn flags(row: &Row) -> [Option<u64>; 4] {
+        MENU.map(|(_, name, _)| row.get(name).and_then(|v| v.as_u64()))
+    }
+
+    // Only wake the collector. Full sampling still verifies the scene and owner.
+    pub fn menu_changed(&self, g: &impl Image, previous: [Option<u64>; 4]) -> bool {
+        self.current(g)
+            && MENU.iter().zip(previous).any(|(&(key, _, _), before)| {
+                before.is_some_and(
+                |n| matches!(self.field(g,key), Some(v) if (v == 0. || v == 1.) && v != n as f32),
+            )
+            })
+    }
+
     pub fn read(&self, g: &impl Image, row: &mut Row) -> bool {
-        if !g.typed(self.object, CLASS) || g.ptr(self.object + 0xa0) != Some(self.slots) {
+        if !self.current(g) {
             return false;
         }
-        let read = |k| {
-            let &(slot, entry) = self.entries.get(&k)?;
-            if g.ptr(slot) != Some(entry) {
-                return None;
-            }
-            value(g, entry, k)
-        };
+        let read = |key| self.field(g, key);
         if read(0x181d17fe) == Some(1.) || read(0x181d17ff) == Some(1.) {
             return false;
         }
@@ -158,7 +185,7 @@ impl Scene {
         {
             return false;
         }
-        for &(k, name, limit) in FIELDS {
+        for &(k, name, limit) in FIELDS.iter().chain(MENU) {
             if let Some(n) = read(k)
                 && (0.0..=limit as f32).contains(&n)
                 && n.fract() == 0.

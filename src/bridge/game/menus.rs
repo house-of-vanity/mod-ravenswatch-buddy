@@ -3,8 +3,8 @@ use super::{ENTITY, Image, Region, loadout::OBJECT, resource};
 use crate::coach::Row;
 use std::collections::{BTreeMap, BTreeSet};
 
-const SELECTION: u64 = 0xf24af0;
-const SANDMAN: u64 = 0xf34000;
+pub(super) const SELECTION: u64 = 0xf24af0;
+pub(super) const SANDMAN: u64 = 0xf34000;
 const DROP: u64 = 0xf1c890;
 const ITEM_VIEW: u64 = 0xf27358;
 
@@ -318,10 +318,60 @@ pub(super) struct Menus {
     exhausted: bool,
     // UI components tend to share the same heap across encounters.
     last_ui: Option<u64>,
+    candidates: Vec<u64>,
+    discovery: Option<std::time::Instant>,
+    discovery_ms: Option<u64>,
     block: Vec<u8>,
 }
 
 impl Menus {
+    const MAX_HINTS: usize = 12;
+
+    // Reuse blocks already read for chapter discovery. A candidate is never a hand.
+    pub(super) fn prime(&mut self, g: &impl Image, address: u64) {
+        if self.candidates.len() < Self::MAX_HINTS
+            && super::valid(address)
+            && !self.candidates.contains(&address)
+            && g.ptr(address + 8)
+                .and_then(|owner| members(g, owner))
+                .is_some_and(|list| list.contains(&address))
+        {
+            self.candidates.push(address);
+        }
+    }
+
+    // Keep locations across intervening menus, never the offers themselves.
+    fn remember(&mut self, menu: u64) {
+        self.last_ui = Some(menu);
+        self.candidates.retain(|&m| m != menu);
+        if self.candidates.len() == Self::MAX_HINTS {
+            self.candidates.remove(0);
+        }
+        self.candidates.push(menu);
+    }
+
+    fn warm_menu(&mut self, g: &impl Image, hero: u64, row: &Row) {
+        // The hero's talent UI is a useful locality hint even before the first level-up.
+        if self.last_ui.is_none()
+            && let Some(m) = g.ptr(hero + 0x1008)
+            && g.typed(m, SELECTION)
+            && g.ptr(m + 0x148) == Some(hero)
+        {
+            self.last_ui = Some(m);
+        }
+        let mut valid = self
+            .candidates
+            .iter()
+            .copied()
+            .chain(self.last_ui.filter(|m| !self.candidates.contains(m)))
+            .filter(|&m| self.sample(g, m, hero, row).is_some());
+        let found = valid.next().filter(|_| valid.next().is_none());
+        if let Some(m) = found {
+            self.located = Some(m);
+            self.last_ui = Some(m);
+        }
+    }
+
     fn sample(&self, g: &impl Image, m: u64, hero: u64, row: &Row) -> Option<Row> {
         let kind = self.kind?;
         if !g.typed(m, kind.class()) || !members(g, g.ptr(m + 8)?)?.contains(&m) {
@@ -389,7 +439,7 @@ impl Menus {
                     && let Some(data) = self.sample(g, m, hero, row)
                 {
                     self.located = Some(m);
-                    self.last_ui = Some(m);
+                    self.remember(m);
                     self.cooldown = 3;
                     self.ranges.clear();
                     return Some(data);
@@ -405,10 +455,15 @@ impl Menus {
             *self = Self {
                 kind: active,
                 last_ui: self.last_ui,
+                candidates: std::mem::take(&mut self.candidates),
+                discovery: active.map(|_| std::time::Instant::now()),
                 block: std::mem::take(&mut self.block),
                 serial: self.serial + u64::from(active.is_some()),
                 ..Self::default()
             };
+            if matches!(active, Some(Kind::Item | Kind::Dialogue | Kind::Shop)) {
+                self.warm_menu(g, hero, row);
+            }
         }
         let Some(kind) = active else { return };
         let (screen, tag) = match kind {
@@ -440,6 +495,10 @@ impl Menus {
                 };
                 row.insert("menu_wait".into(), reason.into());
             }
+            // Pausing alone is ambiguous. Request a brief faster scan without publishing a choice.
+            if kind == Kind::Dialogue && !self.exhausted && self.located.is_none() {
+                row.insert("recording_dialogue_probe".into(), "search".into());
+            }
             self.pending = None;
             return;
         };
@@ -452,6 +511,8 @@ impl Menus {
         {
             if kind != Kind::Dialogue {
                 row.insert("menu_wait".into(), "confirming".into());
+            } else {
+                row.insert("recording_dialogue_probe".into(), "confirm".into());
             }
             self.pending = Some((sample, stars));
             return;
@@ -479,6 +540,12 @@ impl Menus {
                 row.insert("selection_blocked".into(), true.into());
                 return;
             }
+        }
+        if let Some(start) = self.discovery.take() {
+            self.discovery_ms = Some(start.elapsed().as_millis() as u64);
+        }
+        if let Some(ms) = self.discovery_ms {
+            row.insert("menu_discovery_ms".into(), ms.into());
         }
         row.extend(sample);
     }

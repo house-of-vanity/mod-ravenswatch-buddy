@@ -50,7 +50,7 @@ fn bonuses(row: &Row) -> Vec<(String, String)> {
 fn attack_speed_tracks_permanent_bonuses_and_piper_note_frequency() {
     let mut row = serde_json::json!({"hero_name":"Pied Piper","held_talents":"Skill Controller Attack Move Speed","talent_tiers":"Skill Controller Attack Move Speed=3","item_stacks":{"Damage_Attack":3}});
     let rate = |r: &serde_json::Value| bonuses(r.as_object().unwrap());
-    assert_eq!(rate(&row), [("Est. attack speed".into(), "+25%".into())]);
+    assert_eq!(rate(&row), [("Attack speed".into(), "+25%".into())]);
     row["held_talents"] =
         "Skill Controller Attack Move Speed|Skill Controller Basic Big Shots".into();
     assert_eq!(rate(&row)[1], ("Est. note rate".into(), "-25%".into()));
@@ -128,6 +128,7 @@ fn hourglass_prompt(row: &Row) -> Option<&'static str> {
         return None;
     }
     if row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+        && !row.contains_key("recording_hide_hourglass")
         && !row.contains_key("hourglass_used")
         && row
             .get("last_map_hourglass_time_ratio")
@@ -499,6 +500,10 @@ impl Renderer {
     }
 
     fn draw(&mut self, panel: &Panel) -> RgbaImage {
+        self.draw_with_lift(panel).0
+    }
+
+    fn draw_with_lift(&mut self, panel: &Panel) -> (RgbaImage, u16) {
         if panel.banner {
             let font = self.heading();
             let width = font
@@ -515,14 +520,14 @@ impl Renderer {
             if let Some(damage) = &panel.damage {
                 self.draw_damage(&mut img, panel, damage, width);
             }
-            return img;
+            return (img, 0);
         }
         let wording = panel.wording();
         if let Some(cards) = self.cards(panel, &wording) {
-            return cards;
+            return (cards, 0);
         }
         if panel.title.is_empty() {
-            return self.frame(panel, self.info_width(panel), 0);
+            return (self.frame(panel, self.info_width(panel), 0), 0);
         }
         let Wording {
             accent,
@@ -534,37 +539,29 @@ impl Renderer {
         let top = panel.info_height();
         let offset = if show_tag { cards::HEADER } else { 0 };
         let x = cards::INSET;
-        let content = self
+        let detail = self.detail_face(panel.highlight);
+        let mut content = self
             .heading()
             .measure(title, 18.)
-            .max(self.heading().measure(&caption, 13.))
-            .max(self.detail_face(panel.highlight).measure(reason, 13.))
-            .ceil() as u32;
-        let outer = self.info_width(panel).max(content.min(304) + 2 * x);
+            .max(self.heading().measure(&caption, 13.));
+        let single = panel.highlight && panel.kind != AdviceKind::Equal && !reason.contains(" / ");
+        if !single {
+            content = content.max(detail.measure(reason, 13.));
+        }
+        let outer = self
+            .info_width(panel)
+            .max((content.ceil() as u32).clamp(192, 304) + 2 * x);
         let width = outer - 2 * x;
-        let mut img = self.frame(panel, outer, 56 + offset);
+        let wrap = detail.split_hint(reason, width);
+        let extra = if wrap.is_some() { 16 } else { 0 };
+        let mut img = self.frame(panel, outer, 56 + offset + extra);
+        let lift = img.height() - self.px(top + 56 + offset);
         if show_tag {
             self.heading()
                 .centered(&mut img, (outer / 2, top + 19), 13., accent, &caption);
         }
         let y = top + offset;
-        let detail = self.detail_face(panel.highlight);
-        let wrap = if detail.measure(reason, 11.5) > width as f32 {
-            reason
-                .match_indices(' ')
-                .map(|(i, _)| reason.split_at(i))
-                .take_while(|(left, _)| detail.measure(left, 11.5) <= width as f32)
-                .last()
-        } else {
-            None
-        };
-        let baseline = if reason.is_empty() {
-            y + 34
-        } else if wrap.is_some() {
-            y + 18
-        } else {
-            y + 23
-        };
+        let baseline = if reason.is_empty() { y + 34 } else { y + 23 };
         let center = outer / 2;
         self.heading().centered_in(
             &mut img,
@@ -578,20 +575,13 @@ impl Renderer {
             },
             title,
         );
-        if let Some((first, second)) = wrap {
-            detail.centered_in(&mut img, (center, y + 34), width, 11.5, MUTED, first);
-            detail.centered_in(
-                &mut img,
-                (center, y + 48),
-                width,
-                11.5,
-                MUTED,
-                second.trim_start(),
-            );
-        } else {
-            detail.centered_in(&mut img, (center, y + 44), width, 13., MUTED, reason);
+        let detail = self.detail_face(panel.highlight);
+        let (first, second) = wrap.map_or((reason, None), |(a, b)| (a, Some(b)));
+        detail.centered_in(&mut img, (center, y + 44), width, 13., MUTED, first);
+        if let Some(line) = second {
+            detail.centered_in(&mut img, (center, y + 60), width, 13., MUTED, line);
         }
-        img
+        (img, lift as u16)
     }
 
     pub fn preview(&mut self, snapshot: &Snapshot, path: &Path, choices: &[String]) -> Result<()> {
@@ -654,6 +644,7 @@ mod tests {
             ("chapter", 0.into()),
             ("shop", 1.into()),
             ("play_ms", 12000.into()),
+            ("recording_hide_hourglass", true.into()),
             ("hourglass_used", true.into()),
             ("last_map_hourglass_time_ratio", 0.into()),
             ("paused", 1.into()),
@@ -712,6 +703,40 @@ mod tests {
     }
 
     #[test]
+    fn single_hints_grow_upward_without_moving_the_bottom_edge() {
+        let font = Path::new("data/germania-one/GermaniaOne-Regular.ttf");
+        for (width, height) in [(1280, 800), (1920, 1080), (3840, 2160)] {
+            let mut r = Renderer::new(width, Some(font)).unwrap();
+            let mut layout = r.layout(width, height);
+            let mut panel = Panel {
+                kind: AdviceKind::Info,
+                title: "Rosina".into(),
+                hero: "Pied Piper".into(),
+                chapter: Some(1),
+                detail: "Take Shield".into(),
+                highlight: true,
+                ..Default::default()
+            };
+            let (short, lift) = r.draw_with_lift(&panel);
+            assert_eq!(lift, 0);
+            let anchor = layout.default;
+            let (left, top) = layout.visible(anchor, short.height() as u16);
+            panel.detail = "Red grants Strength for 90s · Blue grants Shield".into();
+            assert_eq!(
+                r.body().split_hint(&panel.detail, 192),
+                Some(("Red grants Strength for 90s", "Blue grants Shield"))
+            );
+            let (long, lift) = r.draw_with_lift(&panel);
+            layout.lift = lift;
+            let (x, y) = layout.visible(anchor, long.height() as u16);
+            assert_eq!((x, long.width()), (left, short.width()));
+            assert!(y < top);
+            assert_eq!(top + short.height() as i32, y + long.height() as i32);
+            assert_eq!(layout.visible((x, 0), long.height() as u16).1, 0);
+        }
+    }
+
+    #[test]
     fn iconless_suggestions_center_name_and_each_wrapped_line() {
         let font = Path::new("data/germania-one/GermaniaOne-Regular.ttf");
         for width in [1280, 1920, 3840] {
@@ -727,7 +752,7 @@ mod tests {
             let img = r.draw(&panel);
             let y = panel.info_height() + cards::HEADER;
             // Sample the body of each line, clear of adjacent descenders.
-            for (top, bottom) in [(5, 18), (25, 34), (39, 48)] {
+            for (top, bottom) in [(10, 23), (34, 44), (50, 60)] {
                 let rows = r.px(y + top)..r.px(y + bottom);
                 let xs = img
                     .enumerate_pixels()
