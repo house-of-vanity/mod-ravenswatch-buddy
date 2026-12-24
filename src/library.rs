@@ -277,7 +277,22 @@ fn awaiting_choices(sample: Option<&Snapshot>) -> bool {
         _=>false,
     })
 }
-fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
+#[derive(Default)]
+struct Discovery {
+    serial: Option<u64>,
+    attempts: u8,
+}
+
+fn menu_interval(sample: Option<&Snapshot>, state: &mut Discovery) -> Duration {
+    let serial = match sample {
+        Some(Snapshot::Fresh(row)) => row.get("selection_serial").and_then(|v| v.as_u64()),
+        _ => None,
+    };
+    if state.serial != serial {
+        state.serial = serial;
+        state.attempts = 0;
+    }
+    let attempts = &mut state.attempts;
     if let Some(Snapshot::Fresh(row)) = sample
         && row.get("bridge_provider").is_some_and(|s| s == "native")
         && let Some(probe) = row.get("recording_dialogue_probe").and_then(|v| v.as_str())
@@ -297,9 +312,18 @@ fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
     }
     if !awaiting_choices(sample) {
         *attempts = 0;
-    } else if *attempts < 32 {
-        *attempts += 1;
-        return Duration::from_millis(25);
+    } else if let Some(Snapshot::Fresh(row)) = sample {
+        // Cold searches can outlast the first burst. Reserve a short confirmation
+        // even after backing off, without spinning on a permanently invalid menu.
+        let limit = match row.get("menu_wait").and_then(|v| v.as_str()) {
+            Some("searching") => 64,
+            Some("confirming") => 66,
+            _ => 32,
+        };
+        if *attempts < limit {
+            *attempts += 1;
+            return Duration::from_millis(25);
+        }
     }
     Duration::from_millis(250)
 }
@@ -358,7 +382,7 @@ pub(crate) fn capture_until(
     let mut closing: Option<(Session, Event)> = None;
     let mut previous = None;
     let mut heartbeat = crate::bridge::runtime::Heartbeat::new(&root);
-    let mut attempts = 0;
+    let mut discovery = Discovery::default();
     let mut watcher = vault::Watcher::new(state);
     let mut last_seen = None;
     let (tx, rx) = std::sync::mpsc::channel::<Session>();
@@ -374,7 +398,7 @@ pub(crate) fn capture_until(
         let done = stop.load(Ordering::Relaxed);
         let mut sample = profile.sample_recording(state, true)?;
 
-        let interval = menu_interval(sample.as_ref(), &mut attempts);
+        let interval = menu_interval(sample.as_ref(), &mut discovery);
         if let Some(snapshot) = &sample {
             publish(snapshot);
         }
@@ -733,11 +757,11 @@ pub(crate) mod tests {
 
 #[test]
 fn discovery_polling_is_bounded_and_only_for_unresolved_native_menus() {
-    let mut attempts = 0;
+    let mut discovery = Discovery::default();
     let mut row = crate::coach::Row::new();
     row.insert("selection_kind".into(), "shop".into());
     let mut delay = |row: &crate::coach::Row| {
-        menu_interval(Some(&Snapshot::Fresh(row.clone())), &mut attempts).as_millis()
+        menu_interval(Some(&Snapshot::Fresh(row.clone())), &mut discovery).as_millis()
     };
     assert_eq!(delay(&row), 250);
     row.insert("bridge_provider".into(), "native".into());
@@ -753,12 +777,12 @@ fn discovery_polling_is_bounded_and_only_for_unresolved_native_menus() {
 
 #[test]
 fn dialogue_search_is_bounded_and_reserves_a_quick_confirmation() {
-    let mut attempts = 0;
+    let mut discovery = Discovery::default();
     let mut delay = |probe: &str| {
         let row = serde_json::json!({"bridge_provider":"native","recording_dialogue_probe":probe});
         menu_interval(
             Some(&Snapshot::Fresh(row.as_object().unwrap().clone())),
-            &mut attempts,
+            &mut discovery,
         )
         .as_millis()
     };
@@ -769,6 +793,28 @@ fn dialogue_search_is_bounded_and_reserves_a_quick_confirmation() {
     assert_eq!(delay("confirm"), 25);
     assert_eq!(delay("confirm"), 25);
     assert_eq!(delay("confirm"), 250);
-    assert_eq!(menu_interval(None, &mut attempts).as_millis(), 250);
-    assert_eq!(attempts, 0);
+    assert_eq!(menu_interval(None, &mut discovery).as_millis(), 250);
+    assert_eq!(discovery.attempts, 0);
+}
+
+#[test]
+fn cold_reward_has_its_own_budget_and_a_fast_final_confirmation() {
+    let mut discovery = Discovery::default();
+    let mut delay = |serial, reason| {
+        let row = serde_json::json!({"bridge_provider":"native","selection_kind":"item_or_reward",
+            "selection_serial":serial,"menu_wait":reason});
+        menu_interval(
+            Some(&Snapshot::Fresh(row.as_object().unwrap().clone())),
+            &mut discovery,
+        )
+        .as_millis()
+    };
+    for _ in 0..64 {
+        assert_eq!(delay(2, "searching"), 25);
+    }
+    assert_eq!(delay(2, "searching"), 250);
+    assert_eq!(delay(2, "confirming"), 25);
+    assert_eq!(delay(2, "confirming"), 25);
+    assert_eq!(delay(2, "confirming"), 250);
+    assert_eq!(delay(3, "searching"), 25);
 }
