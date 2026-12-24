@@ -542,7 +542,8 @@ impl eframe::App for App {
 
 impl App {
     pub fn draw(&mut self, ctx: &egui::Context, switcher: Option<&mut dyn FnMut(&mut egui::Ui)>) {
-        if !self.game_mode
+        if switcher.is_none()
+            && !self.game_mode
             && ctx.cumulative_frame_nr() == 0
             && let Some(screen) = ctx.input(|i| {
                 let v = i.viewport();
@@ -556,7 +557,11 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(fitted));
             }
         }
-        apply_viewer_zoom(ctx, self.game_mode);
+        // The Buddy host owns the root viewport scale. Keep the existing fit
+        // only for our standalone viewer, including standalone Gamescope.
+        if switcher.is_none() {
+            apply_viewer_zoom(ctx, self.game_mode);
+        }
         self.refresh();
         if self.restoring {
             if ctx.input(|i| i.viewport().close_requested()) {
