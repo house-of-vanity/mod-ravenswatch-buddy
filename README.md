@@ -8,11 +8,13 @@ Launch Ravenswatch with the installed SteamOS launch option or the Windows **Rav
 
 To follow a Deck run from a Mac, add the Deck as a device in Desktop Buddy using its SSH host name. Keep the Deck reachable with SSH enabled. Select the device and open the newest run. Closing the viewer or losing the connection leaves the recorder running on the Deck.
 
-## Standalone Bridge preview
+## Standalone Bridge
 
-These instructions cover development builds after 0.3.0. For earlier packages, follow the README bundled with your release. Close the game before installing Buddy. Setup leaves game files alone.
+Download the installer for your platform from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases). Close the game before installing Buddy. Setup leaves game files alone.
 
-Use a preview build or compile with `cargo build --release --locked --features desktop`. Use a clean game installation matching Ravenswatch **1.06.02.03.27532**. Bridge checks the executable hash and records only supported builds. It reads gameplay state from the selected game and watches its level log. It never writes to the game process. If access is denied, keep your normal system permissions and check the log.
+**Upgrading from 0.3.0 or earlier?** Disable the old Buddy collector and restore a clean game installation first. On SteamOS, remove the old Buddy wrapper from Launch Options before setup. Keep unrelated custom options. Your recordings and backups can stay in place.
+
+Bridge supports Ravenswatch **1.06.02.03.27532**. Bridge checks the executable hash and records only supported builds. It reads gameplay state from the selected game and watches its level log. It never writes to the game process. If access is denied, keep your normal system permissions and check the log.
 
 ### When Ravenswatch updates
 
@@ -37,7 +39,7 @@ If Steam has a custom command, remains open, or has no Ravenswatch entry yet, Se
 - **Screenshot copies** — On Linux, enable Steam’s uncompressed PNG copies and keep the overlay visible. **Auto** uses your configured screenshot directory. **On** falls back to `~/.screenshots`. The directory must exist. **Off** disables Buddy copies only. Steam keeps the original.
 - **Mac** — Use the normal desktop viewer and the gaming device’s SSH library. The gaming device records independently.
 
-This preview reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. In co-op, talent advice requires a verified local menu owner. Solo runs also support magical object choices, Sandman’s visible stock and known refugee dialogues. Opening advice can also use the fixed starting pool. These menu readers are experimental. Exact refugee trades, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded.
+Bridge reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. In co-op, talent advice requires a verified local menu owner. Solo runs also support magical object choices, Sandman’s visible stock and known refugee dialogues. Opening advice can also use the fixed starting pool. These menu readers are experimental. Exact refugee trades, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded.
 
 To uninstall, remove the Buddy launch command from Steam and run `sh ~/Applications/ravenswatch-buddy/uninstall.sh`. Recordings and backups stay in place.
 
@@ -59,7 +61,7 @@ The viewer can open existing libraries without the game. Run History lists files
 - Hover over **?** for page shortcuts or click to pin them. Toggle help with **F1** or **?**, **Menu** on Xbox or Steam Deck, **Options** on PlayStation, or **+** on Switch. Click the end of the timeline to follow the latest event.
 - With a controller, change tabs with the triggers, browse runs and events with the D-pad, inspect items with the left stick, and scroll the Chronicle with the right stick.
 - On Windows, the viewer supports Xbox and other XInput-compatible controllers.
-- To browse another device, open **Manage devices** from the device menu and enter an SSH alias or `user@host` with working key authentication. Remote libraries are read-only. The independent preview can write Bridge settings only when you choose **Apply** for a specific device. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer. To remove a server, switch to another library, select its row in **Manage devices** and confirm **Forget** (F, Triangle on PlayStation, Y on Xbox or X on Switch). This deletes its cached runs, saves and server-specific favorites on this device. Shared artwork and remote files stay intact.
+- To browse another device, open **Manage devices** from the device menu and enter an SSH alias or `user@host` with working key authentication. Remote libraries are read-only. Buddy can write Bridge settings only when you choose **Apply** for a specific device. Buddy caches recordings, save profiles and artwork locally and retries disconnected hosts every minute. Favorites are local to the viewer. To remove a server, switch to another library, select its row in **Manage devices** and confirm **Forget** (F, Triangle on PlayStation, Y on Xbox or X on Switch). This deletes its cached runs, saves and server-specific favorites on this device. Shared artwork and remote files stay intact.
 - On Windows, **Manage devices** uses the Windows OpenSSH Client optional feature.
 - Each remote library refresh downloads up to 512 MiB of recording and checkpoint data from up to 128 new or changed files. Later refreshes continue the download. Each remote host has an 8 GiB library cache limit. All hosts share one local artwork cache with a 128 MiB texture budget.
 
@@ -83,7 +85,7 @@ The game keeps its live profile in `_Save`. Buddy uses your existing SSH client 
 
 ## Save and restore
 
-For the independent preview, use **Desktop Buddy → Settings → Back up on Save & Quit** and apply before launching the game. Use **Save & Quit** after a boss and wait at the menu for the backup. Buddy expects one local save profile.
+Use **Desktop Buddy → Settings → Back up on Save & Quit** and apply before launching the game. Use **Save & Quit** after a boss and wait at the menu for the backup. Buddy expects one local save profile.
 
 **Restoring replaces the whole profile, including ranks and unlocks.** Close Ravenswatch and use **Saved Games → Restore** on the Linux gaming PC. Buddy verifies a recovery copy before switching. To undo, select the matching **Previous profile** by date and time. Progress from different profiles stays separate.
 
