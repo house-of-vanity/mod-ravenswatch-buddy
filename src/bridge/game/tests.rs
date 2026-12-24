@@ -756,7 +756,7 @@ fn watch_only_reads_validated_menu_flags_and_detects_both_edges() {
     reader.enrich(&g, &mut crate::coach::Row::new());
     g.calls.set(0);
     assert!(!reader.menu_changed(&g));
-    assert!(g.calls.get() <= 30);
+    assert!(g.calls.get() <= 14);
     for n in 8..12 {
         let field = 0x23048 + n * 256;
         g.image.f(field, 1.);
@@ -819,4 +819,32 @@ fn primed_dialogue_needs_no_search_and_clears_on_close() {
         assert_eq!(pending["recording_dialogue_probe"], "confirm");
         assert_eq!(frame(1)["selection_context"], "Refugee_Scenario_Old_Man_4");
     }
+}
+
+#[test]
+fn menu_probe_validates_indirect_values_and_rejects_bad_types() {
+    let mut g = scene_fixture();
+    let mut reader = Reader {
+        scene: scene::Scene::find(&g, 0x20000),
+        ..Default::default()
+    };
+    reader.enrich(&g, &mut crate::coach::Row::new());
+    g.q(0x23840, 0x27001);
+    g.q(0x27000, 1);
+    for kind in [1, 2] {
+        g.q(0x23850, kind);
+        assert!(reader.menu_changed(&g));
+    }
+    g.q(0x23850, 3);
+    assert!(!reader.menu_changed(&g));
+    g.q(0x23850, 2);
+    g.q(0x27000, 2);
+    assert!(!reader.menu_changed(&g));
+    g.q(0x23850, 0);
+    g.f(0x27000, f32::NAN);
+    assert!(!reader.menu_changed(&g));
+    g.f(0x27000, 1.);
+    assert!(reader.menu_changed(&g));
+    g.q(0x23808, 0);
+    assert!(!reader.menu_changed(&g));
 }

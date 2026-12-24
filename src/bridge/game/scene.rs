@@ -64,22 +64,27 @@ pub(super) struct Scene {
 }
 
 fn value(g: &impl Image, entry: u64, key: u32) -> Option<f32> {
-    if g.word(entry) != Some(key) || !g.typed(g.ptr(entry + 8)?, SETTINGS) {
+    // Read the key, type and inline value together on the frequent menu path.
+    let bytes = g.bytes::<0x51>(entry)?;
+    let owner = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    if bytes[..4] != key.to_le_bytes() || !valid(owner) || !g.typed(owner, SETTINGS) {
         return None;
     }
-    let tag = u64::from_le_bytes(g.bytes(entry + 0x40)?);
-    let data = match tag {
-        4 => entry + 0x48,
-        n if valid(n & !1) => n & !1,
+    let tag = u64::from_le_bytes(bytes[0x40..0x48].try_into().ok()?);
+    let kind = bytes[0x50];
+    let data: [u8; 4] = match tag {
+        4 => bytes[0x48..0x4c].try_into().ok()?,
+        n if valid(n & !1) => match kind {
+            0 | 1 => g.bytes(n & !1)?,
+            2 => [g.bytes::<1>(n & !1)?[0], 0, 0, 0],
+            _ => return None,
+        },
         _ => return None,
     };
-    match g.bytes::<1>(entry + 0x50)?[0] {
-        0 => g.float(data),
-        1 => Some(g.word(data)? as i32 as f32),
-        2 => match g.bytes::<1>(data)?[0] {
-            n @ 0..=1 => Some(n.into()),
-            _ => None,
-        },
+    match kind {
+        0 => Some(f32::from_le_bytes(data)).filter(|n| n.is_finite()),
+        1 => Some(i32::from_le_bytes(data) as f32),
+        2 if data[0] <= 1 => Some(data[0].into()),
         _ => None,
     }
 }
