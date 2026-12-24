@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-// Recovered event streams may have a separate list of matched RSMM menu intervals.
+// Recovered event streams may have a separate list of matched menu intervals.
 #[derive(serde::Deserialize)]
 struct PauseLog {
     wall_ms: u64,
@@ -148,6 +148,7 @@ impl Clock {
             });
         let mut estimate = false;
         let mut total = 0;
+        let mut elapsed_sum = 0;
 
         let mut points = vec![(0, 0)];
         for pair in self.samples.windows(2) {
@@ -195,7 +196,13 @@ impl Clock {
                 }
             };
             // Preserve event order when several choices share one game tick.
-            total += elapsed.max(1);
+            elapsed_sum += elapsed;
+            total = if self.native_clock {
+                // Repay tie-breaking milliseconds once the clock moves.
+                elapsed_sum.max(total + 1)
+            } else {
+                total + elapsed.max(1)
+            };
             points.push((b.wall, total));
         }
         let last = *points.last().unwrap();
@@ -234,5 +241,37 @@ impl Clock {
         for mark in &mut run.marks {
             mark.ms = adjusted(mark.ms);
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct BossSpan {
+    last: Option<(u64, u64, u64, bool)>,
+    start: Option<u64>,
+}
+
+impl BossSpan {
+    pub fn observe(&mut self, row: &Row) -> Option<u64> {
+        let previous = self.last.take();
+        let start = self.start.take();
+        let run = num(row, "combat_run")?;
+        let chapter = num(row, "chapter")?;
+        let now = num(row, "play_ms").filter(|n| *n <= 86_400_000)?;
+        let fighting = match num(row, "is_in_boss_fighting")? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        self.last = Some((run, chapter, now, fighting));
+        let (old_run, old_chapter, prior, active) = previous?;
+        if run != old_run || chapter != old_chapter || now < prior {
+            return None;
+        }
+        if fighting {
+            self.start = if active { start } else { Some(now) };
+        } else if active {
+            return now.checked_sub(start?).filter(|ms| *ms >= 1000);
+        }
+        None
     }
 }

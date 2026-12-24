@@ -2,6 +2,9 @@
 // Keep reasons independent of which talent was just offered.
 #[rustfmt::skip]
 const PAIRS: &[(&str, &str, &str, &str)] = &[
+    ("Aladdin", "Acrobatics", "Leaping Strike", "Vault through foes, then Dash for a double hit"),
+    ("Aladdin", "Major Enchantment", "Spinning Strikes", "Pause Attacks to recharge before catching blades"),
+    ("Aladdin", "Aerial Catch", "Healing Blades", "Catch blades in midair to heal nearby heroes"),
     ("Aladdin", "Acrobatics", "Dream Scimitars", "Fuel shard-earning attacks with Defense"),
     ("Aladdin", "Acrobatics", "Enchanted Jinn", "Pass through enemies to fuel Power crits"),
     ("Aladdin", "Acrobatics", "Shard Blades", "Jump through foes to empower blades"),
@@ -13,6 +16,9 @@ const PAIRS: &[(&str, &str, &str, &str)] = &[
     ("Aladdin", "Major Enchantment", "Dream Scimitars", "Recharge between shard-earning attacks"),
     ("Aladdin", "Major Enchantment", "Enchanted Jinn", "Charge Enchantment between Power strikes"),
     ("Aladdin", "Major Enchantment", "Shard Blades", "Recharge between empowered attacks"),
+    ("Beowulf", "Breath of Fire", "Furnace", "Keep finisher burns ticking longer"),
+    ("Beowulf", "Fire Wings", "Furnace", "Extend the burn from Trait"),
+    ("Beowulf", "Draconic Binds", "Blademaster", "Finish the quest for more frequent Attack crits"),
     ("Beowulf", "Blazing Runes", "Breath of Fire", "Ignite with finishers for more crits"),
     ("Beowulf", "Double Shock", "Eruption", "Two shockwaves with explosive ends"),
     ("Beowulf", "Explosive Fire", "Breath of Fire", "Ignite with Attack finishers to set up explosions"),
@@ -24,6 +30,9 @@ const PAIRS: &[(&str, &str, &str, &str)] = &[
     ("Beowulf", "Fire Wings", "Blazing Runes", "Trait sets up Attack and Special crits"),
     ("Beowulf", "Rampart", "Sparkling Shield", "Blocking builds armor and returns damage"),
     ("Beowulf", "Shield Charge", "Runes of War", "Charge through enemies to spawn runes"),
+    ("Carmilla", "Furious Tempest", "Puncture", "Dash through foes to fuel a longer Power"),
+    ("Carmilla", "Injection", "Victimization", "Mark the bite target before the blast"),
+    ("Carmilla", "Puncture", "Cruel Strike", "Dash through foes for Blood and a finisher"),
     ("Carmilla", "Bat Master", "Aggressive Flock", "Deal damage while holding Defense"),
     ("Carmilla", "Blood Rage", "Furious Tempest", "Hold Power to build damage before detonation"),
     ("Carmilla", "Blood Reserve", "Furious Tempest", "More Blood to sustain a long Power channel"),
@@ -33,6 +42,9 @@ const PAIRS: &[(&str, &str, &str, &str)] = &[
     ("Carmilla", "Life Essence", "Go for the Throat", "Start bites farther away to secure quest kills"),
     ("Carmilla", "Razor Claws", "Flesh Rip", "Attack first for Power crits on Bleed"),
     ("Carmilla", "Razor Claws", "Sadism", "Attack applies Bleed for stronger crits"),
+    ("Geppetto", "Twin Dummies", "Explosive Builds", "Twin dummies can trigger two blasts"),
+    ("Geppetto", "Unstable Cores", "Flux Capacitor", "With Shield, hit several unstable cores at once"),
+    ("Geppetto", "Large Family", "Explosive Builds", "Faster Trait cooldown for more build blasts"),
     ("Geppetto", "Clockwork Medicine", "Fireworks", "Dummy regeneration fuels missiles"),
     ("Geppetto", "Dummyball", "Large Family", "Make room for another active dummy"),
     ("Geppetto", "Large Family", "Family Meeting", "Keep three dummies up for attack speed"),
@@ -40,17 +52,26 @@ const PAIRS: &[(&str, &str, &str, &str)] = &[
     ("Geppetto", "Twin Dummies", "Family Meeting", "Reach three dummies faster for attack speed"),
     ("Geppetto", "Twin Dummies", "Large Family", "Make room for another active dummy"),
     ("Geppetto", "Unstable Cores", "Mourning Rage", "Destroyed dummies grant Strength"),
+    ("Juliet", "Double Tap", "Longshot", "Hold Power at range to boost both shots"),
+    ("Juliet", "Hot Shots", "Shadow Round", "Follow a perfect shot with burning attacks"),
+    ("Juliet", "Kiss the Groom", "Overflowing Passion", "Land Special to heal and progress the quest"),
     ("Juliet", "Blind Shots", "Bullet Ballet", "Extra Defense shots can ricochet"),
     ("Juliet", "Volcanic Shots", "Defensive Reload", "Use Defense to reload your next burst"),
     ("Juliet", "Volcanic Shots", "Hot Shots", "Power → Dash → burning Attack burst"),
     ("Juliet", "Volcanic Shots", "Large Chambers", "More ammo for three-ammo bursts"),
     ("Juliet", "Volcanic Shots", "Lucky Shot", "More shots give more chances to fire Power"),
+    ("Kintaro", "Bold Strike", "Forest Spirits", "Block with the finisher to summon spirits"),
+    ("Kintaro", "Power Charge", "Skewer", "Charge Power for crits through packed enemies"),
+    ("Kintaro", "Crushing Combo", "Energy Discharge", "On foot, discharge with Power then Special"),
     ("Kintaro", "Bold Strike", "Deafening Cry", "On foot, apply Vulnerable before the finisher"),
     ("Kintaro", "Bold Strike", "Energy Discharge", "On foot, discharge on Defense then Attack"),
     ("Kintaro", "Raijin Axe", "Bold Strike", "Cancel Defense into a finisher after the quest"),
     ("Kintaro", "Raijin Axe", "Frenzy", "Faster attacks reach lightning finishers sooner"),
     ("Kintaro", "Strong-Willed", "Berserk", "Turn internal damage into extra DMG"),
     ("Kintaro", "Unchained Beast", "Targeted Bite", "More Kuma attacks give more chances to bite"),
+    ("Melusine", "Submerging Attack", "Wisp Surge", "Special speeds up Attack stacks in Sing Stance"),
+    ("Melusine", "Underwater Predation", "Water Communion", "Dive through foes, then cast Special again"),
+    ("Melusine", "Sea Dance", "Submerging Attack", "Dodge by teleporting to preserve Attack stacks"),
     ("Melusine", "Backwash", "Waterlogging", "Aim returning waves through the wisp"),
     ("Melusine", "Deep Beat", "Wisp Surge", "Use Special to trigger Deep Beat faster"),
     ("Melusine", "Enduring Wisp", "Wisp Surge", "Special speeds up autonomous wisp attacks"),
@@ -62,12 +83,18 @@ const PAIRS: &[(&str, &str, &str, &str)] = &[
     ("Melusine", "Water Communion", "Backwash", "Reset Special for more returning waves"),
     ("Melusine", "Water Communion", "Wisp Surge", "Reset Special to refresh attack speed"),
     ("Melusine", "Waterlogging", "Wisp Surge", "Fire charged wisp attacks faster"),
+    ("Merlin", "Arcanic Rune", "Holy Fire", "Arcane hits fuel a stronger Light Nova"),
+    ("Merlin", "Sacred Strike", "Fire Barrage", "Land the finisher before Fireball for extra missiles"),
+    ("Merlin", "Wild Magic", "Sacred Strike", "Cast Nature then Sacred for a thorn finisher"),
     ("Merlin", "Arcanic Rune", "Fire Barrage", "Arcane hits fuel extra Fireball missiles"),
     ("Merlin", "Freezing Stones", "Elemental Affinity", "Gain critical chance against affected enemies"),
     ("Merlin", "Grace of Heaven", "Celestial Wrath", "Sacred spells recharge Trait lightning"),
     ("Merlin", "Holy Fire", "Elemental Affinity", "Gain critical chance against affected enemies"),
     ("Merlin", "Runic Might", "Arcanic Rune", "Special hits supply Potency for the quest"),
     ("Merlin", "Sacred Strike", "Grace of Heaven", "Sacred spells ready finishers and Trait"),
+    ("Pied Piper", "Horde", "Explosive Rats", "A larger swarm can trigger more death blasts"),
+    ("Pied Piper", "Invasive Blast", "Leeching Charm", "Defense spawns rats to build healing hits"),
+    ("Pied Piper", "Extra Measure", "Ghost Notes", "Extra Power waves feed Ghost Notes"),
     ("Pied Piper", "Chorus", "Low Notes", "Special fires larger Attack notes"),
     ("Pied Piper", "Extra Measure", "Quintuplets", "Defense sets up extra five-note waves"),
     ("Pied Piper", "Freezing Trap", "Acoustic Pulses", "Deal damage inside the Chill zone"),
@@ -80,10 +107,16 @@ const PAIRS: &[(&str, &str, &str, &str)] = &[
     ("Pied Piper", "Sforzando", "Explosive Blast", "Special pulls foes into a damaging Defense"),
     ("Pied Piper", "Sforzando", "Invasive Blast", "Special pulls foes in and spawns rats"),
     ("Pied Piper", "Sforzando", "Perfect Harmony", "Pull enemies together for Defense healing"),
+    ("Romeo", "Panache", "Broad Stroke", "Dash then Attack to build Panache"),
+    ("Romeo", "Floral Dodge", "Bursting Bloom", "Defense plants another Rose for petal bursts"),
+    ("Romeo", "Secret Weapon", "Selfless Defender", "Block to gain Shield and advance the quest"),
     ("Romeo", "Floral Dodge", "Healing Rose", "Defense creates another healing Rose"),
     ("Romeo", "Floral Dodge", "Thorny Rose", "Defense creates another Rose for thorns"),
     ("Romeo", "Kiss the Bride", "Burning Kiss", "A wider Special helps land quest hits"),
     ("Romeo", "Panache", "Relentless Assaults", "Follow Power with Ripost to build Panache"),
+    ("Scarlet", "Double Strike", "Fan of Spikes", "Dash then Attack to fuel the next volley"),
+    ("Scarlet", "Murderous Intent", "Fan of Spikes", "Defense supplies points for spike volleys"),
+    ("Scarlet", "Murderous Intent", "On the Hunt", "Defense marks a target and fills Combo Points"),
     ("Scarlet", "Devourer", "Energy", "Store more combo points for Power finishers"),
     ("Scarlet", "Distant Explosions", "Pulverize", "Spend a combo point on a stronger blast"),
     ("Scarlet", "Distant Explosions", "Pyromania", "Ignite enemies with your long-range Special"),
@@ -94,12 +127,18 @@ const PAIRS: &[(&str, &str, &str, &str)] = &[
     ("Scarlet", "Murderous Intent", "Explosive Rush", "Defense supplies the three points for Power"),
     ("Scarlet", "Murderous Intent", "Pulverize", "Spend a Defense combo point on Special"),
     ("Scarlet", "Murderous Intent", "Savagery", "Gain three combo points to build Savagery"),
+    ("Sun Wukong", "Resonance", "Fiery Dragon", "End Special in Yang to ignite nearby foes"),
+    ("Sun Wukong", "Resonance", "Frost Tiger", "End Special in Yin to chill nearby foes"),
+    ("Sun Wukong", "Way of Awakening", "Divine Palm", "Time blocks for stance effects while charging Awakening"),
     ("Sun Wukong", "Airbender", "Focused Strikes", "Direct extra Power hits at one target"),
     ("Sun Wukong", "Airbender", "Thundercloud", "Extra Power hits trigger lightning"),
     ("Sun Wukong", "Ringing Beads", "Stick Twirl", "Dash then strike rapidly during Special"),
     ("Sun Wukong", "Stone Monkey", "Divine Palm", "Perfect blocks add healing or area damage"),
     ("Sun Wukong", "Stone Monkey", "One-Inch Punch", "Follow successful blocks with an Attack"),
     ("Sun Wukong", "Supreme Polarity", "Resonance", "Special refreshes stance activation effects"),
+    ("The Snow Queen", "Flurry of Shards", "Ice Spray", "Hold Special for more sprays on chilled foes"),
+    ("The Snow Queen", "Frostbite", "Ice Spray", "Boost Special against chilled foes"),
+    ("The Snow Queen", "Frostbite", "Pirouette", "Spin through chilled foes for extra damage"),
     ("The Snow Queen", "Dual Lances", "Strafe", "Defense fires successive double lances"),
     ("The Snow Queen", "Dual Lances", "Windy Lances", "Guide both short-range lances toward targets"),
     ("The Snow Queen", "Lance Burst", "Windy Lances", "Trait fires homing lances"),
@@ -154,9 +193,11 @@ fn each_legal_order_reaches_the_live_talent_scorer() {
             let other = h
                 .talents
                 .iter()
-                .find(|t| t.stage == 1 && t.partner.is_none() && t.name != a && t.name != b)
+                .find(|t| {
+                    t.stage == 1 && t.rank == 1 && t.partner.is_none() && t.name != a && t.name != b
+                })
                 .unwrap();
-            let row = json!({"hero_name":hero,"hero_rank":9,"skill_menu":1,
+            let mut row = json!({"hero_name":hero,"hero_rank":held.rank.max(offered.rank),"skill_menu":1,
                 "held_talents":held.key,"offer_count":2,"offer_1":offered.key,"offer_2":other.key,
                 "offer_tier_1":0,"offer_tier_2":0});
             let cards = super::ranked_offers(h, row.as_object().unwrap())
@@ -168,6 +209,14 @@ fn each_legal_order_reaches_the_live_talent_scorer() {
                     .any(|(_, t, why)| t.name == offered.name && why == reason),
                 "{hero} {a} {b}"
             );
+            if offered.rank > held.rank {
+                row["hero_rank"] = json!(offered.rank - 1);
+                assert!(
+                    super::ranked_offers(h, row.as_object().unwrap()).is_none(),
+                    "{hero} {} is locked",
+                    offered.name
+                );
+            }
         }
     }
 }

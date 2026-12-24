@@ -99,6 +99,12 @@ fn output_size() -> Option<(u16, u16)> {
     super::placement::scanout(std::str::from_utf8(&modes.stdout).ok()?)
 }
 
+// Steam may set only XDG_CURRENT_DESKTOP=gamescope and DISPLAY=:1.
+// Its external overlay lives on the compositor's X server, not the game's.
+fn overlay_display(gamescope: bool, configured: Option<&str>) -> Option<&str> {
+    gamescope.then(|| configured.filter(|s| !s.is_empty()).unwrap_or(":0"))
+}
+
 fn run_display(
     path: &Path,
     font: Option<&Path>,
@@ -108,13 +114,12 @@ fn run_display(
     results: &mut super::damage::EndScreen,
     stop: &AtomicBool,
 ) -> Result<()> {
-    let (conn, index) = x11rb::connect(
-        if gamescope && std::env::var_os("STEAM_GAME_DISPLAY_0").is_some() {
-            Some(":0")
-        } else {
-            None
-        },
-    )?;
+    let configured = std::env::var("RW_BUDDY_DISPLAY").ok();
+    let output = overlay_display(gamescope, configured.as_deref());
+    let (conn, index) = x11rb::connect(output)?;
+    if let Some(output) = output {
+        eprintln!("HUD Gamescope display {output}");
+    }
     let screen = &conn.setup().roots[index];
     // Gamescope presents external overlays at the output origin. Put the panel
     // inside an ARGB surface, using its own coordinates for both paint and input.
@@ -226,6 +231,7 @@ fn run_display(
     let mut rect = Rectangle::default();
     let mut mask = Vec::new();
     let mut previous = None;
+    let health = crate::bridge::runtime::Display;
     let mut last_status = None;
     let mut layout_settings = super::layout::Layout::default();
     let mut shots = super::shots::Watcher::start((width_px, height_px));
@@ -381,7 +387,7 @@ fn run_display(
             last_layer = layer;
             if let Some(p) = &panel {
                 if interactive && gamescope && pointer.is_none() {
-                    pointer = GamePointer::open(screen).unwrap_or_else(|e| {
+                    pointer = GamePointer::open(screen, output).unwrap_or_else(|e| {
                         eprintln!("HUD mouse unavailable: {e}");
                         None
                     });
@@ -464,6 +470,7 @@ fn run_display(
                 pointer = None;
                 conn.shape_rectangles(SO::SET, SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[])?;
             }
+            health.report(panel.is_some());
             previous = panel;
         }
         if redraw && previous.is_some() {
@@ -483,11 +490,13 @@ struct GamePointer {
 }
 
 impl GamePointer {
-    fn open(output: &Screen) -> Result<Option<Self>> {
-        let Ok(display) = std::env::var("RW_BUDDY_INPUT_DISPLAY") else {
+    fn open(output: &Screen, overlay: Option<&str>) -> Result<Option<Self>> {
+        let Ok(display) =
+            std::env::var("RW_BUDDY_INPUT_DISPLAY").or_else(|_| std::env::var("DISPLAY"))
+        else {
             return Ok(None);
         };
-        if display.is_empty() || Some(&display) == std::env::var("DISPLAY").ok().as_ref() {
+        if display.is_empty() || Some(display.as_str()) == overlay {
             return Ok(None);
         }
         let (conn, index) = x11rb::connect(Some(&display))?;
@@ -627,4 +636,17 @@ fn input(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overlay_display;
+
+    #[test]
+    fn gamescope_uses_steam_output_even_without_a_game_display_hint() {
+        assert_eq!(overlay_display(true, None), Some(":0"));
+        assert_eq!(overlay_display(true, Some("")), Some(":0"));
+        assert_eq!(overlay_display(true, Some(":2")), Some(":2"));
+        assert_eq!(overlay_display(false, Some(":2")), None);
+    }
 }

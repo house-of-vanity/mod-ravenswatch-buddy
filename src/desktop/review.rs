@@ -132,6 +132,7 @@ pub enum Kind {
     Gap,
     Result,
     Level,
+    Boss,
 }
 #[derive(Clone)]
 pub struct Mark {
@@ -239,6 +240,16 @@ impl Run {
             };
             changes.push((Kind::Chapter, title));
         }
+        if r.get("completed_melodies") != old.and_then(|p| p.get("completed_melodies")) {
+            for melody in crate::melodies::completed(r) {
+                let label = format!("Melody · {}", melody.info().name);
+                if !self.marks.iter().any(|m| m.label == label)
+                    && !changes.iter().any(|(_, s)| s == &label)
+                {
+                    changes.push((Kind::Item, label));
+                }
+            }
+        }
         if let Some(label) = r.get("recovered_event").and_then(Value::as_str) {
             self.result = "Recovered".into();
             let kind = match text(r, "recovered_kind") {
@@ -261,7 +272,10 @@ impl Run {
             let solo = num(r, "hero_count") == Some(1)
                 && !multiplayer
                 && num(r, "game_session_size").is_none_or(|n| n == 1);
-            if down {
+            let partner = || party::standing_partner(last?, &frame);
+            if down && let Some(name) = partner() {
+                changes.push((Kind::Loss, format!("{name} entered Death’s Door")));
+            } else if down {
                 changes.push((
                     Kind::Loss,
                     if solo {
@@ -282,7 +296,14 @@ impl Run {
             }
             let token = increased("token_revives");
             let altar = increased("altar_revives");
-            if increased("hero_revives") && !token && !altar {
+            if increased("hero_revives")
+                && !token
+                && !altar
+                && !down
+                && let Some(name) = partner()
+            {
+                changes.push((Kind::Loss, format!("{name} revived")));
+            } else if increased("hero_revives") && !token && !altar {
                 let label = if multiplayer {
                     "Party member revived"
                 } else {
@@ -310,7 +331,9 @@ impl Run {
                 };
                 changes.push((Kind::Loss, format!("{label} · {n}")));
             }
-            if text(r, "held_talents") != text(prev, "held_talents")
+            if let Some(label) = r.get("review_upgrade").and_then(Value::as_str) {
+                changes.push((Kind::Talent, label.into()));
+            } else if text(r, "held_talents") != text(prev, "held_talents")
                 || text(r, "talent_tiers") != text(prev, "talent_tiers")
             {
                 let before = talents(prev);
@@ -356,6 +379,17 @@ impl Run {
                 }
             }
         }
+        if let Some(label) = r.get("review_transaction").and_then(Value::as_str) {
+            changes.push((Kind::Item, label.into()));
+        }
+        if frame.party.len() > 1
+            && let Some(previous) = last
+        {
+            party::build_changes(previous, &frame, &mut changes);
+        }
+        if let Some(duration) = num(r, "review_boss_ms") {
+            changes.push((Kind::Boss, format!("Boss fight · {}", clock(duration))));
+        }
         if self.new_offers(&frame) {
             changes.push((Kind::Choice, format!("Choice · {}", frame.offers)));
         }
@@ -384,6 +418,19 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
             .map(|s| items::name(s))
             .collect::<Vec<_>>()
             .join(" / ")
+    } else if text(&row, "selection_kind") == "refugee"
+        && text(&row, "selection_screen") == "SelectionMenu"
+        && !crate::coach::party(&row)
+        && row.get("selection_blocked") != Some(&Value::Bool(true))
+        && !row.contains_key("hero_binding_lost")
+        && let Some(offer) = crate::history::corpse::Corpse::parse(text(&row, "selection_context"))
+    {
+        let risk = if offer.health_cost {
+            "HP loss"
+        } else {
+            "Vulnerable"
+        };
+        format!("Corpse · {} or {risk}", offer.reward)
     } else {
         String::new()
     };
@@ -401,6 +448,27 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
             .unwrap_or_default()
     };
     recovery.update(&mut row);
+    row.remove("review_transaction");
+    row.remove("review_upgrade");
+    if let Some(transaction) = recovery.interactions.observe(&row) {
+        use crate::history::interactions::Transaction;
+        let (field, label) = match transaction {
+            Transaction::Upgrade(label) => ("review_upgrade", label),
+            Transaction::Other(label) => ("review_transaction", label),
+        };
+        row.insert(field.into(), label.into());
+    }
+    if row.get("bridge_provider").is_some_and(|v| v == "native")
+        && let Some(slots) = row
+            .get("shop_slots")
+            .and_then(Value::as_str)
+            .and_then(items::slots)
+    {
+        row.insert(
+            "shop_revision".into(),
+            slots.iter().filter(|s| s.1).count().into(),
+        );
+    }
     if row
         .get("party_rows")
         .and_then(Value::as_array)
@@ -420,6 +488,8 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
             "chapter"
                 | "selection_serial"
                 | "shop_revision"
+                | "review_transaction"
+                | "review_upgrade"
                 | "game_session_size"
                 | "reported_players"
                 | "local_confirmed"
@@ -477,6 +547,7 @@ fn snapshot(mut row: Row, ms: u64, recovery: &mut recovery::Build) -> Frame {
                 | "grant_history"
                 | "saved_damage"
                 | "checkpoint_play_ms"
+                | "completed_melodies"
                 | "checkpoint_items"
                 | "checkpoint_damage"
                 | "damage"
@@ -530,6 +601,36 @@ fn read_recording_line(
     }
     *remaining -= read;
     Ok(read != 0)
+}
+
+// Validate before publishing a completed transfer. Live JSONL can end mid-row.
+pub(super) fn validate_archive(bytes: &[u8], raw: &Path) -> Result<()> {
+    let mut decoder = zstd::Decoder::new(bytes)?;
+    decoder.window_log_max(26)?;
+    let mut input = std::io::BufReader::new(decoder);
+    let mut line = String::new();
+    let mut remaining = MAX_RECORDING_BYTES;
+    let mut last = 0;
+    while read_recording_line(
+        &mut input,
+        &mut line,
+        &mut remaining,
+        MAX_RECORDING_LINE_BYTES,
+    )? {
+        if !line.ends_with('\n') {
+            return Err("Incomplete recording line".into());
+        }
+        last = Event::parse(&line, last)?.elapsed_ms;
+    }
+    let decoded = MAX_RECORDING_BYTES - remaining;
+    if decoded == 0
+        || raw
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > decoded)
+    {
+        return Err("Missing recording data".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -671,8 +772,10 @@ struct Progress {
     legacy: legacy::Session,
     roll: crate::choices::RecordedRoll,
     timer: timing::Clock,
+    fight: timing::BossSpan,
     recovery: recovery::Build,
     last_boss: Option<(u64, Option<u64>)>,
+    finale: combat::RecordedFinish,
     end: u64,
     number: u64,
 }
@@ -681,6 +784,9 @@ impl Progress {
     fn ingest(&mut self, ev: Event, base: &impl Fn(u64) -> Run) {
         self.end = ev.elapsed_ms;
         let Snapshot::Fresh(mut row) = ev.snapshot else {
+            self.fight = Default::default();
+            self.finale.gap();
+            self.recovery.interactions = Default::default();
             self.player.gap(&ev.snapshot);
             if matches!(ev.snapshot, Snapshot::Inactive) {
                 self.roll = Default::default();
@@ -718,7 +824,11 @@ impl Progress {
                 // Stop at the last gameplay sample, before the loading screen.
                 run.trim_tail_gap();
                 if matches!(status, "victory" | "defeat") && row.contains_key("final_run") {
-                    let players = &mut run.frames.last_mut().unwrap().party;
+                    let (last_frame, previous) = run.frames.split_last_mut().unwrap();
+                    if let Some(prev) = previous.last() {
+                        party::ending_identity(last_frame, prev, &row);
+                    }
+                    let players = &mut last_frame.party;
                     party::finish(players, &row);
                     let last = &mut Arc::make_mut(players)[0];
                     // A late hit invalidates the engine total, not the verified chapter baseline.
@@ -748,6 +858,8 @@ impl Progress {
                     {
                         "Victory"
                     }
+                    // Earlier Bridge builds lost the win when the game clock froze.
+                    "ready" if self.finale.recovered_victory(&row) => "Victory",
                     // Legacy recordings predate difficulty telemetry. Avalon can lead to the epilogue.
                     "ready"
                         if chapter == Some(2)
@@ -786,9 +898,12 @@ impl Progress {
             self.runs.push(run);
         }
         let run = self.current.get_or_insert_with(|| {
+            self.fight = Default::default();
             self.recovery = Default::default();
+            self.finale = Default::default();
             base(self.end)
         });
+        self.finale.observe(&row);
         self.legacy.observe(&row);
         self.timer.record(self.end - run.offset, &row);
         if !row.contains_key("item_stacks") {
@@ -804,7 +919,12 @@ impl Progress {
                 row = checked;
             }
         }
-        run.observe(snapshot(row, self.end - run.offset, &mut self.recovery));
+        let duration = self.fight.observe(&row);
+        let mut frame = snapshot(row, self.end - run.offset, &mut self.recovery);
+        if let Some(duration) = duration {
+            Arc::make_mut(&mut frame.party)[0].insert("review_boss_ms".into(), duration.into());
+        }
+        run.observe(frame);
     }
     // Finalization remaps timestamps and can infer legacy identity. Keep
     // the live accumulator in wall-clock time until the next sample.
@@ -1185,6 +1305,87 @@ mod tests {
     }
 
     #[test]
+    fn sandman_direct_upgrades_replace_tier_marks_without_double_charging_dreams() {
+        let sample = |shards, heal, chill, sold| {
+            json!({
+                "hero_count":1,"game_session_size":1,"hero_name":"Melusine","hp":319,
+                "bridge_provider":"native","shop":1,"selection_kind":"shop","selection_screen":"SandmanMenu",
+                "selection_serial":48,"shop_slots_status":"sampled","shop_slots_matched":6,
+                "reduce_sandman_dream_shard_prices":1,"shards":shards,
+                "shop_slots":format!("Power_Up_Sandman_Minor_Strength=0|Power_Up_Sandman_Minor_Heal=0|Power_Up_Sandman_Medium_Upgrade_2_Talent={sold}|Power_Up_Sandman_Medium_Duplicate_Rare_Object=1|Reduce_Dash_CD=0|Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary=1"),
+                "held_talents":"Skill Controller Passive Heal In Combat|Skill Controller Power Chill",
+                "talent_tiers":format!("Skill Controller Passive Heal In Combat={heal}|Skill Controller Power Chill={chill}")
+            })
+        };
+        let run = timed(&[
+            (0, sample(1117, 0, 1, 0)),
+            (100, sample(1060, 1, 1, 0)),
+            (200, sample(963, 2, 1, 0)),
+            (300, sample(963, 2, 1, 0)),
+            (400, sample(801, 3, 2, 1)),
+        ]);
+        let labels: Vec<_> = run
+            .marks
+            .iter()
+            .filter(|m| matches!(m.kind, Kind::Talent | Kind::Item))
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Sandman · Soothing Presence · Rare · 57 shards",
+                "Sandman · Soothing Presence · Epic · 97 shards",
+                "Soothing Presence · Legendary",
+                "Freezing Splash · Epic",
+                "Sandman · Sand of Knowledge · 162 shards",
+            ]
+        );
+    }
+
+    #[test]
+    fn recover_only_a_verified_solo_adventure_boss_exit() {
+        let start = json!({"hero_name":"Melusine","bridge_provider":"native","chapter":2,
+            "hero_count":1,"game_session_size":1,"game_difficulty":0,"hp":1596,"paused":0,
+            "is_in_boss_fighting":1,"play_ms":1062400,"xp":27630,"damage":578342.5,"defeat_sequence":0});
+        let mut hit = start.clone();
+        hit["play_ms"] = json!(1062534);
+        hit["xp"] = json!(45254);
+        hit["damage"] = json!(579139.125);
+        hit["is_in_boss_fighting"] = json!(0);
+        let ready = json!({"buddy_status":"ready"});
+        let result = |first: Value, last: Value, marker: Value| {
+            let mut frozen = last.clone();
+            frozen["crit_chance"] = json!(0.28);
+            timed(&[(0, first), (251, last), (501, frozen), (12017, marker)])
+                .result
+                .clone()
+        };
+        assert_eq!(result(start.clone(), hit.clone(), ready.clone()), "Victory");
+        assert_eq!(
+            result(
+                start.clone(),
+                hit.clone(),
+                json!({"buddy_status":"ready","recording_save":"save"})
+            ),
+            "Recorded"
+        );
+        for (key, value) in [
+            ("game_session_size", 2),
+            ("game_difficulty", 1),
+            ("is_in_boss_fighting", 0),
+            ("xp", 45254),
+        ] {
+            let mut first = start.clone();
+            first[key] = json!(value);
+            assert_ne!(
+                result(first, hit.clone(), ready.clone()),
+                "Victory",
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
     fn terminal_hit_updates_only_the_last_frame_and_preserves_verified_resume_damage() {
         let frame = json!({"combat_run":4, "dealt_attack":40, "enemy_damage_attack":40,
             "damage":140, "grant_history":"resumed","checkpoint_damage":{"total":100,"power":100}});
@@ -1221,6 +1422,34 @@ mod tests {
             assert_eq!(run.last()["enemy_damage_attack"], 40);
             assert_eq!(run.last()["damage"], 40);
         }
+    }
+
+    #[test]
+    fn melodies_survive_review_without_duplicate_or_pending_marks() {
+        let run = timed(&[
+            (0, json!({"pending_melody":"Turtle_Melody"})),
+            (
+                500,
+                json!({"completed_melodies":"Turtle_Melody|Tortoise_Melody"}),
+            ),
+            (750, json!({"hp":55})),
+            (
+                1000,
+                json!({"chapter":1,"completed_melodies":"Tortoise_Melody|Long_John_Silver_Melody|Unknown_Melody"}),
+            ),
+        ]);
+        assert_eq!(
+            run.marks
+                .iter()
+                .filter(|m| m.label.starts_with("Melody ·"))
+                .map(|m| (m.ms, m.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (500, "Melody · Tortoise"),
+                (1000, "Melody · Long John Silver")
+            ]
+        );
+        assert!(crate::melodies::Melody::LongJohnSilver.completed(run.last()));
     }
 
     #[test]
@@ -1715,6 +1944,85 @@ mod tests {
     }
 
     #[test]
+    fn only_confirmed_ally_stacks_enter_the_timeline() {
+        let sample = |n, status: &str| {
+            json!({"hero_name":"Juliet","party_rows":[{},{
+            "hero_name":"Romeo","slot":2,"epoch":1,"inventory_status":status,
+            "item_stacks":{"Damage_Power":n}}]})
+        };
+        let run = timed(&[
+            (0, sample(1, "reconciled")),
+            (500, sample(2, "reconciled")),
+            (900, sample(0, "partial")),
+            (1100, sample(2, "reconciled")),
+        ]);
+        let items: Vec<_> = run.marks.iter().filter(|m| m.kind == Kind::Item).collect();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].label.starts_with("Romeo · "));
+        assert!(items[0].label.ends_with("×2"));
+    }
+
+    #[test]
+    fn only_a_standing_local_duo_can_identify_a_downed_partner() {
+        let sample = |hp, down, revives| {
+            json!({"hero_name":"Pied Piper","combat_run":2,
+            "hero_count":2,"game_session_size":2,"is_connected_to_session":1,"hp":hp,
+            "deathdoor_hero_count":down,"hero_revives":revives,"local_confirmed":true,
+            "roster_status":"matched","lobby_self":"Pied Piper","lobby_allies":"Scarlet",
+            "party_1_pick":"Scarlet","party_1_label":"Ally 1","party_1_slot":2,
+            "party_epoch":1,"party_1_epoch":1})
+        };
+        let run = timed(&[
+            (0, sample(10, 0, 0)),
+            (100, sample(10, 1, 0)),
+            (200, sample(10, 0, 1)),
+            (300, sample(0, 1, 1)),
+        ]);
+        let losses: Vec<_> = run
+            .marks
+            .iter()
+            .filter(|m| m.kind == Kind::Loss)
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(
+            losses,
+            [
+                "Scarlet entered Death’s Door",
+                "Scarlet revived",
+                "Party member entered Death’s Door"
+            ]
+        );
+    }
+
+    #[test]
+    fn scarlet_keeps_ability_art_only_across_a_verified_result_boundary() {
+        let prior = json!({"combat_run":2,"hero_name":"Pied Piper","hero_count":2,
+            "game_session_size":2,"local_confirmed":true,"roster_status":"matched",
+            "lobby_self":"Pied Piper","lobby_allies":"Scarlet","party_1_pick":"Scarlet",
+            "party_1_label":"Ally 1","party_1_slot":2,"party_1_epoch":1});
+        let last = json!({"combat_run":2,"hero_name":"Pied Piper","hero_count":1,
+            "game_session_size":2,"local_confirmed":true,"is_connected_to_session":1,
+            "roster_status":"uncertain","party_epoch":1,"party_1_slot":2,"party_1_epoch":1,
+            "party_1_label":"Ally 1","party_1_enemy_hits":378});
+        let result = json!({"buddy_status":"defeat","final_run":2,"final_party_epoch":1,
+            "final_party_1_slot":2,"final_party_1_epoch":1});
+        let replay = |row: Value| timed(&[(0, prior.clone()), (500, row), (900, result.clone())]);
+        let run = replay(last.clone());
+        assert_eq!(hero(&run.at(500).party[1]), "Scarlet");
+        assert_eq!(run.at(500).party[1]["enemy_hits"], 378);
+        for (k, v) in [
+            ("party_1_slot", json!(3)),
+            ("party_1_epoch", json!(2)),
+            ("is_connected_to_session", json!(0)),
+            ("party_1_pick", json!("Romeo")),
+        ] {
+            let mut changed = last.clone();
+            changed[k] = v;
+            assert_eq!(hero(&replay(changed).at(500).party[1]), "Ally 1");
+        }
+    }
+
+    #[test]
     fn party_slots_follow_hits_not_names_and_reset_on_new_maps() {
         let start = json!({"combat_run":2,"hero_name":"Juliet","hero_count":2,
             "game_session_size":2,"local_confirmed":true,"roster_status":"matched",
@@ -1911,6 +2219,59 @@ mod tests {
     }
 
     #[test]
+    fn corpse_offer_is_distinct_from_a_confirmed_outcome() {
+        let open = json!({"hero_name":"Melusine","bridge_provider":"native","hero_count":1,"game_session_size":1,
+            "selection_screen":"SelectionMenu","selection_kind":"refugee","selection_serial":2,
+            "selection_context":"Refugee_Scenario_Corpse_Reward_Rand_PowerUp_Vulnerable","paused":1,"play_ms":100});
+        let run = timed(&[
+            (0, open.clone()),
+            (500, open),
+            (1000, json!({"paused":0,"play_ms":200})),
+        ]);
+        assert_eq!(
+            run.marks
+                .iter()
+                .filter(|m| m.label.contains("Corpse"))
+                .count(),
+            1
+        );
+        assert!(run.frames[0].offers.contains("Consumable or Vulnerable"));
+        assert!(!run.marks.iter().any(|m| m.kind == Kind::Item));
+    }
+
+    #[test]
+    fn boss_timing_needs_both_edges_and_a_continuous_chapter() {
+        let sample = |ms, fighting| json!({"combat_run":2,"bridge_provider":"native","play_ms":ms,"is_in_boss_fighting":fighting});
+        let run = timed(&[
+            (0, sample(0, 0)),
+            (100, sample(100, 1)),
+            (15200, sample(15200, 1)),
+            (15400, sample(15400, 0)),
+            (15500, sample(15500, 0)),
+        ]);
+        assert_eq!(
+            run.marks
+                .iter()
+                .filter(|m| m.label == "Boss fight · 00:15")
+                .count(),
+            1
+        );
+        for gap in [
+            json!({}),
+            sample(50, 1),
+            json!({"combat_run":2,"chapter":1,"is_in_boss_fighting":1,"play_ms":500}),
+        ] {
+            let run = timed(&[
+                (0, sample(0, 0)),
+                (100, sample(100, 1)),
+                (200, gap),
+                (15400, sample(15400, 0)),
+            ]);
+            assert!(!run.marks.iter().any(|m| m.label.starts_with("Boss fight")));
+        }
+    }
+
+    #[test]
     fn independent_clock_excludes_safe_zone_menus_and_map_loading() {
         let run = timed(&[
             (0, json!({"bridge_provider":"native","play_ms":0})),
@@ -1936,7 +2297,7 @@ mod tests {
                 json!({"bridge_provider":"native","play_ms":3500,"chapter":1}),
             ),
         ]);
-        assert_eq!((run.end(), run.timing), (12001, Timing::Game));
+        assert_eq!((run.end(), run.timing), (12000, Timing::Game));
     }
 
     #[test]

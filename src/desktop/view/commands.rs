@@ -16,11 +16,13 @@ enum Action {
     Setting,
     Change,
     Apply,
+    Select,
+    Forget,
     Back,
     Cancel,
     Confirm,
 }
-const SETTINGS: &[Action] = &[Pages, Setting, Change, Apply, Scroll, Back];
+const SETTINGS: &[Action] = &[Pages, Setting, Change, Select, Apply, Forget, Scroll, Back];
 const RUNS: &[Action] = &[Pages, Browse, Events, Latest, Inspect, Favorite, Scroll];
 const SAVES: &[Action] = &[Pages, Browse, Inspect, Restore, Favorite, Scroll];
 fn actions_for(tab: Tab, local_restore: bool) -> &'static [Action] {
@@ -95,7 +97,7 @@ impl Action {
             ),
             Events | Change => (
                 if self == Change {
-                    "Cycle settings"
+                    "Change value"
                 } else {
                     "Browse events"
                 },
@@ -106,15 +108,10 @@ impl Action {
             Cancel => ("Cancel", b, if pad { &[1] } else { &[0] }),
             Confirm => ("OK", a, if pad { &[0] } else { &[17] }),
             Back => ("Back", b, if pad { &[1] } else { &[0] }),
-            Latest | Apply => (
-                if self == Apply {
-                    "Apply"
-                } else {
-                    "Latest event"
-                },
-                a,
-                if pad { &[0] } else { &[17] },
-            ),
+            Select => ("Select / connect", a, if pad { &[0] } else { &[17] }),
+            Forget => ("Forget device", y, if pad { &[3] } else { &[0] }),
+            Apply => ("Apply", x, if pad { &[2] } else { &[0] }),
+            Latest => ("Latest event", a, if pad { &[0] } else { &[17] }),
             Favorite => ("Favorite", y, if pad { &[3] } else { &[0] }),
             Scroll => (
                 "Scroll",
@@ -124,7 +121,7 @@ impl Action {
         }
     }
 }
-pub(super) fn restore_buttons(
+pub(super) fn confirm_buttons(
     ui: &mut Ui,
     device: Device,
     texture: Option<TextureId>,
@@ -350,7 +347,7 @@ fn help_matches_available_commands() {
                 Player.prompt(device, false).2
             );
         }
-        for (action, equivalent) in [(Cancel, Back), (Confirm, Apply)] {
+        for (action, equivalent) in [(Cancel, Back), (Restore, Apply)] {
             let (_, key, glyph) = action.prompt(device, true);
             let (_, expected_key, expected_glyph) = equivalent.prompt(device, false);
             assert_eq!((key, glyph), (expected_key, expected_glyph));

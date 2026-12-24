@@ -170,10 +170,24 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut missing = BTreeSet::new();
     let mut comparisons = BTreeMap::new();
     let (mut session, mut last) = (0, 0);
+    let mut native_scope = None;
     for event in player_events(input) {
         let Snapshot::Fresh(row) = event?.snapshot else {
             continue;
         };
+        // The native menu counter restarts with each loaded chapter.
+        if row.get("bridge_provider").is_some_and(|id| id == "native")
+            && let Some(chapter) = row.get("chapter").and_then(Value::as_u64)
+        {
+            let scope = (row.get("combat_run").and_then(Value::as_u64), chapter);
+            if native_scope
+                .replace(scope)
+                .is_some_and(|prev| prev != scope)
+            {
+                session += 1;
+                last = 0;
+            }
+        }
         let latest = crate::telemetry::slots(&row)
             .filter_map(|s| s.number("serial"))
             .max();
@@ -360,6 +374,16 @@ mod tests {
         let mut out = Vec::new();
         run(input.as_bytes(), &mut out).unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn native_menu_ids_are_chapter_local() {
+        let open = |chapter| {
+            json!({"bridge_provider":"native","chapter":chapter,
+            "selection_serial":8,"selection_kind":"refugee","selection_context":"Refugee_Scenario_Man_3"})
+        };
+        let s = report(&[open(1), open(1), open(2)]);
+        assert_eq!(s.matches("#8  refugee").count(), 2);
     }
 
     #[test]

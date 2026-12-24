@@ -84,6 +84,7 @@ impl Game {
             }) else {
                 continue;
             };
+            super::compatibility::require_supported(&exe)?;
             let game = Self {
                 memory: File::open(dir.join("mem"))?,
                 maps,

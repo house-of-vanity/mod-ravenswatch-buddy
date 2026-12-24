@@ -82,7 +82,7 @@ impl Build<'_> {
         })
     }
 
-    // Estimate the marginal gain for crit-eligible hits. RSMM gives bonuses
+    // Estimate the marginal gain for crit-eligible hits. Bridge gives bonuses
     // above base (5% chance and 50% extra damage), in fractions.
     // https://ravenswatch.wiki.gg/wiki/Critical_Chance
     // https://ravenswatch.wiki.gg/wiki/Critical_Damage

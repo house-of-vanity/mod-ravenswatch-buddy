@@ -142,22 +142,51 @@ pub(crate) fn sandman(row: &Row) -> Option<Advice> {
         return None;
     }
     // A free purchase may already have been used. Don't guess its price.
-    if complete(row, "Reduce_All_DS_Price")
+    let possible_free = complete(row, "Reduce_All_DS_Price")
         || (build.uncertain_set_size
-            && stacks.get("Reduce_All_DS_Price").and_then(|v| v.as_u64()) == Some(4))
-    {
-        return None;
-    }
+            && stacks.get("Reduce_All_DS_Price").and_then(|v| v.as_u64()) == Some(4));
     let mut picks: Vec<_> = offers
         .into_iter()
         .filter_map(|id| build.score(id))
         .filter(|pick| pick.score >= 50)
         .collect();
     build.compare_cards(&mut picks);
+    let native = row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native");
+    if native
+        && complete(row, "Reduce_All_DS_Price")
+        && row.get("reduce_sandman_dream_shard_prices")?.as_f64()? == 0.
+    {
+        super::global_price_factor(row)?;
+        // Spend the free purchase on the costlier of similarly useful offers.
+        let top = picks.iter().map(|p| p.score).max()?;
+        let pick = picks
+            .iter()
+            .filter(|p| p.score + 5 >= top && (top < 90 || p.score >= 90))
+            .max_by_key(|p| (shop_price(p.id), p.score))?;
+        return Some(Advice {
+            kind: AdviceKind::Suggested,
+            title: format!("Sandman · {}", name(pick.id)),
+            detail: format!("Free · {}", pick.reason),
+            pair: None,
+        });
+    }
     let mut priced = Vec::new();
     for pick in picks {
         let cost = u32::from(estimated_price(row, shop_price(pick.id)?)?);
         priced.push((pick, cost));
+    }
+    if possible_free && !native {
+        // Only suggest purchases affordable even without the free purchase.
+        let (pick, _) = priced
+            .iter()
+            .filter(|(_, cost)| *cost <= cash)
+            .max_by_key(|(pick, cost)| (pick.score, Reverse(*cost)))?;
+        return Some(Advice {
+            kind: AdviceKind::Suggested,
+            title: format!("Sandman · {}", name(pick.id)),
+            detail: format!("Check price · {}", pick.reason),
+            pair: None,
+        });
     }
     // Close scores favor keeping one Wish or a second useful purchase in reach.
     // Never trade away critical healing or a strong set completion for savings.
@@ -334,11 +363,55 @@ mod tests {
             ("inventory_status", json!("partial")),
             ("dream_shard_costs_modifier", json!(1.5)),
             ("reduce_all_dream_shard_prices", json!(null)),
-            ("item_stacks", json!({"Reduce_All_DS_Price":5})),
         ] {
             let mut row = shop();
             row[k] = v;
             assert!(advice(&row).is_none(), "{k}");
+        }
+    }
+
+    #[test]
+    fn native_dreamcatcher_consumes_one_free_purchase() {
+        let mut row = shop();
+        row["bridge_provider"] = json!("native");
+        row["shards"] = json!(0);
+        row["item_stacks"] = json!({"Reduce_All_DS_Price":5,"Damage_Power":2});
+        row["reduce_all_dream_shard_prices"] = json!(0.59049);
+        row["reduce_sandman_dream_shard_prices"] = json!(0.);
+        row["shop_slots"] = json!(
+            "Power_Up_Sandman_Minor_Reroll=0|Power_Up_Sandman_Minor_Shield=0|Dash_Deal_Damage=0|Power_Up_Sandman_Medium_Duplicate_Object=0|Reduce_Primary_CD=0|Power_Up_Sandman_Major_Duplicate_Epic_Object=0"
+        );
+        let (title, detail) = advice(&row).unwrap();
+        assert!(detail.starts_with("Free · "));
+        row["item_stacks"]["Reduce_All_DS_Price"] = json!(3);
+        assert!(advice(&row).is_none());
+        row["item_stacks"]["Reduce_All_DS_Price"] = json!(5);
+        row["reduce_sandman_dream_shard_prices"] = json!(1.);
+        row["shards"] = json!(970);
+        let (_, detail) = advice(&row).unwrap();
+        assert!(
+            detail.contains("left") && !detail.contains("Free"),
+            "{title} {detail}"
+        );
+    }
+
+    #[test]
+    fn dreamcatcher_uncertainty_hides_prices_but_keeps_affordable_advice() {
+        let mut row = shop();
+        row["melody_seen"] = json!(true);
+        row["reduce_all_dream_shard_prices"] = json!(0.6561);
+        row["shop_slots"] = json!(concat!(
+            "Power_Up_Sandman_Minor_Heal=0|Power_Up_Sandman_Minor_Shield=0|",
+            "Power_Up_Sandman_Medium_Duplicate_Object=1|Power_Up_Sandman_Medium_Upgrade_2_Talent=0|",
+            "Power_Up_Sandman_Major_Duplicate_Epic_Object=0|Power_Up_Sandman_Major_Upgrade_Talent_To_Legendary=0"
+        ));
+        for n in [4, 5] {
+            row["item_stacks"] = json!({"Reduce_All_DS_Price":n});
+            row["shards"] = json!(425);
+            let (_, detail) = advice(&row).unwrap();
+            assert!(detail.starts_with("Check price") && !detail.contains("left"));
+            row["shards"] = json!(0);
+            assert!(advice(&row).is_none());
         }
     }
 

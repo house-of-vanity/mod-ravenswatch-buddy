@@ -5,7 +5,7 @@ pub(crate) const KINDS: [&str; 8] = [
     "attack", "power", "special", "defense", "trait", "ultimate", "dash", "other",
 ];
 
-// RSMM reports bonuses on top of these hero-wide base values.
+// Bridge reports bonuses on top of these hero-wide base values.
 pub(crate) const BASE_CRIT_CHANCE: f64 = 0.05;
 pub(crate) const BASE_CRIT_DAMAGE: f64 = 0.50;
 
@@ -42,9 +42,19 @@ fn number(row: &Row, key: &str) -> Option<f64> {
     (n.is_finite() && n >= 0.).then_some(n)
 }
 
+// Legacy actor swaps can expose an uninitialized score word.
+const INVALID_COUNTER: f64 = 0xcccc_cccc_u32 as f64;
+
+pub(crate) fn missing_counter(row: &Row) -> bool {
+    row.get("damage").and_then(|v| v.as_f64()) == Some(INVALID_COUNTER)
+}
+
 // Some SDK builds read the game's float counter as a u32. Only accept that
 // interpretation when the independently accumulated hit amounts agree.
 pub(crate) fn game_total(raw: f64, observed: f64) -> Option<f64> {
+    if raw == INVALID_COUNTER {
+        return None;
+    }
     let matches =
         |n: f64| n.is_finite() && n >= 0. && (n - observed).abs() <= 1.0_f64.max(observed * 0.02);
     if matches(raw) {
@@ -257,11 +267,62 @@ pub(crate) fn damage_totals(row: &Row) -> DamageTotals<'_> {
     }
 }
 
+pub(crate) fn ability_bonuses(row: &Row, limit: usize) -> Vec<(String, String)> {
+    let slots = [
+        ("secondary", "Special"),
+        ("primary", "Power"),
+        ("basic", "Attack"),
+        ("defensive", "Defense"),
+        ("trait", "Trait"),
+        ("ultimate", "Ultimate"),
+        ("dash", "Dash"),
+    ];
+    let mut lines = Vec::new();
+    for family in ["crit_chance", "cooldown_reduction"] {
+        for (slot, name) in slots {
+            let key = match (family, slot) {
+                ("cooldown_reduction", "primary") => "power_cooldown_multiplier".into(),
+                ("cooldown_reduction", "secondary") => "special_cooldown_multiplier".into(),
+                _ => format!("{family}_{slot}"),
+            };
+            let Some(v) = row.get(&key).and_then(|v| v.as_f64()) else {
+                continue;
+            };
+            let (delta, label) = if family == "crit_chance" {
+                (v, "crit chance")
+            } else if v > 0. {
+                (v - 1., "cooldown")
+            } else {
+                continue;
+            };
+            let percent = (delta * 100.).round();
+            if percent != 0. {
+                lines.push((format!("{name} {label}"), format!("{percent:+.0}%")));
+                if lines.len() == limit {
+                    break;
+                }
+            }
+        }
+        if lines.len() == limit {
+            break;
+        }
+    }
+    if let Some((speed, notes)) = crate::heroes::identify(row).and_then(|h| h.attack_rate(row)) {
+        if speed > 0 {
+            lines.push(("Est. attack speed".into(), format!("{speed:+}%")));
+        }
+        if let Some(rate) = notes {
+            lines.push(("Est. note rate".into(), format!("{rate:+}%")));
+        }
+    }
+    lines
+}
+
 fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
     let n = |key: &str| row.get(key).and_then(|v| v.as_f64()).unwrap_or_default();
     let enemy = |kind: &str| n(&format!("enemy_damage_{kind}"));
     let total: f64 = KINDS.iter().map(|kind| enemy(kind)).sum();
-    writeln!(out, "Run {run} · {total:.0} confirmed enemy damage")?;
+
     let DamageTotals {
         amounts,
         saved,
@@ -270,6 +331,35 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
         verified,
         ..
     } = damage_totals(row);
+    if row.get("bridge_provider").is_some_and(|v| v == "native") {
+        let label = if verified.is_some() {
+            "game"
+        } else {
+            "recorded"
+        };
+        writeln!(
+            out,
+            "Run {run} · {:.0} {label} damage",
+            verified.unwrap_or(combined).trunc()
+        )?;
+        for (kind, amount) in KINDS.into_iter().zip(amounts) {
+            if amount > 0. {
+                writeln!(
+                    out,
+                    "{kind:<12} {:>8.0}  {:>5.1}%",
+                    amount.trunc(),
+                    100. * amount / combined
+                )?;
+            }
+        }
+        if !crate::coach::party(row) && !row.contains_key("transformed_hero") {
+            for (name, value) in ability_bonuses(row, usize::MAX) {
+                writeln!(out, "{name} · {value}")?;
+            }
+        }
+        return Ok(());
+    }
+    writeln!(out, "Run {run} · {total:.0} confirmed enemy damage")?;
     if let (Some(s), Some(value)) = (saved, verified) {
         writeln!(
             out,
@@ -291,7 +381,9 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
     }
     let raw: f64 = KINDS.iter().map(|k| n(&format!("dealt_{k}"))).sum();
     write!(out, "Recorded {raw:.0}")?;
-    if let Some(game) = row.get("damage").and_then(|v| v.as_f64()) {
+    if missing_counter(row) {
+        write!(out, " · Game total unavailable")?;
+    } else if let Some(game) = row.get("damage").and_then(|v| v.as_f64()) {
         if let Some(value) = verified {
             write!(out, " · Game total {value:.0}")?;
             if game != value {
@@ -373,6 +465,36 @@ fn report(run: u64, row: &Row, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn native_report_uses_run_scores_without_inventing_enemy_counters() {
+    for (damage, label) in [(100.3, "game"), (900., "recorded")] {
+        let row = serde_json::json!({"bridge_provider":"native","dealt_attack":75.2,"dealt_power":25.1,"damage":damage,"grant_history":"resumed","checkpoint_damage":{"total":500}});
+        let mut out = vec![];
+        report(1, row.as_object().unwrap(), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains(&format!("100 {label} damage")));
+        assert!(text.contains("attack") && text.contains("75.0%"));
+        assert!(!text.contains("enemy"));
+    }
+}
+
+#[test]
+fn report_includes_modifiers_beyond_hud_limit() {
+    let mut row = serde_json::json!({"bridge_provider":"native","crit_chance_basic":0.2,"crit_chance_primary":0.1,"power_cooldown_multiplier":1.125});
+    assert_eq!(ability_bonuses(row.as_object().unwrap(), 2).len(), 2);
+    for count in [1, 2] {
+        row["hero_count"] = count.into();
+        let mut out = vec![];
+        report(1, row.as_object().unwrap(), &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("Power cooldown · +13%"),
+            count == 1
+        );
+    }
+}
+
 fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> Result<()> {
     for (key, value) in before {
         if key.starts_with("dealt_")
@@ -412,6 +534,89 @@ fn check_counters(run: u64, before: &Row, after: &Row, out: &mut impl Write) -> 
         )?;
     }
     Ok(())
+}
+
+// Adventure can unload Avalon before the victory flag arrives.
+#[derive(Default)]
+pub(crate) struct AdventureFinish {
+    previous: Option<(u64, u64, f64, bool)>,
+    award: Option<(u64, bool)>,
+}
+
+impl AdventureFinish {
+    pub(crate) fn observe(&mut self, row: &Row) {
+        let n = |key| row.get(key).and_then(|v| v.as_u64());
+        let previous = self.previous.take();
+        let award = self.award.take();
+        let (Some(now), Some(xp), Some(damage), Some(0)) = (
+            n("play_ms"),
+            n("xp"),
+            row.get("damage").and_then(|v| v.as_f64()),
+            n("paused"),
+        ) else {
+            return;
+        };
+        self.previous = Some((now, xp, damage, n("is_in_boss_fighting") == Some(1)));
+        let Some((last, old_xp, old_damage, fighting)) = previous else {
+            return;
+        };
+        if now < last || now - last > 1000 || xp < old_xp || damage < old_damage {
+            return;
+        }
+        if now > last && xp - old_xp >= 10_000 && damage > old_damage {
+            self.award = Some((now, fighting && n("is_in_boss_fighting") == Some(0)));
+        } else if now > last || (xp == old_xp && damage == old_damage) {
+            // Frozen score transitions may still emit changes to unrelated stats.
+            self.award =
+                award.filter(|(t, _)| now - *t <= 1500 && n("is_in_boss_fighting") != Some(1));
+        }
+    }
+
+    #[cfg(any(test, windows, target_os = "linux"))]
+    pub(crate) fn confirmed(&self) -> bool {
+        self.award.is_some()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RecordedFinish {
+    finale: AdventureFinish,
+    party_seen: bool,
+}
+
+impl RecordedFinish {
+    pub(crate) fn gap(&mut self) {
+        self.finale = Default::default();
+    }
+
+    pub(crate) fn observe(&mut self, row: &Row) {
+        let num = |key| row.get(key).and_then(|v| v.as_u64());
+        self.party_seen |= crate::coach::party(row);
+        if !self.party_seen
+            && num("chapter") == Some(2)
+            && num("game_difficulty") == Some(0)
+            && row.get("bridge_provider").and_then(|v| v.as_str()) == Some("native")
+            && num("is_in_boss_fighting").is_some()
+            && num("hero_count") == Some(1)
+            && num("game_session_size") == Some(1)
+            && num("defeat_sequence") == Some(0)
+            && row
+                .get("hp")
+                .and_then(serde_json::Value::as_f64)
+                .is_some_and(|hp| hp > 0.)
+        {
+            self.finale.observe(row);
+        } else {
+            self.finale = Default::default();
+        }
+    }
+
+    pub(crate) fn recovered_victory(&self, marker: &Row) -> bool {
+        matches!(self.finale.award, Some((_, true)))
+            && marker.get("buddy_status").and_then(|v| v.as_str()) == Some("ready")
+            && !marker.contains_key("recording_save")
+            && !marker.contains_key("run_outcome")
+    }
 }
 
 // MainMenu can briefly appear behind the epilogue's score book.

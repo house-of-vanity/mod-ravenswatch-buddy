@@ -4,44 +4,44 @@ An unofficial in-game overlay and desktop run viewer for Ravenswatch. Get sugges
 
 ## Playing and watching
 
-Launch Ravenswatch with the installed SteamOS launch option or the Windows **Ravenswatch with Buddy** shortcut. The Rust Buddy Bridge runs alongside the game, feeds the HUD and archives runs independently of the desktop window. The 0.3.0 installers use the RSMM loader and Buddy collector. The viewer can stay closed, including on Steam Deck.
+Launch Ravenswatch with the installed SteamOS launch option or the Windows **Ravenswatch with Buddy** shortcut. The Rust Buddy Bridge runs alongside the game, feeds the HUD and archives runs independently of the desktop window. The viewer can stay closed, including on Steam Deck.
 
 To review completed Deck runs on a Mac, use the combined Buddy on both devices. Open **My devices** in the bottom bar and pair the device IDs in both directions. Open **All recordings** to browse the shared history. The recorder keeps running when the viewer closes.
 
-## Try the independent Bridge from source
+## Standalone Bridge
 
-The experimental `play` command runs the HUD and recorder in the same Rust process. It needs no RSMM install, loader, Lua scripts, extra service or telemetry permissions for mods. The existing installers and launchers still use the 0.3.0 integration. Use only one launcher at a time.
+Download the installer for your platform from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases). Close the game before installing Buddy. Setup leaves game files alone.
 
-Build with `cargo build --release --locked --features desktop`. Use a clean game installation matching Ravenswatch **1.06.02.03.27532**. Bridge checks the executable hash and records only supported builds. It reads gameplay state from the selected game and watches its level log. It never writes to the game process. If access is denied, keep your normal system permissions and check the log.
+**Upgrading from 0.3.0 or earlier?** Disable the old Buddy collector and restore a clean game installation first. On SteamOS, remove the old Buddy wrapper from Launch Options before setup. Keep unrelated custom options. Your recordings and backups can stay in place.
 
-- **SteamOS / Linux** — Put `"/absolute/path/to/ravenswatch-buddy" play -- %command%` in the game's Steam launch options. Bridge uses the game in the launch command, including an installation on removable storage. To specify a folder, add `--game "/path/to/Ravenswatch"` before `--`. Add `--headless` for recording alone. Removing the launch option disables the integration.
-- **Windows x64** — From a source build, run `ravenswatch-buddy.exe play --game "D:\SteamLibrary\steamapps\common\Ravenswatch"` before starting the game in Steam. Bridge waits up to two minutes for its window. Windows gameplay testing is pending.
-- **Backups** — Optional. Pass `--backup` after `play` to archive matching solo Save & Quit checkpoints. Test restoration on a disposable profile first. Live checkpoint validation is pending.
-- **Mac** — Open a local folder or review completed recordings synced by the combined Buddy.
+Bridge supports Ravenswatch **1.06.02.03.27532**. Bridge checks the executable hash and records only supported builds. It reads gameplay state from the selected game and watches its level log. It never writes to the game process. If access is denied, keep your normal system permissions and check the log.
 
-This preview reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. Opening advice uses the fixed starting pool. Randomized offers, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded. Use the existing integration if you need the full set of suggestions.
+### When Ravenswatch updates
+
+Keep the Steam launch command unchanged. If Buddy cannot verify the game build, Steam can still start Ravenswatch. The overlay, recording and automatic backups pause. Check **Settings → Buddy Bridge** on the gaming device or select that device from your Mac. Install a compatible Buddy update in the same location and launch the game normally. Buddy checks again each launch. Existing runs and backups stay available.
 
 ## Install on SteamOS
 
-1. In Desktop Mode, extract the Linux x86-64 archive from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) into its own folder.
-2. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) to set up your profile, then close both. The viewer works on its own.
-3. Open **Install Ravenswatch Buddy.desktop** or run `sh install.sh` in the extracted folder. Choose the viewer, overlay or both. Leave Steam running to add the viewer to **Library → Non-Steam**.
-4. For the overlay, confirm the active RSMM profile and paste the generated command into **Ravenswatch → Properties → Launch Options**. Keep any unrelated options you need. Start the game from Steam.
+In Desktop Mode, download **`ravenswatch-buddy-<version>-linux-x86_64.desktop`** from Releases and open it. Allow execution when KDE prompts. The installer contains the viewer, Bridge and Steam artwork. Leave the default choices selected for the complete installation.
 
-**Enhanced telemetry is optional.** On restricted loaders it enables randomized talent and chest suggestions. It grants native game access to **every loaded mod**. Use it only if you trust them all. Standard mode supports recording, stats and starting talent suggestions.
+When prompted, choose **Steam → Exit** and confirm after Steam closes. Reopen Steam and play Ravenswatch normally. Setup only fills empty launch options for the selected account. If the command is already installed, you can leave Steam running.
 
-Run the new installer again to update. To uninstall, remove Buddy's wrapper and any native access flag you added from Launch Options, then run `~/Applications/ravenswatch-buddy/uninstall.sh`. Remove the shortcut from Steam manually. Recordings, saves and the shared RSMM loader stay in place.
+If Steam has a custom command, remains open, or has no Ravenswatch entry yet, Setup offers a command to copy into **Ravenswatch → Properties → Launch Options**. Keep any custom settings. For the standard SteamOS user, the command is
 
-<details>
-<summary>Manual overlay installation</summary>
+```sh
+"/home/deck/Applications/ravenswatch-buddy/ravenswatch-buddy" play -- %command%
+```
 
-1. Keep the extracted folder. In RSMM, select **Install from ZIP**, choose `RavenswatchOverlay.zip` and enable **Ravenswatch Buddy**.
-2. Open **Settings → Diagnostics**, expand **Commands**, select **Apply mods** and confirm. Run **Doctor**. If the loader is missing, run **Doctor + repair** with the game closed.
-3. Set Steam launch options to `"/absolute/path/to/launch.sh" %command%` using the actual path. For enhanced telemetry, prepend `RSMM_ALLOW_RAW_NATIVE=1 `.
+- **SteamOS / Linux** — Put `"/absolute/path/to/ravenswatch-buddy" play -- %command%` in the game's Steam launch options. Bridge uses the game in the launch command, including an installation on removable storage. To specify a folder, add `--game "/path/to/Ravenswatch"` before `--`. Add `--headless` for recording alone. Removing the launch option disables the integration.
+- **Windows x64** — From a source build, run `ravenswatch-buddy.exe play --game "D:\SteamLibrary\steamapps\common\Ravenswatch"` before starting the game in Steam. Bridge waits up to two minutes for its window. Windows gameplay testing is pending.
+- **Settings** — Select one gaming device in Desktop Buddy and open **Settings → Buddy Bridge**. Use up/down to select a row and left/right to change it. The preview updates as you browse. The Apply shortcut is Square on PlayStation, X on Xbox, Y on Switch or R on a keyboard. Choose **Apply to** the named device to save its overlay, solo Save & Quit backups (off by default), history and backup limits, and Linux screenshot preferences in `bridge.json` in its configuration directory. Restart Ravenswatch if already open. Steam launch options stay the same.
+- **Melodies** — The Chronicle lists confirmed melodies when first observed, including ones already active on resume. They inform suggestions without an overlay announcement. Older recordings without melody data cannot establish when a melody was acquired.
+- **Screenshot copies** — On Linux, enable Steam’s uncompressed PNG copies and keep the overlay visible. **Auto** uses your configured screenshot directory. **On** falls back to `~/.screenshots`. The directory must exist. **Off** disables Buddy copies only. Steam keeps the original.
+- **Mac** — Use the normal desktop viewer and the gaming device’s SSH library. The gaming device records independently.
 
-</details>
+Bridge reads the local hero, held talents and tiers, item stacks, stats, modifiers, game time and score counters. In co-op, talent advice requires a verified local menu owner. Solo runs also support magical object choices, Sandman’s visible stock and known refugee dialogues. Opening advice can also use the fixed starting pool. These menu readers are experimental. Exact refugee trades, teammate details, hit targets and victory detection still need work. A sustained solo death with no feathers followed by a level exit can register as Defeat. Ambiguous exits stay Recorded.
 
-The overlay appears above the minimap during gameplay. Buddy reads icons from the installed game. Recommendations are experimental, especially in co-op. The panel shows up to three damage sources during play and all eight on the results screen.
+To uninstall, remove the Buddy launch command from Steam and run `sh ~/Applications/ravenswatch-buddy/uninstall.sh`. Recordings and backups stay in place.
 
 ## Windows desktop recording from source
 
@@ -64,39 +64,9 @@ All Devices. The standalone viewer can read those caches offline.
 
 ## Install on Windows x64
 
-**Experimental.** Both Windows downloads are unsigned. Live gameplay verification is still in progress. [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases) include one `SHA256SUMS` file for all downloads.
-
-### Portable Desktop Buddy
-
-Extract `ravenswatch-buddy-desktop-<version>-windows-x86_64.zip` to a writable folder. Keep `Buddy.portable.txt` beside `ravenswatch-buddy.exe` and open the EXE. No setup, game, Python or RSMM is required.
-
-Copy recordings into `Data\library\recordings` and click **Refresh**. Move the entire folder to keep your library, settings and favorites. Keep `Data` private, as it can contain cached saves. For in-game suggestions and recording, use Setup.
-
 ### Windows Setup
 
-**Want to play and record?** Download the Setup EXE and select **Desktop Buddy and in-game overlay**. RSMM’s **Install from ZIP** installs only the collector. The separate **Ravenswatch with Buddy** shortcut starts the overlay and recorder. No command file is needed.
-
-1. For the overlay, run Ravenswatch once, open [Ravenswatch Mod Manager](https://github.com/Ravenswatch-Modding/RavenswatchModManager) (RSMM) to set up a profile, then close both. The viewer works on its own.
-2. Run `ravenswatch-buddy-setup-<version>-windows-x86_64.exe`. Choose Desktop Buddy, the overlay or both. On a fresh interactive install, Setup selects both when it detects the RSMM CLI and Desktop Buddy alone otherwise. Setup runs as the current user and includes a private Python runtime for the overlay.
-3. Confirm the game folder and **active RSMM profile**. Setup applies all enabled mods in that profile and checks the shared loader. If RSMM's local data is out of date, Setup asks RSMM for an update matching your game. If no match is available, install just the viewer or update the game and RSMM before retrying.
-4. Open **Ravenswatch with Buddy** from Start to play and record. The shortcut launches the game or attaches to a running copy that already has the mod loaded. Use windowed or borderless mode. The panel hides when you switch away and the recorder stops when the game closes.
-
-The Windows launcher uses standard telemetry and leaves Steam launch options alone. Buddy tracks observed rerolls and Star balances. Experimental marker tracing, reroll cost probes and Sandman slot readings require SDK-private functions and are unavailable on Windows. This also limits Sandman purchase advice. On restricted loaders, randomized talent and chest suggestions may be unavailable. Check `%LOCALAPPDATA%\Ravenswatch Buddy\logs\launch.log` if no panel appears. Buddy uses DejaVu Sans when installed, then Segoe UI. Set `RW_BUDDY_FONT` to override the body font.
-
-Setup looks in Steam libraries and `%APPDATA%\rsmm\mods\profiles`. For custom paths set `RW_BUDDY_GAME_DIR`, `RSMM_MODS_DIR` and `RSMM_CLI` (absolute path to `rsmm.exe`). For unattended installation use `/VERYSILENT /COMPONENTS="viewer,overlay" /GAME="..." /PROFILE="..."` with the game and active profile folders.
-
-Run Setup again to update or to restore files after a vanilla launch. To remove the overlay or switch profiles, close the game and RSMM and uninstall Buddy in **Settings → Apps** first. If the game, profile or RSMM is missing, you can remove just the application and shortcuts. The mod may remain active until you remove it in RSMM. Saves, recordings, mod settings and the shared loader stay in place. Save restoration requires Linux.
-
-RSMM can disable public matchmaking while gameplay mods are active. See the [Windows build and troubleshooting notes](packaging/windows/README.md) for version checks, launch logs and instructions for testing on a current game build.
-
-## Private co-op test
-
-Start a private lobby. Each player who wants suggestions or a recording runs Buddy on their own machine. No connection between Buddy apps is required.
-
-- Open the map to see ally damage from enemy hits observed on this device during the current chapter. Death’s Door alerts also appear during combat.
-- Co-op telemetry and recordings automatically include available lobby display names, even for teammates without Buddy. This also applies to synced copies. The overlay, Run History and comparison report keep names hidden.
-- In Run History, select an observed ally or press **P** (controller **View**, **Share**/**Create** or **−**). The Chronicle and recommendations belong to the recording player. A lobby pick alone cannot identify a damage slot.
-- To compare clients, run `ravenswatch-buddy party <recording>` on each machine. The summary omits player names and account IDs. Keep raw recordings and saves private.
+Run **`ravenswatch-buddy-setup-<version>-windows-x86_64.exe`**. Setup defaults to Desktop Buddy and Bridge. Confirm the detected Steam library or select the folder containing `Ravenswatch.exe`. Find it in Steam under **Manage → Browse local files**. Start **Ravenswatch with Buddy** from the Start menu. It opens the game through Steam and waits for the selected game window. If the game moves, Buddy searches Steam libraries again. Rerun Setup to choose between multiple installations. Launching the game directly through Steam skips Bridge on Windows. To join an open game, select this PC in Desktop Settings and choose **Start Buddy Bridge**. You can close Desktop while recording.
 
 ## Browse runs
 
@@ -104,7 +74,7 @@ Start a private lobby. Each player who wants suggestions or a recording runs Bud
 - **Mac with Apple silicon** — Open the DMG from [Releases](https://github.com/pegasd/mod-ravenswatch-buddy/releases), drag **Ravenswatch Buddy** into **Applications**, then eject the disk image. The app is ad-hoc signed and has not been notarized.
 - **Windows x64** — Open **Ravenswatch Buddy** from Start after [installing the viewer](#install-on-windows-x64). With both components installed, the viewer reads icons from the game folder you selected.
 
-The viewer can open existing libraries without the game or mod. Run History lists files directly in `recordings/`. Saved Games reads backups from `checkpoints/<backup>/`. Move copies outside those locations to keep them out of the viewer. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
+The viewer can open existing libraries without the game. Run History lists files directly in `recordings/`. Saved Games reads backups from `checkpoints/<backup>/`. Move copies outside those locations to keep them out of the viewer. New runs record automatically while you play through the launcher, even with the viewer closed. Completed recordings use Zstandard compression.
 
 - In **Run History**, select a run and scrub the timeline or select a Chronicle event. Hover over a talent or item for details. Hover over the total duration to see how Buddy calculated it.
 - Hover over **?** for page shortcuts or click to pin them. Toggle help with **F1** or **?**, **Menu** on Xbox or Steam Deck, **Options** on PlayStation, or **+** on Switch. Click the end of the timeline to follow the latest event.
@@ -121,7 +91,7 @@ Close the old viewer and game before updating. The first launch moves managed da
 | System | Application | Data folder |
 | --- | --- | --- |
 | Windows Setup | `%LOCALAPPDATA%\Programs\Ravenswatch Buddy` | `%LOCALAPPDATA%\Ravenswatch Buddy` |
-| Windows portable | Extracted folder | `Data` beside the EXE |
+| Earlier Windows portable builds | Extracted folder | `Data` beside the EXE |
 | macOS | `/Applications/Ravenswatch Buddy.app` | `~/Library/Application Support/Ravenswatch Buddy` |
 | Linux and SteamOS | `~/Applications/ravenswatch-buddy` | `~/.local/share/ravenswatch-buddy` |
 
@@ -130,30 +100,28 @@ Close the old viewer and game before updating. The first launch moves managed da
 - Linux uses `~/.config/ravenswatch-buddy/settings.json`, `~/.cache/ravenswatch-buddy/artwork` and `~/.local/state/ravenswatch-buddy/` for logs and overlay positions. Absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` override the defaults. The desktop installer adds `~/.local/bin/ravenswatch-buddy` if available.
 - Run `ravenswatch-buddy paths` with an installed build to print resolved directories. For testing, set `RW_BUDDY_HOME` to an absolute, dedicated directory to isolate Buddy data. The portable marker always takes precedence.
 
-The game keeps its live profile in `_Save`. RSMM manages its own profile, mod settings and loader.
+The game keeps its live profile in `_Save`. Buddy uses your existing SSH client and keys.
 
 ## Save and restore
 
-Enable **Settings → Mods → Ravenswatch Buddy → Back up saves on Save & Quit** in the game. Use **Save & Quit** after a boss and wait at the menu for the backup. Buddy expects one local save profile.
+Use **Desktop Buddy → Settings → Back up on Save & Quit** and apply before launching the game. Use **Save & Quit** after a boss and wait at the menu for the backup. Buddy expects one local save profile.
 
 **Restoring replaces the whole profile, including ranks and unlocks.** Close Ravenswatch and use **Saved Games → Restore** on the Linux gaming PC. Buddy verifies a recovery copy before switching. To undo, select the matching **Previous profile** by date and time. Progress from different profiles stays separate.
 
-Run and backup retention default to **Unlimited**. In the mod settings, choose 5, 20 or 50 for either list. Older entries are removed as new ones are archived. Local favorites, manual backups and recovery copies are protected.
+Run and backup retention default to **Unlimited**. In Bridge settings, choose 5, 20 or 50 for either list. Older entries are removed as new ones are archived. Local favorites, manual backups and recovery copies are protected.
 
 ## Troubleshooting
 
-- If Steam artwork is missing, open Buddy from Game Mode after Steam saves the shortcut. Restart Steam if the artwork still hasn't refreshed. Existing custom artwork takes priority.
-- For terminal installation, run `sh install.sh --help`. For custom RSMM paths set `RSMM_CLI` to the executable and `RSMM_MODS_DIR` to the active profile folder.
-- If the overlay is missing, verify the mod is enabled and check `~/.local/state/ravenswatch-buddy/logs/launch.log`.
-- Buddy checks Steam libraries including SD cards. To select a specific installation, set `RW_BUDDY_GAME_DIR` to the full path of the folder containing `Ravenswatch.exe` for the launcher and Linux viewer.
-- If icons are missing, run `./ravenswatch-buddy icon-check "/path/to/Ravenswatch"`.
-- For optional Linux screenshot copies with Buddy visible, set `RW_BUDDY_SCREENSHOTS` to an existing absolute directory or set `overlay.screenshots_directory` in `settings.json`. For a new file, use `{"version":1,"overlay":{"screenshots_directory":"/home/deck/.screenshots"}}`. A missing folder disables copies for that session. Steam lists only the original.
-- Damage by source can differ slightly from the game. **Since resume** means earlier damage could not be verified. Higher-difficulty epilogue tracking still needs confirmation.
+If a run is missing, verify your launch option or shortcut, the game version and the selected device. The viewer alone cannot record gameplay. Close the game before changing installations. `ravenswatch-buddy paths` prints Buddy’s resolved directories.
+
+For offline diagnostics, `inspect --state file.json` accepts a single JSON snapshot such as `{"status":"fresh","data":{"level":2}}`. Use `replay run.jsonl --instant` for recordings. File-based diagnostic commands require an explicit snapshot path.
+
+Run `ravenswatch-buddy regression <recordings-directory>` to inspect native solo menus. Each entry under `menus` reports the opening time and milliseconds until confirmed contents. A null delay means the recording has no confirmed contents for that opening. New captures distinguish searching, retrying, unverified data and waiting for a matching second sample. These timings measure Bridge recognition, not rendering latency.
 
 ## Build from source
 
 Use stable Rust, Python 3 and a C compiler. Run `bash package.sh` on x86-64 Linux or `bash package.sh --macos` on macOS with Xcode command line tools. The Mac build installs pinned DMG tools in a Python virtual environment under `target/`.
 
-On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and overlay. The script verifies pinned Inno Setup and embedded Python downloads. Follow the [Windows test instructions](packaging/windows/README.md#build-and-test) to exercise Setup, capture a sample run and check the mod against RSMM.
+On Windows x64, use Git Bash with PowerShell 7, MSVC Rust and the Visual Studio C++ build tools. Run `bash package.sh --windows` to build the viewer and overlay. The script verifies pinned Inno Setup downloads. Follow the [Windows test instructions](packaging/windows/README.md#build-and-test) to exercise Setup.
 
-Local builds write packages and SHA-256 checksums to `target/`. Windows builds produce both Setup and the portable ZIP. Run `ravenswatch-buddy --help` on an installed copy for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.
+Local builds write packages and SHA-256 checksums to `target/`. Run `ravenswatch-buddy --help` on an installed copy for recording and analysis commands. Buddy includes Germania One and third-party dependency notices in `licenses/` on Linux and Windows and `Contents/Resources/` on Mac.

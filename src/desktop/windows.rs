@@ -60,7 +60,7 @@ fn summaries(game: &Path) -> Vec<String> {
 
 fn detect() -> Result<Detected> {
     let game = crate::steam::windows_game(None)?;
-    let native = crate::telemetry::verified(&game.join("Ravenswatch.exe")).unwrap_or(false);
+    let native = crate::bridge::compatibility::verified(&game.join("Ravenswatch.exe")).unwrap_or(false);
     Ok(Detected {
         native,
         summaries: summaries(&game),
@@ -173,50 +173,50 @@ impl Integration {
             ui.add(Label::new(RichText::new(format!("●  {state}")).color(color)).truncate())
                 .on_hover_text(game.display().to_string());
         });
-        ui.allocate_ui(egui::vec2(ui.available_width(), 48.), |ui| {
-            if self.output == Output::Legacy {
-                let connect = ui.add_enabled(
-                    !self.busy,
-                    egui::Button::new(tr("Connect HUD", "Подключить HUD")),
-                );
-                let help = tr(
-                    "Hide the old HUD and keep recording through RSMM.",
-                    "Скрыть прежний HUD и продолжить запись через RSMM.",
-                );
-                if connect.on_hover_text(help).clicked() {
-                    mode = Some("attach");
+        ui.allocate_ui(egui::vec2(ui.available_width(), 52.), |ui| {
+            if self.output == Output::Idle {
+                if !info.native {
+                    ui.colored_label(
+                        amber,
+                        tr(
+                            "Unsupported Ravenswatch build. Update Buddy to record.",
+                            "Неподдерживаемая версия Ravenswatch. Обнови Buddy для записи.",
+                        ),
+                    );
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(
+                                !self.busy,
+                                egui::Button::new(tr("Launch Ravenswatch", "Запустить Ravenswatch")),
+                            )
+                            .on_hover_text(tr(
+                                "Open Ravenswatch through Steam with Buddy Bridge",
+                                "Открыть Ravenswatch через Steam вместе с Buddy Bridge",
+                            ))
+                            .clicked()
+                        {
+                            mode = Some("launch");
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.busy,
+                                egui::Button::new(tr("Start Bridge", "Запустить Bridge")),
+                            )
+                            .on_hover_text(tr(
+                                "Attach Buddy Bridge to an open or upcoming game",
+                                "Подключить Buddy Bridge к запущенной или запускаемой игре",
+                            ))
+                            .clicked()
+                        {
+                            mode = Some("native");
+                        }
+                    });
+                    ui.small(tr(
+                        "Waits up to 2 min for the game window.",
+                        "Ждёт окно игры до 2 мин.",
+                    ));
                 }
-                ui.small(tr(
-                    "Keeps the current RSMM recording.",
-                    "Запись RSMM продолжится.",
-                ));
-            } else if self.output == Output::Idle {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(!self.busy, egui::Button::new("RSMM"))
-                        .on_hover_text(tr(
-                            "Overlay and recording with the Buddy mod",
-                            "Оверлей и запись через мод Buddy",
-                        ))
-                        .clicked()
-                    {
-                        mode = Some("rsmm");
-                    }
-                    if ui
-                        .add_enabled(!self.busy && info.native, egui::Button::new("Standalone"))
-                        .on_hover_text(tr(
-                            "Preview without the mod. No save backups.",
-                            "Без мода. Экспериментально, без резервных копий.",
-                        ))
-                        .clicked()
-                    {
-                        mode = Some("native");
-                    }
-                });
-                ui.small(tr(
-                    "Launch the game within 2 min.",
-                    "Запусти игру в течение 2 мин.",
-                ));
             } else if self.output == Output::Fallback {
                 ui.small(tr(
                     "Vulkan requires a Vulkan game session.",
@@ -237,11 +237,6 @@ impl Integration {
             std::thread::spawn(move || {
                 let message = match launch(mode, game) {
                     Ok(()) => "HUD session closed".into(),
-                    Err(_) if mode == "attach" => tr(
-                        "No active RSMM feed. Restart the HUD after this game.",
-                        "Нет данных RSMM. Перезапусти HUD после игры.",
-                    )
-                    .to_owned(),
                     Err(error) => error.to_string(),
                 };
                 let _ = send.send(Update::End(message));

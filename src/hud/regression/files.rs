@@ -48,6 +48,8 @@ fn discover(root: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
 
 #[derive(Default, Serialize)]
 struct Summary {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    marker_events: BTreeMap<&'static str, usize>,
     files: usize,
     duplicates: usize,
     recordings: usize,
@@ -55,6 +57,9 @@ struct Summary {
     frames: usize,
     advice_frames: usize,
     selections: usize,
+    inventory_picks: usize,
+    inventory_compared: usize,
+    inventory_followed: usize,
     compared: usize,
     absent_at_confirmation: usize,
     picked_suggestion: usize,
@@ -69,12 +74,18 @@ struct Summary {
 impl Summary {
     fn include(&mut self, path: &Path, report: Report) {
         self.recordings += 1;
+        for (k, v) in report.marker_events {
+            *self.marker_events.entry(k).or_default() += v;
+        }
         for signal in report.signals {
             *self.recordings_with_signal.entry(signal).or_default() += 1;
         }
         self.frames += report.frames;
         self.advice_frames += report.advice_frames;
         self.selections += report.selections;
+        self.inventory_picks += report.inventory_picks;
+        self.inventory_compared += report.inventory_compared;
+        self.inventory_followed += report.inventory_followed;
         self.compared += report.compared;
         self.absent_at_confirmation += report.absent_at_confirmation;
         self.picked_suggestion += report.picked_suggestion;
@@ -186,6 +197,38 @@ pub(crate) fn run(
 mod tests {
     use super::*;
     use serde_json::Value;
+    #[test]
+    fn summary_keeps_inventory_evidence_separate_from_explicit_choices() {
+        let mut summary = Summary::default();
+        for path in ["first", "second"] {
+            summary.include(
+                Path::new(path),
+                Report {
+                    inventory_picks: 3,
+                    inventory_compared: 2,
+                    inventory_followed: 1,
+                    ..Report::default()
+                },
+            );
+        }
+        assert_eq!(
+            (
+                summary.inventory_picks,
+                summary.inventory_compared,
+                summary.inventory_followed
+            ),
+            (6, 4, 2)
+        );
+        assert_eq!(
+            (
+                summary.selections,
+                summary.compared,
+                summary.picked_suggestion
+            ),
+            (0, 0, 0)
+        );
+    }
+
     #[test]
     fn summary_finds_local_and_cached_aliases_and_keeps_failures() {
         let tmp = library::tests::Temp::new();

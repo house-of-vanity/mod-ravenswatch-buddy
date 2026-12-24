@@ -1,3 +1,5 @@
+mod bridge_settings;
+use crate::bridge::preferences::Preferences;
 pub(crate) mod challenges;
 mod input;
 pub mod plugin;
@@ -126,12 +128,19 @@ pub fn open(value: Option<String>, check: bool) -> Result<()> {
 }
 
 enum Request {
+    Status,
+    Bridge(Option<Preferences>),
     Scan,
     Remember(String),
     Favorites(Favorites),
     Restore(PathBuf, String),
 }
 enum Reply {
+    Status(bridge_settings::Runtime),
+    Bridge(
+        bool,
+        std::result::Result<(Preferences, Option<&'static str>), String>,
+    ),
     Library(Vec<Arc<Run>>, Favorites, bool, Option<String>),
     Message(String),
     Done,
@@ -154,7 +163,7 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
             // Imported folders are read-only, including removable media.
             paths.import_preferences(&src.root)
         };
-        let state = crate::state_path(None).ok();
+        let state = crate::steam::game_anchor().ok();
         let artwork = || {
             let game = std::env::var_os("RW_BUDDY_GAME_DIR")
                 .map(PathBuf::from)
@@ -163,8 +172,24 @@ fn worker(src: Source) -> (mpsc::Sender<Request>, mpsc::Receiver<Reply>) {
         };
         let _ = reply.send(Reply::Artwork(Box::new(artwork())));
         while let Ok(request) = requests.recv() {
+            if matches!(request, Request::Status) {
+                let status = src.runtime().unwrap_or_else(|_| bridge_settings::Runtime {
+                    text: "Bridge status unavailable".into(),
+                    ..Default::default()
+                });
+                if reply.send(Reply::Status(status)).is_err() {
+                    break;
+                }
+                continue;
+            }
             let run = || -> Result<()> {
                 match request {
+                    Request::Status => unreachable!(),
+                    Request::Bridge(change) => {
+                        let result = src.bridge_settings(change).map_err(|e| e.to_string());
+                        let _ = reply.send(Reply::Bridge(change.is_some(), result));
+                        return Ok(());
+                    }
                     Request::Remember(value) => {
                         let mut settings = paths.settings()?;
                         settings.desktop.source = value;
@@ -269,6 +294,7 @@ pub struct App {
     scroll: bool,
     follow: bool,
     setting: usize,
+    editor: bridge_settings::Editor,
     confirm: Option<Arc<Run>>,
     toast: Option<(String, Instant)>,
     controls: input::Controls,
@@ -316,6 +342,7 @@ impl App {
             scroll: false,
             follow: true,
             setting: 0,
+            editor: Default::default(),
             confirm: None,
             toast: None,
             controls,
@@ -346,6 +373,7 @@ impl App {
         };
         self.pending = 0;
         self.src = src;
+        self.editor = Default::default();
         (self.send, self.receive) = worker(self.src.clone());
         self.records.clear();
         self.library_warning = None;
@@ -364,9 +392,11 @@ impl App {
         self.toast = Some((message.into(), Instant::now() + Duration::from_secs(5)));
     }
     fn request(&mut self, r: Request) {
+        self.editor.busy |= matches!(r, Request::Bridge(_));
         self.restoring |= matches!(r, Request::Restore(..));
         self.pending += 1;
         if self.send.send(r).is_err() {
+            self.editor.busy = false;
             self.restoring = false;
             self.pending -= 1;
             self.tell("Library worker disconnected");
@@ -392,6 +422,26 @@ impl App {
         }
         while let Ok(msg) = self.receive.try_recv() {
             match msg {
+                Reply::Status(status) => {
+                    self.editor.compatibility = status.warning;
+                    self.editor.runtime = status;
+                    self.editor.checked = Some(Instant::now());
+                }
+                Reply::Bridge(applied, result) => {
+                    self.editor.busy = false;
+                    match result {
+                        Ok((settings, warning)) => {
+                            self.editor.compatibility = warning;
+                            self.editor.saved = Some(settings);
+                            self.editor.draft = settings;
+                            self.editor.error = None;
+                            if applied {
+                                self.tell("Settings saved · Restart Ravenswatch to apply");
+                            }
+                        }
+                        Err(e) => self.editor.error = Some(e),
+                    }
+                }
                 Reply::Library(records, settings, ready, warning) => {
                     self.records = records;
                     self.library_warning = warning;
@@ -416,6 +466,17 @@ impl App {
                     self.icons = *icons;
                 }
             }
+        }
+        if self.tab == Tab::Options
+            && self.src.configurable()
+            && self.pending == 0
+            && self
+                .editor
+                .checked
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(4))
+        {
+            let _ = self.send.send(Request::Status);
+            self.editor.checked = Some(Instant::now() + Duration::from_secs(20));
         }
         if self.pending == 0 && Instant::now() >= self.next {
             self.request(Request::Scan);

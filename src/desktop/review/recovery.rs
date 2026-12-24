@@ -4,6 +4,7 @@ use super::*;
 // stacks into scoring, checkpoint verification or the live inventory.
 #[derive(Default)]
 pub(super) struct Build {
+    pub(super) interactions: crate::history::interactions::Interactions,
     known: Row,
     serial: u64,
     pickups: pickups::Pickups,

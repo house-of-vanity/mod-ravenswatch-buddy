@@ -1,6 +1,7 @@
 //! Ravenswatch 1.06.02.03.27532 only. Layouts are relative to the verified image.
 //! Validate entity membership, local ownership and health before accepting a frame.
 mod loadout;
+mod menus;
 mod scene;
 mod stats;
 use serde::Serialize;
@@ -85,9 +86,12 @@ pub(super) struct Stats {
 fn report(game: &impl Image) -> Option<Stats> {
     let root = game.ptr(game.base() + REPORT)?;
     let owner = game.ptr(root + 0x20)?;
-    let vitality = game.float(owner + 0x304)?;
-    let attack_power = game.float(owner + 0x308)?;
-    let armor = game.float(owner + 0x30c)?;
+    let bytes = game.bytes::<12>(owner + 0x304)?;
+    let [vitality, attack_power, armor] = bytes
+        .as_chunks::<4>()
+        .0
+        .first_chunk::<3>()?
+        .map(f32::from_le_bytes);
     ((-1.0..=1000.).contains(&vitality)
         && (-1.0..=1000.).contains(&attack_power)
         && (-10000.0..=10000.).contains(&armor))
@@ -147,29 +151,50 @@ fn progress(game: &impl Image, group: u64) -> Option<(u32, u32)> {
         return None;
     }
     let data = game.ptr(group + 0x108)?;
-    let level = game.word(data)?;
-    let xp = game.word(data + 4)?;
+    let bytes = game.bytes::<8>(data)?;
+    let [level, xp] = bytes
+        .as_chunks::<4>()
+        .0
+        .first_chunk::<2>()?
+        .map(u32::from_le_bytes);
     ((1..=32).contains(&level) && xp < 10_000_000).then_some((level, xp))
 }
 
+#[derive(PartialEq)]
+struct Owner {
+    entity: u64,
+    cc: u64,
+    stars: u64,
+    score: u64,
+}
+
 fn owner(game: &impl Image, hero: u64) -> Option<u64> {
+    Some(binding(game, hero)?.entity)
+}
+
+fn binding(game: &impl Image, hero: u64) -> Option<Owner> {
     if !game.typed(hero, HERO) || game.bytes::<1>(hero + 0x1dc8)? != [1] {
         return None;
     }
-    game.ptr(hero + 0x1dc0)?;
-    game.ptr(hero + 0x1df0)?;
+    let stars = game.ptr(hero + 0x1dc0)?;
+    let score = game.ptr(hero + 0x1df0)?;
     let entity = game.ptr(hero + 8)?;
     let cc = game.ptr(hero + 0x2f8)?;
     if !game.typed(entity, ENTITY) || !game.typed(cc, CHARACTER) || game.ptr(cc + 8) != Some(entity)
     {
         return None;
     }
-    Some(entity)
+    Some(Owner {
+        entity,
+        cc,
+        stars,
+        score,
+    })
 }
 
 // Per-ability totals immediately follow the score total. Reject torn updates.
-fn score(game: &impl Image, hero: u64) -> Option<(f32, [f32; 8])> {
-    let addr = game.ptr(hero + 0x1df0)? + 0xa8;
+fn score(game: &impl Image, source: u64) -> Option<(f32, [f32; 8])> {
+    let addr = source + 0xa8;
     let data = game.bytes::<36>(addr)?;
     let mut values = [0.; 9];
     for (v, bytes) in values.iter_mut().zip(data.as_chunks::<4>().0) {
@@ -184,13 +209,18 @@ fn score(game: &impl Image, hero: u64) -> Option<(f32, [f32; 8])> {
 }
 
 fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
-    let entity = owner(game, hero)?;
-    let hp_obj = game.ptr(game.ptr(hero + 0x2f8)? + 0x78)?;
+    let bound = binding(game, hero)?;
+    let entity = bound.entity;
+    let hp_obj = game.ptr(bound.cc + 0x78)?;
     if !game.typed(hp_obj, HIT_POINT) || game.ptr(hp_obj + 8) != Some(entity) {
         return None;
     }
-    let hp = game.float(hp_obj + 0xe8)?;
-    let max_hp = game.float(hp_obj + 0xec)?;
+    let bytes = game.bytes::<8>(hp_obj + 0xe8)?;
+    let [hp, max_hp] = bytes
+        .as_chunks::<4>()
+        .0
+        .first_chunk::<2>()?
+        .map(f32::from_le_bytes);
     let shards = game.float(hero + 0x15e8)?;
     if !(1.0..=1_000_000.).contains(&max_hp)
         || !(0.0..=max_hp).contains(&hp)
@@ -200,7 +230,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
     }
     let (level, xp) = progress(game, group)?;
     let hero_name = resource(game, entity).as_deref().and_then(name);
-    let score = score(game, hero);
+    let score = score(game, bound.score);
     let sources = score
         .map(|(_, values)| {
             [
@@ -213,8 +243,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
         })
         .unwrap_or_default();
     let rerolls = game
-        .ptr(hero + 0x1dc0)
-        .and_then(|p| game.bytes(p + 0x16))
+        .bytes(bound.stars + 0x16)
         .map(u16::from_le_bytes)
         .filter(|n| *n <= 999);
     let frame = Hero {
@@ -226,7 +255,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
         hero_name,
         damage: score.map(|(total, _)| total),
         engine_best_hit: score.and_then(|(total, _)| {
-            game.float(game.ptr(hero + 0x1df0)? + 0xcc)
+            game.float(bound.score + 0xcc)
                 .filter(|n| *n > 0. && *n <= total)
         }),
         sources,
@@ -235,7 +264,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
         objects: loadout::objects(game, hero),
         stats: report(game),
     };
-    (owner(game, hero) == Some(entity)).then_some(frame)
+    (binding(game, hero) == Some(bound)).then_some(frame)
 }
 
 // No game calls. Search only for the local controller's exact class, in bounded
@@ -243,6 +272,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
 #[derive(Default)]
 pub(super) struct Reader {
     scene: Option<scene::Scene>,
+    menus: menus::Menus,
     local: Option<u64>,
     group: Option<u64>,
     ranges: Vec<Region>,
@@ -259,6 +289,20 @@ impl Reader {
         }
         if let Some(hero) = self.local {
             stats::observe(game, hero, row);
+            if let Some(ids) = loadout::melodies(game, hero) {
+                row.insert("completed_melodies".into(), ids.into());
+            }
+            if let Some((id, current, required)) = loadout::progress(game, hero)
+                && !row
+                    .get("completed_melodies")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|ids| ids.split('|').any(|other| other == id))
+            {
+                row.insert("pending_melody".into(), id.into());
+                row.insert("melody_notes".into(), current.into());
+                row.insert("melody_required".into(), required.into());
+            }
+            self.menus.observe(game, hero, row);
             if row.get("skill_menu") == Some(&1.into())
                 && row.get("item_menu") == Some(&0.into())
                 && row.get("level") == Some(&1.into())
@@ -351,7 +395,10 @@ impl Reader {
                 }
                 // Character selection also creates a local hero with valid HP.
                 // Only a playable hero owns a live run score and HUD mirror.
-                if owner(game, addr).is_some() && score(game, addr).is_some() {
+                if binding(game, addr)
+                    .and_then(|b| score(game, b.score))
+                    .is_some()
+                {
                     self.local = Some(addr);
                 }
             }

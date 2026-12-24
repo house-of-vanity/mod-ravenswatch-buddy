@@ -161,9 +161,67 @@ impl Desktop {
         if let Some(warning) = &self.library_warning {
             ui.colored_label(egui::Color32::GOLD, warning);
         }
-        ui.collapsing(tr("Recordings and backups","Запись и копии"),|ui|{
-            ui.small(tr("In game, open Settings → Mods → Ravenswatch Buddy for retention and backup options.","Срок хранения и резервные копии доступны в игре через Настройки → Моды → Ravenswatch Buddy."));
-        });
+        if self.src.configurable() {
+            if self.editor.saved.is_none() && !self.editor.busy && self.editor.error.is_none() {
+                self.request(Request::Bridge(None));
+            }
+            ui.add_space(3.);
+            ui.separator();
+            ui.strong(tr("Recordings and backups", "Запись и копии"));
+            if let Some(warning) = self.editor.compatibility {
+                ui.colored_label(egui::Color32::GOLD, warning);
+            }
+            if let Some(error) = &self.editor.error {
+                ui.colored_label(egui::Color32::from_rgb(230, 110, 110), error);
+            }
+            let enabled = self.editor.saved.is_some() && !self.editor.busy;
+            let before = self.editor.draft;
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.checkbox(
+                    &mut self.editor.draft.backup_saves,
+                    tr("Back up solo Save & Quit checkpoints", "Копии соло-сохранений (Save & Quit)"),
+                );
+                let limit_label = |n: u8| match n {
+                    0 => tr("Unlimited", "Без лимита").to_owned(),
+                    v => v.to_string(),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr("Keep runs", "Хранить забегов"));
+                    for value in [0_u8, 5, 20, 50] {
+                        ui.selectable_value(
+                            &mut self.editor.draft.keep_runs,
+                            value,
+                            limit_label(value),
+                        );
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr("Keep saves", "Хранить копий"));
+                    for value in [0_u8, 5, 20, 50] {
+                        ui.selectable_value(
+                            &mut self.editor.draft.keep_saves,
+                            value,
+                            limit_label(value),
+                        );
+                    }
+                });
+                #[cfg(target_os = "linux")]
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr("Screenshot copies", "Копии скриншотов"));
+                    for (value, label) in [
+                        (None, tr("Auto", "Авто")),
+                        (Some(true), tr("On", "Вкл")),
+                        (Some(false), tr("Off", "Выкл")),
+                    ] {
+                        ui.selectable_value(&mut self.editor.draft.screenshots, value, label);
+                    }
+                });
+            });
+            if enabled && self.editor.draft != before {
+                let next = self.editor.draft;
+                self.request(Request::Bridge(Some(next)));
+            }
+        }
     }
 
     pub fn show_all_devices(&mut self) {
@@ -185,18 +243,8 @@ pub fn record() -> Result<()> {
     crate::paths::portable()?;
     let game = crate::steam::windows_game(std::env::args_os().nth(3).map(PathBuf::from))?;
     match std::env::args().nth(2).as_deref() {
-        Some(mode @ ("rsmm" | "attach")) => {
-            let state = std::env::var_os("RW_BUDDY_STATE")
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| game.join("mods/RavenswatchOverlay/.rsmm_state"));
-            if mode == "attach" {
-                crate::hud::windows::attach(&game, &state)
-            } else {
-                crate::hud::windows::run(&game, &state, None, true)
-            }
-        }
+        Some("launch") => crate::hud::windows::independent(&game, true),
         Some("native") => crate::hud::windows::independent(&game, false),
-        _ => Err("Expected rsmm or native".into()),
+        _ => Err("Expected launch or native".into()),
     }
 }

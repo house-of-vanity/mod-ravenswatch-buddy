@@ -1,3 +1,5 @@
+pub(crate) mod corpse;
+pub(crate) mod interactions;
 mod mirror;
 
 use crate::{Result, Snapshot, coach, player_events};
@@ -78,6 +80,8 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut feathers = None;
     let mut stars = None;
     let mut melody_start = None;
+    let mut interactions = interactions::Interactions::default();
+    let mut native_melodies = HashSet::new();
     let mut previous_menu = None;
     let mut mirror_before = None;
     let mut generation = None;
@@ -87,6 +91,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
     for event in player_events(input) {
         let event = event?;
         let Snapshot::Fresh(row) = event.snapshot else {
+            interactions = Default::default();
             feathers = None;
             stars = None;
             melody_start = None;
@@ -99,6 +104,17 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
         let multiplayer = crate::coach::party(&row);
         let sec = event.elapsed_ms / 1000;
         let stamp = format!("{:02}:{:02}", sec / 60, sec % 60);
+        if let Some(label) = interactions.observe(&row) {
+            writeln!(out, "{stamp}  {}", label.label())?;
+        }
+        if row.get("bridge_provider").and_then(Value::as_str) == Some("native") {
+            for melody in crate::melodies::completed(&row) {
+                let info = melody.for_run(&row);
+                if native_melodies.insert(info.name) {
+                    writeln!(out, "{stamp}  Melody  {} · {}", info.name, info.effect)?;
+                }
+            }
+        }
         let current = row
             .get("map_generation")
             .and_then(Value::as_u64)
@@ -206,7 +222,7 @@ pub fn run(input: impl BufRead, mut out: impl Write) -> Result<()> {
                 continue;
             }
             if kind == "gameplay:GAIN_REROLL" {
-                // RSMM sends this on spends too. Report the net change once per sample.
+                // The game sends this on spends too. Report the net change once per sample.
                 if !reported_stars {
                     match previous_stars.zip(stars) {
                         Some((a, b)) if a != b => {
@@ -593,6 +609,18 @@ fn camp_dialogue_can_be_revisited_after_closing() {
     assert_eq!(text.matches("Camp  Fedelma").count(), 2);
     assert_eq!(text.matches("closed without choosing").count(), 1);
     assert!(text.contains("(success)"));
+}
+
+#[test]
+fn native_melody_history_records_each_confirmed_effect_once() {
+    let line = serde_json::json!({"version":1,"elapsed_ms":5000,"snapshot":{"status":"fresh","data":{
+        "bridge_provider":"native","completed_melodies":"Long_John_Silver_Melody","pending_melody":"Galahad_Melody"
+    }}});
+    let mut out = vec![];
+    run(format!("{line}\n{line}\n").as_bytes(), &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches("Long John Silver").count(), 1);
+    assert!(!text.contains("Galahad"));
 }
 
 #[test]

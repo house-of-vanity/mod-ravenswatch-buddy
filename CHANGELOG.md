@@ -2,14 +2,33 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+Buddy now runs alongside Ravenswatch without a mod manager. Start the game, get suggestions during your run and follow along from another computer. The gaming device records even when Desktop Buddy is closed.
+
 ### Added
 
-- **CLI** — Try `play` from a source build to record and display the HUD without RSMM on a supported game build. SteamOS can run it directly from the game’s launch options. Windows support is experimental. Add `--backup` to opt into solo checkpoint backups.
-- **Desktop + In-game** — The independent Bridge reads your hero, talents, item stacks, modifiers, stats and damage from the running game. Local and SSH viewers can load icons from an unmodified game installation. Randomized choices, full co-op data and victory detection still use the existing integration.
+- **Desktop + In-game** — Standalone Bridge reads your build, modifiers, game clock and damage from the running game. It requires a clean installation of **Ravenswatch 1.06.02.03.27532**. [#100](https://github.com/pegasd/mod-ravenswatch-buddy/pull/100)
+- **Desktop** — Configure the overlay, optional solo backups, retention and Linux screenshot copies with a controller, keyboard or mouse. Apply settings to one device locally or over SSH, then restart the game. [#107](https://github.com/pegasd/mod-ravenswatch-buddy/pull/107)
+- **Desktop + In-game** — Check Bridge status in Settings. On Windows you can also start recording an open game from there. [#110](https://github.com/pegasd/mod-ravenswatch-buddy/pull/110) [#116](https://github.com/pegasd/mod-ravenswatch-buddy/pull/116)
+- **In-game** — Talent advice recognizes 39 more combinations across all 13 heroes and accounts for unlock ranks. [#120](https://github.com/pegasd/mod-ravenswatch-buddy/pull/120)
+- **Desktop + In-game** — See more precise refugee trade costs, confirmed exchanges and boss fight times. The Chronicle records completed melodies without interrupting play. [#105](https://github.com/pegasd/mod-ravenswatch-buddy/pull/105) [#118](https://github.com/pegasd/mod-ravenswatch-buddy/pull/118)
 
 ### Changed
 
-- **Desktop + In-game** — Buddy Bridge feeds the overlay and recorder from one live snapshot. Recording continues if the HUD cannot open. On SteamOS the play wrapper waits for the recording to finish when the game closes.
+- **Installer** — On SteamOS, open the self-contained `.desktop` installer. With Steam closed it can fill empty launch options. When upgrading, disable the old collector and replace its launch command using the setup instructions. Custom commands stay untouched. [#101](https://github.com/pegasd/mod-ravenswatch-buddy/pull/101) [#109](https://github.com/pegasd/mod-ravenswatch-buddy/pull/109)
+- **Installer** — Windows Setup installs the viewer and Bridge by default. Start **Ravenswatch with Buddy** from the Start menu. Windows support is experimental and the portable ZIP has been retired. [#109](https://github.com/pegasd/mod-ravenswatch-buddy/pull/109)
+- **Desktop + In-game** — Unsupported game updates pause recording, the overlay and automatic backups. You can still play. Buddy checks again at the next launch. [#108](https://github.com/pegasd/mod-ravenswatch-buddy/pull/108)
+- **Desktop + In-game** — Co-op talent advice checks who owns the menu. Teammate details and end-of-run detection can still be incomplete. [#119](https://github.com/pegasd/mod-ravenswatch-buddy/pull/119)
+
+### Fixed
+
+- **In-game** — The overlay follows Steam’s display in Game Mode. Choice suggestions update faster and stale cards clear after spending a Star. [#114](https://github.com/pegasd/mod-ravenswatch-buddy/pull/114) [#119](https://github.com/pegasd/mod-ravenswatch-buddy/pull/119)
+- **In-game** — Sandman suggestions account for confirmed free Dreamcatcher purchases and return to discounted prices afterward. [#111](https://github.com/pegasd/mod-ravenswatch-buddy/pull/111)
+- **Desktop** — Matching chapters stay together across Save & Quit, while restored saves start separate runs. Improved solo victory detection and damage tracking across transformations. [#102](https://github.com/pegasd/mod-ravenswatch-buddy/pull/102) [#112](https://github.com/pegasd/mod-ravenswatch-buddy/pull/112) [#113](https://github.com/pegasd/mod-ravenswatch-buddy/pull/113)
+- **Desktop** — Verified ally artwork stays visible at results, and the Chronicle identifies a teammate’s downs and revivals when the evidence is clear. [#117](https://github.com/pegasd/mod-ravenswatch-buddy/pull/117)
+
+[Full changelog](https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.3.0...v0.4.0)
 
 ## [0.3.0] - 2026-12-23
 
@@ -51,7 +70,7 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **Desktop** — A portable Windows x64 ZIP lets you browse runs and saves without installing Buddy. Move the folder to take your library, preferences and favorites with you.
 - **Desktop + In-game** — At Sandman, Buddy compares confirmed unsold items against your Dream Shards. It shows the estimated price and remaining balance, or how much more to save. Run History shows the available stock and advice for supported recordings.
 - **In-game** — Weigh Chapter of Dreams against your purchasing power and Aladdin’s Dream Wish cost. Golden Egg estimates use observed Sandman spending in the current chapter.
-- **Installer** — Windows x64 Setup offers the desktop viewer, in-game overlay with automatic recording, or both. Choose the active RSMM profile and start **Ravenswatch with Buddy** from the Start menu.
+- **Installer** — Windows x64 Setup offers the desktop viewer, in-game overlay with automatic recording, or both. Choose the active mod manager profile and start **Ravenswatch with Buddy** from the Start menu.
 - **Desktop** — **All Devices** (`all://`) combines local runs and cached SSH recordings, skipping duplicate copies. Search by device, hero or date. Open each server to refresh its recordings. Favorites in this view stay separate.
 - **In-game** — Record damage taken, incoming hit counts, confirmed enemy kills by ability and the game's best hit. Discarded hits stay separate when the SDK reports them.
 - **CLI** — `damage` shows these combat counters when available and includes the final hit from new recordings.
@@ -77,7 +96,7 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **Desktop + In-game** — Sandman advice weighs guaranteed Shaping copies, talent upgrade value and Dreamcatcher purchase order. Buddy can suggest saving a small shortfall for a stronger purchase and checks Inflation against observed prices.
 - **Desktop + In-game** — For regular talent picks at levels 7–9, Buddy weighs your remaining Stars against stronger unlocked options. Reroll advice includes a fallback from the current offer and reserves Stars for later picks.
 - **Desktop** — Buddy opens a little taller on larger displays to give the footer more padding.
-- **Installer** — On a fresh interactive Windows installation, Setup preselects Desktop Buddy and the overlay when it detects the RSMM CLI. Otherwise it selects Desktop Buddy alone.
+- **Installer** — On a fresh interactive Windows installation, Setup preselects Desktop Buddy and the overlay when it detects the mod manager CLI. Otherwise it selects Desktop Buddy alone.
 - **Installer** — Releases include a single `SHA256SUMS` file covering all four downloads.
 - **In-game** — Talent recommendations across all 13 heroes now weigh rarity and recent enemy damage. When enough data is available, the overlay estimates how much a talent could increase total damage and explains when its effect applies.
 - **In-game** — When comparing Ace of Spades, King of Clubs and Jack of Diamonds, Buddy accounts for copies already held and how much damage each ability deals.
@@ -107,7 +126,7 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **CLI** — Choice reports and regression checks now use the same solo hero recovery as Run History. Missing player data no longer looks like a Star spend or produces advice from unverified balances.
 - **Desktop + In-game** — Match resumed chapters consistently in Run History and All Devices, even if a save finishes writing late. Conflicting checkpoints, restored saves and ambiguous retries stay separate.
 - **Desktop + In-game** — Keep the confirmed solo hero when the game loses track of the player mid-chapter. Run History retains the last verified build and applies confirmed picks. Missing balances stay blank and matching Save & Quit checkpoints can still link to the run.
-- **Installer** — Windows can remove the application and shortcuts if the original game, RSMM profile or CLI is missing. Buddy asks before leaving the mod in place.
+- **Installer** — Windows can remove the application and shortcuts if the original game, mod manager profile or CLI is missing. Buddy asks before leaving the mod in place.
 - **Desktop** — The Windows viewer loads game icons from the folder selected during overlay setup.
 - **In-game** — Windows records observed offer replacements and Star changes without requiring the experimental reroll cost probe.
 - **Desktop + In-game** — Show level 10 Ultimate upgrades in offer order when the game mixes named and numbered IDs. Pied Piper no longer shows regular Virtuoso targets during upgrade selection.
@@ -134,7 +153,8 @@ Windows x64 support debuts in this release with an experimental installer and a 
 - **Installer** — Drag-to-install disk image for Apple silicon Macs.
 - **Desktop + In-game** — Opt-in chapter backups, local whole-profile recovery, and separate retention settings for runs and saves.
 
-[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pegasd/mod-ravenswatch-buddy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pegasd/mod-ravenswatch-buddy/releases/tag/v0.1.0

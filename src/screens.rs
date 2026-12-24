@@ -137,15 +137,6 @@ pub fn classify(row: &Row) -> Screen {
         return Screen::Normal;
     }
     if class != Some("SelectionMenu") && !flag("item_menu") {
-        if class.is_none()
-            && text("selection_kind").is_none()
-            && let Some(melody) = text("melody_notice")
-                .and_then(Melody::parse)
-                .filter(|m| m.completed(row))
-        {
-            let info = melody.for_run(row);
-            return hint(info.name, info.effect);
-        }
         return Screen::Normal;
     }
     if text("stock_probe_status") == Some("awaiting_reroll") {
@@ -158,6 +149,19 @@ pub fn classify(row: &Row) -> Screen {
     } else {
         "Weigh the reward against lost items or abilities"
     };
+    if let Some(offer) = crate::history::corpse::Corpse::parse(source)
+        && !crate::coach::party(row)
+        && text("selection_kind") == Some("refugee")
+        && text("selection_context") == Some(source)
+    {
+        let detail = match (offer.health_cost, risky) {
+            (true, true) => "Low reserves · Skip the health gamble",
+            (true, false) => "50% chance · Risk losing health",
+            (false, true) => "Skip if you can’t risk Vulnerable",
+            (false, false) => "50% chance · Risk becoming Vulnerable",
+        };
+        return hint(&format!("Corpse · {}", offer.reward), detail);
+    }
     if context.contains("corpse") || context.contains("altar") {
         return Screen::Blocked;
     }
@@ -165,20 +169,44 @@ pub fn classify(row: &Row) -> Screen {
         if crate::item_coach::verified_ids(row).is_some() {
             return Screen::Normal;
         }
-        let cost = match crate::history::scenario_name(source) {
-            Some("Shylock") => "Trading costs a Rare or Epic object. Check set bonuses first",
-            Some("Maria" | "Dodger") => "Check which object you would lose before trading",
-            Some("Wayland" | "Wandering Crone" | "Johann") => {
-                "Check the curse duration before giving up an ability"
-            }
-            Some("Victor") => "More crit chance costs more Vitality",
-            Some("Elaine") => "Both options cost a quarter of your maximum health",
-            Some("Shoe Lady") => "Choose Dream Shards or a Star of Fate",
-            Some("Matchstick") => "Trade Armor for shards or hug for Vitality",
-            Some("King’s Man") => "Trade DMG or Armor for Dream Shards",
+        let resident = crate::history::scenario_name(source);
+        let stars = row.get("rerolls").and_then(Value::as_u64);
+        let short = |cost| crate::items::balance(row).is_some_and(|n| n < cost);
+        let cost = match resident {
+            Some("Arjan") if short(100) => "Consumable costs 5 Armor · Save 100 shards for a copy",
+            Some("Arjan") => "100 shards · Duplicate a random owned object",
+            Some("Shylock") => "Rare → 300 shards · Epic → 450 · Check sets first",
+            Some("Maria") => "Swap within a rarity or keep your set and take a consumable",
+            Some("Dodger") => "Keep your object for a Star or trade for a random one",
+            Some("Wayland") => "Take 20 Vitality to avoid a random ability curse",
+            Some("Wandering Crone") if risky => "Take Shield to avoid a random ability curse",
+            Some("Wandering Crone") => "+15 Damage costs a random ability for 90s",
+            Some("Johann") => "Sacrifice your least-used ability for 90s",
+            Some("Victor") if risky => "Protect Vitality · Skip the larger crit trade",
+            Some("Victor") => "10 or 30 Vitality for 10% or 20% crit chance",
+            Some("Elaine") if low => "Skip · Both choices cost 25% of max HP",
+            Some("Elaine") => "25% of max HP for Damage or Armor",
+            Some("Shoe Lady") if stars == Some(0) => "Out of Stars · Take the palm for one",
+            Some("Shoe Lady") => "Fist · 100 shards · Palm · 1 Star",
+            Some("Matchstick") => "Hug for Vitality or trade 5 Armor for 100 shards",
+            Some("King’s Man") => "200 shards cost 6 Damage or 10 Armor",
+            Some("Hua") if low || stars == Some(0) => "Take the free heal and save your Stars",
+            Some("Hua") => "1 Star reveals 3 locations · Healing is free",
+            Some("Afiong") if short(100) => "Take free crit chance or crit damage",
+            Some("Afiong") => "100 shards boosts both crit chance and crit damage",
+            Some("Cowherd") if stars == Some(0) => "Requires at least 1 Star",
+            Some("Cowherd") => "1 Star for 160 shards · 2 for 3 consumables",
+            Some("Fedelma") if short(100) => "Take the free half heal",
+            Some("Fedelma") => "100 shards for full healing and 15 Vitality",
+            Some("Finn") if short(100) => "Take free Strength before a fight",
+            Some("Finn") => "100 shards per random talent upgrade · Up to two",
+            Some("Lise") if short(40) => "Decline payment for 1 Vitality",
+            Some("Lise") => "40 shards for 5 Vitality · 1 for free",
+            Some("Rosina") if risky => "Blue potion · Take 50 Shield",
+            Some("Rosina") => "Red grants Strength for 90s · Blue grants Shield",
             _ => trade,
         };
-        return hint("Refugees’ Camp", cost);
+        return hint(resident.unwrap_or("Refugees’ Camp"), cost);
     }
     if let Some(pick) = crate::item_coach::room_pick(row) {
         return Screen::Hint(pick);
@@ -217,13 +245,10 @@ pub fn classify(row: &Row) -> Screen {
         if crate::item_coach::verified_ids(row).is_some() {
             return Screen::Normal;
         }
-        if let Some(melody) = text("melody_notice")
-            .and_then(Melody::parse)
-            .or_else(|| Melody::parse(source))
-            .filter(|m| m.completed(row))
+        if Melody::parse(source).is_some_and(|m| m.completed(row))
+            || text("melody_notice").is_some()
         {
-            let info = melody.for_run(row);
-            return hint(info.name, info.effect);
+            return Screen::Normal;
         }
         // A newly started melody may still be hidden in the game.
         return hint(
@@ -342,7 +367,8 @@ mod tests {
         assert!(hint(&r).detail.contains("Double DMG"));
         r["selection_context"] = json!("Galahad_Melody");
         r["run_modifiers"] = json!("NoFeathers|NightOnly");
-        let text = hint(&r).detail;
+        assert!(matches!(classify(r.as_object().unwrap()), Screen::Normal));
+        let text = Melody::Galahad.for_run(r.as_object().unwrap()).effect;
         assert!(!text.contains("+1") && !text.contains("dawn"));
     }
 
@@ -410,7 +436,9 @@ mod tests {
         let read = |r: &Value| classify(r.as_object().unwrap());
         assert!(matches!(read(&r), Screen::Hint(a) if !a.detail.contains("reset")));
         r["interaction_source"] = json!("Refugee_Scenario_Old_Man_2");
-        assert!(matches!(read(&r), Screen::Hint(a) if a.detail.contains("Rare or Epic")));
+        assert!(
+            matches!(read(&r), Screen::Hint(a) if a.detail.contains("Rare") && a.detail.contains("Epic"))
+        );
         r["item_menu"] = json!(1);
         r["selection_kind"] = json!("item_or_reward");
         r["stock_probe"] = json!("Damage_Attack|Damage_Power");
@@ -436,7 +464,7 @@ mod tests {
             ("Refugee_Scenario_Corpse_Reward_Rand_Dmg", "blocked"),
             ("Altar_Of_Heroes", "blocked"),
             ("Hourglass_Of_Dreams", "Hourglass"),
-            ("Refugee_Scenario_Old_Man_3", "Refugees"),
+            ("Refugee_Scenario_Old_Man_3", "Finn"),
             ("astral_medium", "Astral"),
             ("wishing_well", "Wishing"),
             ("The_Tailor_Melody", "Melody"),
@@ -475,7 +503,8 @@ mod tests {
             assert!(matches!(screen(&r),Screen::Hint(a) if a.title=="Melody"));
             r["completed_melodies"] = json!(id);
             assert_eq!(Melody::parse(&id).unwrap().info().notes, notes);
-            assert!(matches!(screen(&r),Screen::Hint(a) if a.title==name));
+            assert_eq!(Melody::parse(&id).unwrap().info().name, name);
+            assert!(matches!(screen(&r), Screen::Normal));
             r["item_menu"] = json!(1);
             r["selection_kind"] = json!("item_or_reward");
             r["stock_sources"] = json!("owner_resource|owner_resource");
@@ -485,11 +514,11 @@ mod tests {
     }
 
     #[test]
-    fn completion_notice_survives_the_next_start_but_yields_to_choices() {
+    fn legacy_completion_notice_stays_silent() {
         let mut r = json!({"melody_notice":"Merry_Men_Melody","completed_melodies":"Merry_Men_Melody",
             "pending_melody":"Sherazade_Melody"});
         let screen = |v: &Value| classify(v.as_object().unwrap());
-        assert!(matches!(screen(&r), Screen::Hint(a) if a.title=="Merry Men"));
+        assert!(matches!(screen(&r), Screen::Normal));
         r["skill_menu"] = json!(1);
         assert!(matches!(screen(&r), Screen::Normal));
         r["skill_menu"] = json!(0);
@@ -525,5 +554,26 @@ mod tests {
         assert_eq!(advice(&r).detail, "+6 DMG · Also boosts Goose Girl wind");
         r["revives"] = json!(0);
         assert!(advice(&r).title.contains("Protection"));
+    }
+}
+
+#[test]
+fn camp_hints_follow_the_confirmed_deal_and_balance() {
+    for (id, name, detail) in [
+        ("Old_Woman_4", "Hua", "free heal"),
+        ("Old_Man_4", "Arjan", "5 Armor"),
+        ("Man_3", "Victor", "Vitality"),
+        ("Old_Woman_1", "Shoe Lady", "palm"),
+        ("Woman_2", "Elaine", "Skip"),
+        ("Child_3", "Lise", "1 Vitality"),
+    ] {
+        let row = serde_json::json!({"hero_name":"Melusine","hero_count":1,"game_session_size":1,"selection_screen":"SelectionMenu",
+            "selection_kind":"refugee","selection_context":format!("Refugee_Scenario_{id}"),
+            "rerolls":0,"shards":20,"hp":20,"max_hp":100});
+        let Screen::Hint(h) = classify(row.as_object().unwrap()) else {
+            panic!("{id}")
+        };
+        assert_eq!(h.title, name);
+        assert!(h.detail.contains(detail), "{name}: {}", h.detail);
     }
 }

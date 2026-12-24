@@ -192,10 +192,11 @@ impl Renderer {
             let pos = (self.px(INSET), self.px(y + 3));
             let size = self.px(side);
             self.card_icon(&mut img, &panel.hero, name, pos, size, None)?;
-            self.heading().text(
+            let available = width - start - INSET;
+            self.heading().centered_in(
                 &mut img,
-                (start, y + stride / 2 + 6),
-                width - start - INSET,
+                (start + available / 2, y + stride / 2 + 6),
+                available,
                 17.,
                 super::WHITE,
                 name,

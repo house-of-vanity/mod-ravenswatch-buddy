@@ -11,7 +11,7 @@ pub struct Checkpoint {
     items: Value,
     damage: Option<Value>,
     play_ms: Option<u64>,
-    unknown_melody: bool,
+    registered_melody: bool,
     // Combat run and the opening level repeated by the collector.
     corrected_run: std::cell::Cell<Option<(u64, u64)>>,
 }
@@ -103,7 +103,6 @@ impl Checkpoint {
         Self::parse(&bytes).ok_or_else(|| "No unambiguous supported checkpoint".into())
     }
 
-    #[cfg(feature = "desktop")]
     pub(crate) fn empty_run(buf: &[u8]) -> bool {
         let Some(run) = record(buf, "oCDtCurrentRunProfileData") else {
             return false;
@@ -165,7 +164,7 @@ impl Checkpoint {
             .into_iter()
             .map(|s| (s.item.id.clone(), json!(s.quantity)))
             .collect::<Row>();
-        let unknown_melody = melodies(buf).is_some_and(|m| m.contains(&"Unknown melody"));
+        let registered_melody = melodies(buf).is_some_and(|m| !m.is_empty());
         Some(Self {
             hero,
             chapter,
@@ -174,7 +173,7 @@ impl Checkpoint {
             items: Value::Object(items),
             damage: saved_damage(score),
             play_ms: saved_play_ms(hero_fields),
-            unknown_melody,
+            registered_melody,
             corrected_run: Default::default(),
         })
     }
@@ -360,7 +359,8 @@ impl Checkpoint {
         if let Some(ms) = self.play_ms {
             row.entry("checkpoint_play_ms").or_insert_with(|| ms.into());
         }
-        if self.unknown_melody {
+        // A save can register an unfinished melody. Prefer the live hero display.
+        if self.registered_melody && !row.contains_key("completed_melodies") {
             row.insert("melody_seen".into(), true.into());
         }
         true

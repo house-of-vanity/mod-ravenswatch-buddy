@@ -227,6 +227,9 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
         "Chorus" if item(row, "Damage_Attack") => {
             adjust(10, "Ace of Spades boosts Attack notes from Special");
         }
+        "Extra Measure" if owned.contains(&"Ghost Notes") && !owned.contains(&"Quintuplets") => {
+            adjust(8, "Extra Power waves feed Ghost Notes");
+        }
         "Ghost Notes" if owned.contains(&"Quintuplets") => {
             adjust(8, "Five-note waves feed Ghost Notes");
         }
@@ -242,9 +245,19 @@ fn score(row: &Row, owned: &[&str], name: &str, tier: u64) -> Option<(u16, &'sta
     ) && let Some(combo) = owned
         .iter()
         .find_map(|other| crate::heroes::piper_combo(other, name))
+        && !(name == "Ghost Notes" && owned.contains(&"Quintuplets"))
         && !(name == "Sforzando" && owned.contains(&"Perfect Harmony"))
     {
-        adjust(18, combo);
+        // Four summoned rats still need twenty total attacks to trigger a heal.
+        let bonus = if name == "Leeching Charm"
+            && owned.contains(&"Invasive Blast")
+            && !owned.contains(&"Horde")
+        {
+            8
+        } else {
+            18
+        };
+        adjust(bonus, combo);
     }
     if matches!(name, "Grand Finale" | "Acoustic Pulses")
         && (item(row, "Damage_Special") || item(row, "Curse_Increase_Special_Damage_And_Cooldown"))
@@ -384,6 +397,21 @@ pub fn recommend(row: &Row) -> Option<Advice> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn extra_waves_feed_ghost_notes_without_counting_quintuplets_twice() {
+        let row = Row::new();
+        let points = |held: &[&str], name| score(&row, held, name, 0).unwrap().0;
+        for (held, offered) in [
+            ("Ghost Notes", "Extra Measure"),
+            ("Extra Measure", "Ghost Notes"),
+        ] {
+            assert!(points(&[held], offered) > points(&[], offered));
+            assert_eq!(
+                points(&[held, "Quintuplets"], offered),
+                points(&["Quintuplets"], offered)
+            );
+        }
+    }
     #[test]
     fn piper_keeps_the_stronger_of_two_item_effects() {
         let row = serde_json::json!({"active_items":"Reduce_Secondary_CD|Damage_Special"});

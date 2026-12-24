@@ -150,11 +150,14 @@ fn melodies(buf: &[u8]) -> Option<Vec<&'static str>> {
         if word(r)? != 0xaabb1111 || word(&r[4..])? != class || word(&r[28..])? != 0xaabb2222 {
             continue;
         }
-        found.push(match u128::from_be_bytes(r[8..24].try_into().ok()?) {
-            0x6d6b4135c454104dad62d371c7306295 => "Remove key requirement",
-            0x8e39850c20f70d4e8976e964bf56f4a1 => "Increase move speed at day",
-            _ => "Unknown melody",
-        });
+        let guid = u128::from_be_bytes(r[8..24].try_into().ok()?);
+        found.push(
+            crate::melodies::RESOURCES
+                .iter()
+                .find(|r| r.0 == guid)
+                .and_then(|r| crate::melodies::Melody::parse(r.2))
+                .map_or("Unknown melody", |m| m.info().name),
+        );
     }
     Some(found)
 }

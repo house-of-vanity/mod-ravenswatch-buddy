@@ -374,6 +374,7 @@ fn display_frames(
 ) -> Result<()> {
     let mut results = EndScreen::default();
     let mut previous = None;
+    let health = crate::bridge::runtime::Display;
     let mut last_status = None;
     let mut layout_settings = super::layout::Layout::default();
     let mut collector_seen = false;
@@ -521,6 +522,7 @@ fn display_frames(
                     }
                 }
             }
+            health.report(next.is_some());
             previous = next;
             last_layer = layer;
             save = false;
@@ -559,21 +561,49 @@ pub(crate) fn attach(game: &Path, state: &Path) -> Result<()> {
     ) {
         return Err("No live RSMM feed. Start a new session after this game.".into());
     }
-    run_with(game, state, None, false, None, true)
+    run_with(game, state, None, false, None, true, false)
 }
 pub fn run(game: &Path, state: &Path, font: Option<&Path>, record: bool) -> Result<()> {
-    run_with(game, state, font, record, None, false)
+    run_with(game, state, font, record, None, false, false)
 }
 
-pub(crate) fn independent(game: &Path, backup: bool) -> Result<()> {
-    let source = bridge::LiveProfile::independent(game, backup)?;
+pub(crate) fn independent(game: &Path, launch: bool) -> Result<()> {
+    let state = &crate::paths::current()?.state;
+    std::fs::create_dir_all(state)?;
+    let _launch = crate::library::lease(&state.join("launch.lock"))?;
+    let preferences = bridge::preferences::Preferences::launch();
+    let source = bridge::LiveProfile::independent(game, preferences);
+    if launch
+        && game
+            .join("Ravenswatch.exe")
+            .canonicalize()
+            .ok()
+            .and_then(|exe| find_game(&exe))
+            .is_none()
+    {
+        use windows_sys::{Win32::UI::Shell::ShellExecuteW, core::w};
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                w!("open"),
+                w!("steam://rungameid/2071280"),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if result as isize <= 32 {
+            return Err("Cannot launch Ravenswatch. Check the Steam installation.".into());
+        }
+    }
     run_with(
         game,
         &game.join("_Logs/Buddy/native"),
         None,
         true,
-        Some(source),
+        Some(source?),
         false,
+        preferences.hide_overlay,
     )
 }
 
@@ -584,6 +614,7 @@ fn run_with(
     record: bool,
     source: Option<bridge::LiveProfile>,
     attach: bool,
+    hide_overlay: bool,
 ) -> Result<()> {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let dir = crate::paths::current()?.state.clone();
@@ -614,6 +645,12 @@ fn run_with(
     eprintln!("Found Ravenswatch, waiting for game data");
     let stop = AtomicBool::new(false);
     let show = |read: &mut dyn FnMut() -> Snapshot| {
+        if hide_overlay {
+            while unsafe { IsWindow(window) } != 0 {
+                thread::sleep(Duration::from_millis(250));
+            }
+            return Ok(());
+        }
         let mut render = || {
             let renderer = Renderer::new(1920, font)?.with_game(Some(game));
             let _previous = if attach {

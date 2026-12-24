@@ -10,6 +10,7 @@ use std::{
 };
 
 pub(super) struct Collector {
+    pub(super) waiting: &'static str,
     exe: PathBuf,
     journal: Journal,
     game: Option<Game>,
@@ -17,18 +18,18 @@ pub(super) struct Collector {
     generation: u64,
     attempts: u32,
     first: bool,
+    opening: super::lifecycle::Opening,
     ending: super::lifecycle::Ending,
     resume: Option<crate::inventory::Checkpoint>,
-    backup: bool,
+    preferences: super::preferences::Preferences,
 }
 
 impl Collector {
-    pub fn new(game: &Path, backup: bool) -> Result<Self> {
+    pub fn new(game: &Path, preferences: super::preferences::Preferences) -> Result<Self> {
         let exe = game.join("Ravenswatch.exe");
-        if !crate::telemetry::verified(&exe)? {
-            return Err("Unsupported Ravenswatch build. Independent recording is disabled.".into());
-        }
+        super::compatibility::require_supported(&exe)?;
         Ok(Self {
+            waiting: "Waiting for game data",
             exe,
             journal: Journal::new(game, SystemTime::now()),
             game: None,
@@ -36,15 +37,17 @@ impl Collector {
             generation: 0,
             attempts: 0,
             first: true,
+            opening: Default::default(),
             ending: Default::default(),
             resume: None,
-            backup,
+            preferences,
         })
     }
 
     pub fn sample(&mut self, anchor: &Path) -> Result<Snapshot> {
         if let Err(e) = self.journal.poll() {
             if e.kind() == std::io::ErrorKind::NotFound {
+                self.waiting = "Waiting for game journal";
                 return Ok(Snapshot::Missing);
             }
             return Err(e.into());
@@ -55,6 +58,7 @@ impl Collector {
             self.reader = Reader::default();
             self.attempts = 0;
             self.first = true;
+            self.opening = Default::default();
             self.ending = Default::default();
             self.resume = None;
             if let Some(chapter) = phase.chapter {
@@ -72,25 +76,35 @@ impl Collector {
             }
             self.attempts = self.attempts.saturating_add(1);
         }
-        if phase.exited {
+        if phase.exited || (phase.in_lobby() && self.game.is_some()) {
             let mut row = crate::coach::Row::new();
-            if self.ending.defeat() && !phase.in_lobby() {
+            if !phase.in_lobby()
+                && let Some(source) = self.ending.victory_source()
+            {
+                row.insert("buddy_status".into(), "victory".into());
+                row.insert("final_run".into(), phase.run.into());
+                row.insert("result_source".into(), source.into());
+            } else if !phase.in_lobby()
+                && let Some(source) = self.ending.defeat_source()
+            {
                 row.insert("buddy_status".into(), "defeat".into());
                 row.insert("final_run".into(), phase.run.into());
-                row.insert("result_source".into(), "solo_exit".into());
+                row.insert("result_source".into(), source.into());
             } else {
                 row.insert("buddy_status".into(), "ready".into());
             }
-            row.insert("backup_enabled".into(), self.backup.into());
+            self.preferences.attach(&mut row);
             return Ok(Snapshot::Fresh(row));
         }
         if !phase.playing {
             return Ok(Snapshot::Inactive);
         }
         let Some(game) = &self.game else {
+            self.waiting = "Waiting for game process";
             return Ok(Snapshot::Missing);
         };
         let Some(hero) = self.reader.poll(game) else {
+            self.waiting = "Waiting for hero data";
             return Ok(Snapshot::Missing);
         };
         let serde_json::Value::Object(mut row) = serde_json::to_value(hero)? else {
@@ -112,10 +126,16 @@ impl Collector {
                 .iter()
                 .all(|&k| matches!(row.get(k).and_then(|v| v.as_u64()), Some(1..=4)))
             {
+                self.waiting = "Checking party size";
+                return Ok(Snapshot::Missing);
+            }
+            let resumed = phase.opening && matches!(phase.chapter, Some(1..=3));
+            if resumed && self.opening.wait(&row) {
+                self.waiting = "Checking resumed chapter";
                 return Ok(Snapshot::Missing);
             }
             self.first = false;
-            if phase.opening && matches!(phase.chapter, Some(1..=3)) {
+            if resumed {
                 self.resume = crate::inventory::Checkpoint::local(anchor)
                     .filter(|cp| cp.native_opening(&row));
             }
@@ -125,12 +145,7 @@ impl Collector {
         {
             cp.mark_resume(&mut row);
         }
-        if self.backup
-            && row.get("game_session_size") == Some(&1.into())
-            && row.get("hero_count") == Some(&1.into())
-        {
-            row.insert("backup_enabled".into(), true.into());
-        }
+        self.preferences.attach(&mut row);
         self.ending.observe(&row);
         Ok(Snapshot::Fresh(row))
     }

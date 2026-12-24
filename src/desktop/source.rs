@@ -47,18 +47,46 @@ fn valid_path(path: &str) -> bool {
         }
 }
 
-// Accept the folder a player actually picked in Explorer as well as a library root.
-fn import_root(root: PathBuf) -> PathBuf {
-    if root.ends_with("recordings") && root.is_dir() {
-        return root.parent().unwrap_or(&root).to_owned();
+// Normalize only explicit folder picks. Never search for other libraries.
+fn selected_library(root: PathBuf) -> PathBuf {
+    if root.ends_with("recordings")
+        && root.is_dir()
+        && !root.is_symlink()
+        && let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty())
+    {
+        return parent.to_owned();
     }
-    for relative in ["", "library", "Data/library"] {
-        let candidate = root.join(relative);
-        if candidate.join("recordings").is_dir() || candidate.join("checkpoints").is_dir() {
+    for candidate in [
+        root.clone(),
+        root.join("library"),
+        root.join("Data/library"),
+    ] {
+        if !candidate.is_symlink()
+            && ["recordings", "checkpoints"]
+                .iter()
+                .any(|name| candidate.join(name).is_dir())
+        {
             return candidate;
         }
     }
     root
+}
+
+#[test]
+fn explicit_folder_accepts_portable_data_and_recordings() {
+    let tmp = library::tests::Temp::new();
+    let lib = tmp.0.join("Data/library");
+    fs::create_dir_all(lib.join("recordings")).unwrap();
+    for dir in [
+        tmp.0.clone(),
+        tmp.0.join("Data"),
+        lib.clone(),
+        lib.join("recordings"),
+    ] {
+        assert_eq!(selected_library(dir), lib);
+    }
+    fs::create_dir(tmp.0.join("recordings")).unwrap();
+    assert_eq!(selected_library(tmp.0.clone()), tmp.0);
 }
 
 impl Source {
@@ -83,7 +111,7 @@ impl Source {
         if value.contains("://") {
             return Err("Choose a local folder or All Devices".into());
         }
-        let root = import_root(paths.resolve_import(PathBuf::from(value)));
+        let root = selected_library(paths.resolve_import(PathBuf::from(value)));
         if !root.is_dir() {
             return Err("Library folder not found".into());
         }
@@ -246,7 +274,7 @@ mod tests {
         let lib = tmp.0.join("Data/library");
         fs::create_dir_all(lib.join("recordings")).unwrap();
         for root in [&tmp.0, &tmp.0.join("Data"), &lib, &lib.join("recordings")] {
-            assert_eq!(import_root(root.clone()), lib);
+            assert_eq!(selected_library(root.clone()), lib);
         }
         let peer = tmp.0.join("paired").join("a".repeat(64)).join("recordings");
         fs::create_dir_all(&peer).unwrap();

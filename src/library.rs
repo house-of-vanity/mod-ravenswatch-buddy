@@ -20,7 +20,9 @@ pub fn root() -> Result<PathBuf> {
 pub fn reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let file = File::open(path)?;
     if path.extension().is_some_and(|e| e == "zst") {
-        Ok(Box::new(BufReader::new(zstd::Decoder::new(file)?)))
+        let mut decoder = zstd::Decoder::new(file)?;
+        decoder.window_log_max(26)?;
+        Ok(Box::new(BufReader::new(decoder)))
     } else {
         Ok(Box::new(BufReader::new(file)))
     }
@@ -265,35 +267,65 @@ pub fn capture(state: &Path) -> Result<()> {
     )
 }
 
-pub(crate) struct Capture {
-    root: PathBuf,
-    _lock: File,
+// Briefly poll faster during menu discovery. A missing or unsupported menu
+// must never keep the recorder at its fast rate indefinitely.
+fn awaiting_choices(sample: Option<&Snapshot>) -> bool {
+    matches!(sample,Some(Snapshot::Fresh(row)) if row.get("bridge_provider").is_some_and(|s|s=="native") && match row.get("selection_kind").and_then(|v|v.as_str()){
+        Some("shop")=>!row.contains_key("shop_slots"),
+        Some("item_or_reward")=>!row.contains_key("stock_probe"),
+        Some("talent")=>!row.contains_key("offer_count")&&!row.contains_key("candidate_count"),
+        _=>false,
+    })
+}
+fn menu_interval(sample: Option<&Snapshot>, attempts: &mut u8) -> Duration {
+    if !awaiting_choices(sample) {
+        *attempts = 0;
+    } else if *attempts < 32 {
+        *attempts += 1;
+        return Duration::from_millis(25);
+    }
+    Duration::from_millis(250)
 }
 
-fn claim_at(root: PathBuf) -> Result<Capture> {
-    fs::create_dir_all(root.join("recordings"))?;
-    let lock = File::options()
+pub(crate) struct Claim {
+    root: PathBuf,
+    _lease: File,
+}
+
+pub(crate) fn lease(path: &Path) -> Result<File> {
+    let file = File::options()
         .create(true)
-        .truncate(false)
         .read(true)
         .write(true)
-        .open(root.join("capture.lock"))?;
-    lock.try_lock().map_err(|_| "Another recorder is active")?;
-    Ok(Capture { root, _lock: lock })
+        .truncate(false)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("Buddy is already running a recording session.".into())
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+    }
 }
 
-pub(crate) fn claim_capture() -> Result<Capture> {
+pub(crate) fn claim_capture() -> Result<Claim> {
     crate::paths::current()?.prepare()?;
-    claim_at(root()?)
+    let root = root()?;
+    fs::create_dir_all(root.join("recordings"))?;
+    Ok(Claim {
+        _lease: lease(&root.join("capture.lock"))?,
+        root,
+    })
 }
 
 #[test]
-fn recorder_claim_precedes_display_and_is_released_on_exit() {
+fn lease_releases_when_owner_exits() {
     let tmp = tests::Temp::new();
-    let claim = claim_at(tmp.0.clone()).unwrap();
-    assert!(claim_at(tmp.0.clone()).is_err());
-    drop(claim);
-    assert!(claim_at(tmp.0.clone()).is_ok());
+    let path = tmp.0.join("capture.lock");
+    let owner = lease(&path).unwrap();
+    assert!(lease(&path).is_err());
+    drop(owner);
+    assert!(lease(&path).is_ok());
 }
 
 pub(crate) fn capture_until(
@@ -301,13 +333,15 @@ pub(crate) fn capture_until(
     stop: &AtomicBool,
     mut profile: LiveProfile,
     mut publish: impl FnMut(&Snapshot),
-    claim: Capture,
+    claim: Claim,
 ) -> Result<()> {
-    let Capture { root, _lock } = claim;
+    let Claim { root, _lease } = claim;
     eprintln!("Automatic run recording ready");
     let mut active: Option<Session> = None;
     let mut closing: Option<(Session, Event)> = None;
     let mut previous = None;
+    let mut heartbeat = crate::bridge::runtime::Heartbeat::new(&root);
+    let mut attempts = 0;
     let mut watcher = vault::Watcher::new(state);
     let mut last_seen = None;
     let (tx, rx) = std::sync::mpsc::channel::<Session>();
@@ -322,6 +356,8 @@ pub(crate) fn capture_until(
     loop {
         let done = stop.load(Ordering::Relaxed);
         let mut sample = profile.sample_recording(state, true)?;
+
+        let interval = menu_interval(sample.as_ref(), &mut attempts);
         if let Some(snapshot) = &sample {
             publish(snapshot);
         }
@@ -373,6 +409,11 @@ pub(crate) fn capture_until(
             }
             watcher.observe(row);
         }
+        heartbeat.update(
+            sample.as_ref(),
+            active.is_some() && !status,
+            profile.wait_reason(),
+        );
         if let Some(a) = &mut active
             && let Some(mut ev) = Event::changed(a.start, &previous, sample)
         {
@@ -411,7 +452,7 @@ pub(crate) fn capture_until(
         if done {
             break;
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(interval);
     }
     drop(tx);
     worker.join().map_err(|_| "Archive worker failed")?;
@@ -556,7 +597,7 @@ pub(crate) mod tests {
         fs::create_dir(root.join("recordings")).unwrap();
         let mut session = Session::new(root).unwrap();
         let id = continuity::id(&session.path).unwrap();
-        let state = root.join("game/mods/Buddy/.rsmm_state");
+        let state = root.join("game/_Logs/Buddy/native");
         let path = root.join("game/_Save/Profile_1.ob");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut watcher = vault::Watcher::new(&state);
@@ -671,4 +712,24 @@ pub(crate) mod tests {
             BTreeSet::from(["b".into()])
         );
     }
+}
+
+#[test]
+fn discovery_polling_is_bounded_and_only_for_unresolved_native_menus() {
+    let mut attempts = 0;
+    let mut row = crate::coach::Row::new();
+    row.insert("selection_kind".into(), "shop".into());
+    let mut delay = |row: &crate::coach::Row| {
+        menu_interval(Some(&Snapshot::Fresh(row.clone())), &mut attempts).as_millis()
+    };
+    assert_eq!(delay(&row), 250);
+    row.insert("bridge_provider".into(), "native".into());
+    for _ in 0..32 {
+        assert_eq!(delay(&row), 25);
+    }
+    assert_eq!(delay(&row), 250);
+    row.insert("shop_slots".into(), "confirmed".into());
+    assert_eq!(delay(&row), 250);
+    row.remove("shop_slots");
+    assert_eq!(delay(&row), 25);
 }

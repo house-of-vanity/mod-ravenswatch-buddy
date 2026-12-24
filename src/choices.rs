@@ -161,7 +161,13 @@ fn describe(row: &coach::Row) -> Option<String> {
         parts.push(format!("completed melodies  {names}"));
     }
     if let Some(name) = text("pending_melody") {
-        parts.push(format!("melody in progress  {name}"));
+        let progress = match (number("melody_notes"), number("melody_required")) {
+            (Some(current), Some(required)) if required > 0 && current <= required => {
+                format!("  {current}/{required}")
+            }
+            _ => String::new(),
+        };
+        parts.push(format!("melody in progress  {name}{progress}"));
     }
     let modifiers: &[&str] = match kind {
         "talent" => &["extra_skill_choice", "free_reroll"],

@@ -192,6 +192,41 @@ impl Hero {
         words(row, "held_talents").filter_map(|s| self.lookup(s))
     }
 
+    // Only unconditional speed sources. A held proc says nothing about its uptime.
+    pub(crate) fn attack_rate(&self, row: &Row) -> Option<(i32, Option<i32>)> {
+        if row.contains_key("transformed_hero") {
+            return None;
+        }
+        let mut speed = if crate::items::complete(row, "Damage_Attack") {
+            15
+        } else {
+            0
+        };
+        let mut low_notes = false;
+        for t in self.held(row) {
+            let values = match t.name.as_str() {
+                "Virtuoso" => [10, 15, 20, 25],
+                "Blademaster" => [10, 12, 14, 16],
+                "Low Notes" => {
+                    low_notes = true;
+                    continue;
+                }
+                _ => continue,
+            };
+            let mut tiers = words(row, "talent_tiers").filter_map(|entry| {
+                let (id, tier) = entry.rsplit_once('=')?;
+                (self.talent_name(id)? == t.name).then_some(tier)
+            });
+            speed += values.get(tiers.next()?.parse::<usize>().ok()?)?;
+            if tiers.next().is_some() {
+                return None;
+            }
+        }
+        // Apply the note-frequency penalty after additive speed bonuses.
+        let notes = low_notes.then_some(((100 + speed) * 60 + 50) / 100 - 100);
+        (speed > 0 || low_notes).then_some((speed, notes))
+    }
+
     pub fn held_ultimate(&self, row: &Row) -> Option<&str> {
         self.held(row)
             .find(|t| t.stage == 2)
