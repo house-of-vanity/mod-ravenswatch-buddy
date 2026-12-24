@@ -46,6 +46,12 @@ impl Collector {
         })
     }
 
+    pub fn menu_changed(&self) -> bool {
+        self.game
+            .as_ref()
+            .is_some_and(|game| self.reader.menu_changed(game))
+    }
+
     pub fn sample(&mut self, anchor: &Path) -> Result<Snapshot> {
         if let Err(e) = self.journal.poll() {
             if e.kind() == std::io::ErrorKind::NotFound {

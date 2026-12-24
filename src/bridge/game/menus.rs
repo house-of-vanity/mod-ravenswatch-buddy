@@ -338,7 +338,7 @@ impl Menus {
         }
     }
 
-    fn warm_item(&mut self, g: &impl Image, hero: u64, row: &Row) {
+    fn warm_menu(&mut self, g: &impl Image, hero: u64, row: &Row) {
         // The hero's talent UI is a useful locality hint even before the first level-up.
         if self.last_ui.is_none()
             && let Some(m) = g.ptr(hero + 0x1008)
@@ -351,6 +351,7 @@ impl Menus {
             .candidates
             .iter()
             .copied()
+            .chain(self.last_ui.filter(|m| !self.candidates.contains(m)))
             .filter(|&m| self.sample(g, m, hero, row).is_some());
         if let Some(m) = valid.next()
             && valid.next().is_none()
@@ -448,8 +449,8 @@ impl Menus {
                 serial: self.serial + u64::from(active.is_some()),
                 ..Self::default()
             };
-            if active == Some(Kind::Item) {
-                self.warm_item(g, hero, row);
+            if matches!(active, Some(Kind::Item | Kind::Dialogue | Kind::Shop)) {
+                self.warm_menu(g, hero, row);
             }
         }
         let Some(kind) = active else { return };

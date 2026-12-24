@@ -272,6 +272,7 @@ fn sample(game: &impl Image, hero: u64, group: u64) -> Option<Hero> {
 #[derive(Default)]
 pub(super) struct Reader {
     scene: Option<scene::Scene>,
+    flags: [Option<u64>; 4],
     menus: menus::Menus,
     local: Option<u64>,
     group: Option<u64>,
@@ -280,6 +281,12 @@ pub(super) struct Reader {
 }
 
 impl Reader {
+    pub fn menu_changed(&self, game: &impl Image) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.menu_changed(game, self.flags))
+    }
+
     pub fn enrich(&mut self, game: &impl Image, row: &mut crate::coach::Row) {
         if let Some(scene) = &self.scene
             && !scene.read(game, row)
@@ -287,6 +294,7 @@ impl Reader {
             self.scene = None;
             self.retry = 4;
         }
+        self.flags = scene::Scene::flags(row);
         if let Some(hero) = self.local {
             stats::observe(game, hero, row);
             if let Some(ids) = loadout::melodies(game, hero) {
