@@ -330,3 +330,20 @@ mod gamescope_tests {
         assert!(!second.load(Ordering::Relaxed));
     }
 }
+
+impl App {
+    /// Names are supplied by the platform; recording paths and run identities
+    /// remain the authenticated endpoint IDs. Standalone keeps its legacy labels.
+    pub fn set_device_names(
+        &mut self,
+        local: &str,
+        names: &std::collections::BTreeMap<String, String>,
+    ) {
+        if self.local_device_name != local && !local.is_empty() {
+            self.local_device_name = local.to_owned();
+        }
+        if &self.device_names != names {
+            self.device_names = names.clone();
+        }
+    }
+}

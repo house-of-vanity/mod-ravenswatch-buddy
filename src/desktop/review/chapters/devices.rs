@@ -60,21 +60,32 @@ impl Aliases {
 }
 
 impl Run {
+    #[cfg(test)]
     pub fn devices(&self) -> String {
+        self.devices_named("Local", &BTreeMap::new())
+    }
+
+    pub fn devices_named(&self, local: &str, labels: &BTreeMap<String, String>) -> String {
         let mut names = Vec::new();
+        let mut previous = None;
         for part in &self.parts {
             let device = part
                 .strip_prefix("remote/")
                 .and_then(|p| p.split_once('/'))
-                .map_or("Local", |(name, _)| name);
-            let device = if device.len() == 64 && device.bytes().all(|b| b.is_ascii_hexdigit()) {
-                &device[..10]
-            } else {
-                device
-            };
-            if names.last() != Some(&device) {
-                names.push(device);
+                .map(|(name, _)| name);
+            if previous == Some(device) {
+                continue;
             }
+            previous = Some(device);
+            let name = match device {
+                None => local,
+                Some(id) if labels.contains_key(id) => labels[id].as_str(),
+                Some(id) if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    &id[..10]
+                }
+                Some(id) => id,
+            };
+            names.push(name);
         }
         names.join(" / ")
     }
@@ -388,6 +399,11 @@ mod tests {
         let run = &runs[0];
         assert_eq!(run.parts.len(), 3);
         assert_eq!(run.devices().split(" / ").count(), 3);
+        let labels = BTreeMap::from([("deck".to_owned(), "Living room Deck".to_owned())]);
+        let named = run.devices_named("My Windows", &labels);
+        assert!(named.contains("My Windows"));
+        assert!(named.contains("Living room Deck"));
+        assert_eq!(run.parts.len(), 3);
         assert_eq!(run.file, first);
         assert_eq!(run.result, "Victory");
         assert_eq!(run.end(), 3005);

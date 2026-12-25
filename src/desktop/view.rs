@@ -286,7 +286,12 @@ impl App {
                             && (!self.starred || r.favorite(&self.settings))
                             && (term.is_empty()
                                 || (self.src.all_devices
-                                    && r.devices().to_lowercase().contains(&term))
+                                    && r.devices_named(
+                                        &self.local_device_name,
+                                        &self.device_names,
+                                    )
+                                    .to_lowercase()
+                                    .contains(&term))
                                 || format!(
                                     "{} {} {}",
                                     outcome(r),
@@ -596,7 +601,10 @@ impl App {
             }
         );
         if self.src.all_devices {
-            stamp = format!("{}   ·   {stamp}", r.devices());
+            stamp = format!(
+                "{}   ·   {stamp}",
+                r.devices_named(&self.local_device_name, &self.device_names)
+            );
         }
         let compact = ui.available_width() < if self.src.all_devices { 860. } else { 620. };
         ui.horizontal(|ui| {
@@ -1456,9 +1464,14 @@ impl App {
                 } else {
                     ui.vertical_centered(|ui| {
                         #[cfg(windows)]
-                        if (self.src.local || self.src.all_devices) && self.tab == Tab::Runs && self.records.is_empty() {
+                        if (self.src.local || self.src.all_devices)
+                            && self.tab == Tab::Runs
+                            && self.records.is_empty()
+                        {
                             ui.label(title("Run History", 28.));
-                            ui.label(small("Open All Devices in Settings or start recording here."));
+                            ui.label(small(
+                                "Open All Devices in Settings or start recording here.",
+                            ));
                             ui.add_space(12.);
                             self.integration.panel(ui, true);
                             return;
