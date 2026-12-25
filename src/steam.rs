@@ -30,7 +30,9 @@ fn installed_game(app: &std::path::Path) -> Option<PathBuf> {
     (game.is_absolute() && game.join("Ravenswatch.exe").is_file()).then_some(game)
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "desktop", target_arch = "wasm32"))]
+pub fn game_anchor() -> Result<PathBuf> { Err("No local game in browser".into()) }
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 pub fn game_anchor() -> Result<PathBuf> {
     #[cfg(unix)]
     let game = game_dir(&mut Command::new("/bin/sh"))?;

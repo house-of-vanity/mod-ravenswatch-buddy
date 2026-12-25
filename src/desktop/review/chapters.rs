@@ -57,6 +57,7 @@ impl Run {
         let prior = talents(self.last());
         let damage = damage_before_resume(self.last());
         self.parts.push(next.id.clone());
+        self.archived &= next.archived;
         self.wall_ms = self.wall_ms.saturating_add(next.wall_ms);
         if self.timing != next.timing {
             self.timing = Timing::Estimated;

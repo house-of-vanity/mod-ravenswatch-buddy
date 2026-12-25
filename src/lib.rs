@@ -8,7 +8,15 @@ mod coverage;
 mod descriptions;
 #[cfg(feature = "desktop")]
 mod desktop;
-#[cfg(feature = "desktop")]
+#[cfg(all(not(feature = "desktop"), feature = "report-index", not(target_arch = "wasm32")))]
+mod desktop {
+    mod challenges;
+    mod review;
+    mod source;
+    mod report_index;
+    pub mod plugin { pub use super::report_index::*; }
+}
+#[cfg(any(feature = "desktop", all(feature = "report-index", not(target_arch = "wasm32"))))]
 pub use desktop::plugin;
 mod grants;
 mod heroes;
@@ -393,7 +401,7 @@ fn run() -> Result<()> {
         std::fs::create_dir_all(library::root()?.join("recordings"))?;
         return desktop::open(args.source, args.check);
     }
-    #[cfg(feature = "desktop")]
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
     if std::env::args_os().len() == 1 {
         return desktop::open(None, false);
     }
@@ -410,8 +418,10 @@ fn run() -> Result<()> {
         }
         Command::Paths => println!("{}", serde_json::to_string(paths::current()?)?),
         Command::Capture { state } => library::capture(&state)?,
-        #[cfg(feature = "desktop")]
+        #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
         Command::Desktop(args) => desktop::open(args.source, args.check)?,
+        #[cfg(all(feature = "desktop", target_arch = "wasm32"))]
+        Command::Desktop(_) => return Err("Native window unavailable in browser".into()),
         #[cfg(target_os = "linux")]
         Command::Bridge {
             state,

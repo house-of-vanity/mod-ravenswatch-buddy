@@ -1,15 +1,16 @@
 use eframe::egui::{self, Key};
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
 mod sdl;
 #[cfg(windows)]
 mod xinput;
 #[cfg(target_os = "macos")]
 use macos::Controller;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
 use sdl::Controller;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 #[cfg(windows)]
 use xinput::Controller;
 
@@ -88,6 +89,7 @@ fn settings_accept_the_stick_and_prioritize_the_dpad() {
     assert_eq!((input.row, input.step), (0, -1));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Sample {
     keys: [bool; 15],
     x: i16,
@@ -97,6 +99,7 @@ struct Sample {
     family: Device,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Pad {
     controller: Controller,
     connected: bool,
@@ -104,6 +107,7 @@ struct Pad {
     previous_direction: [i32; 2],
     repeat: Instant,
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl Pad {
     fn new() -> Option<Self> {
         Some(Self {
@@ -182,11 +186,15 @@ impl Pad {
 #[derive(Default)]
 pub struct Controls {
     pub device: Device,
+    #[cfg(not(target_arch = "wasm32"))]
     pad: Option<Pad>,
 }
 impl Controls {
     pub fn polling(&self) -> bool {
-        self.pad.as_ref().is_some_and(|p| p.connected)
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.pad.as_ref().is_some_and(|p| p.connected) }
+        #[cfg(target_arch = "wasm32")]
+        { false }
     }
     pub fn clear_stale_hover(&self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Steam can keep the last cursor position after switching to a controller.
@@ -201,6 +209,7 @@ impl Controls {
     pub fn new() -> Self {
         Self {
             device: Device::Mouse,
+            #[cfg(not(target_arch = "wasm32"))]
             pad: Pad::new(),
         }
     }
@@ -216,6 +225,7 @@ impl Controls {
             }
         });
         let mut input = Input::default();
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(pad) = &mut self.pad {
             pad.poll(&mut self.device, &mut input, ctx.input(|i| i.focused));
         }

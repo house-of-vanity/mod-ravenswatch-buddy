@@ -21,6 +21,9 @@ thread_local! {
 }
 
 impl Frame {
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn expanded(&self) -> Cow<'_, Self> { Cow::Borrowed(self) }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn expanded(&self) -> Cow<'_, Self> {
         let Some(Entry(block, index)) = &self.page else {
             return Cow::Borrowed(self);
@@ -47,6 +50,9 @@ impl Frame {
 }
 
 impl Run {
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn compact(&mut self) {}
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn compact(&mut self) {
         if self.frames.len() < BLOCK * 2 {
             return;

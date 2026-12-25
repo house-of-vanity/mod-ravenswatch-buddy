@@ -107,10 +107,11 @@ pub fn stacks(r: &Row) -> BTreeMap<String, u64> {
     list
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Frame {
     pub ms: u64,
     pub party: Arc<[Row]>,
+    #[serde(skip)]
     page: Option<pages::Entry>,
     pub gap: bool,
     pub offers: String,
@@ -122,7 +123,7 @@ impl Frame {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Chapter,
     Talent,
@@ -134,17 +135,22 @@ pub enum Kind {
     Level,
     Boss,
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Mark {
     pub ms: u64,
     pub kind: Kind,
     pub label: String,
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Run {
+    #[serde(skip)]
     pub challenges: super::challenges::Challenges,
     pub id: String,
     pub parts: Vec<String>,
+    /// All original recording parts are finalized, not a live JSONL prefix.
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(skip)]
     pub file: PathBuf,
     pub when: DateTime<Local>,
     pub result: String,
@@ -156,6 +162,12 @@ pub struct Run {
     pub wall_ms: u64,
 }
 impl Run {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn portable(&self) -> Result<Value> {
+        let mut copy = self.clone();
+        copy.frames = self.frames.iter().map(|f| f.expanded().into_owned()).collect();
+        Ok(serde_json::to_value(copy)?)
+    }
     pub fn end(&self) -> u64 {
         self.frames.last().map_or(0, |f| f.ms)
     }
@@ -604,6 +616,7 @@ fn read_recording_line(
 }
 
 // Validate before publishing a completed transfer. Live JSONL can end mid-row.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn validate_archive(bytes: &[u8], raw: &Path) -> Result<()> {
     let mut decoder = zstd::Decoder::new(bytes)?;
     decoder.window_log_max(26)?;
@@ -667,6 +680,7 @@ fn load_file(
         challenges: Default::default(),
         id: id.clone(),
         parts: vec![id.clone()],
+        archived: name.ends_with(".jsonl.zst"),
         file: path.to_owned(),
         when: DateTime::from(modified),
         offset,

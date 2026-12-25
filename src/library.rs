@@ -20,9 +20,14 @@ pub fn root() -> Result<PathBuf> {
 pub fn reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let file = File::open(path)?;
     if path.extension().is_some_and(|e| e == "zst") {
+        #[cfg(target_arch = "wasm32")]
+        return Err("Local archive I/O unavailable in browser".into());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
         let mut decoder = zstd::Decoder::new(file)?;
         decoder.window_log_max(26)?;
         Ok(Box::new(BufReader::new(decoder)))
+        }
     } else {
         Ok(Box::new(BufReader::new(file)))
     }
@@ -141,6 +146,9 @@ pub fn trim(root: &Path, archive: Archive, row: &Row) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_arch = "wasm32")]
+fn compress(_: &Path) -> Result<()> { Err("Local archive I/O unavailable in browser".into()) }
+#[cfg(not(target_arch = "wasm32"))]
 fn compress(path: &Path) -> Result<()> {
     let output = path.with_extension("jsonl.zst");
     let tmp = path.with_extension("partial");
@@ -253,6 +261,9 @@ pub(crate) fn restarted(old: &Row, row: &Row) -> bool {
     !corrected
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn capture(_: &Path) -> Result<()> { Err("Live capture unavailable in browser".into()) }
+#[cfg(not(target_arch = "wasm32"))]
 pub fn capture(state: &Path) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {

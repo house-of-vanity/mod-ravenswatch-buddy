@@ -363,7 +363,7 @@ impl Watcher {
     }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "report-index"))]
 /// An unmanaged profile with an empty run has no chapter to list.
 pub fn describe(path: &Path) -> Result<Option<Row>> {
     let bytes = read_profile(path)?;

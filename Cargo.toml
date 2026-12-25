@@ -7,16 +7,16 @@ build = "packaging/windows/build-resource.rs"
 
 [features]
 windows-gui = ["desktop"]
+report-index = []
 desktop = ["dep:sha2","dep:eframe", "dep:libloading", "dep:objc2-game-controller"]
 
 [dependencies]
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"], optional = true }
-chrono = {version = "0.4", default-features = false, features = ["clock"]}
-zstd = "0.13"
-signal-hook = "0.3"
+chrono = {version = "0.4", default-features = false, features = ["clock", "serde", "wasmbind"]}
+web-time = "1"
 blake3 = { version = "1", features = ["pure"] }
 clap = { version = "4", features = ["derive"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 fontdue = "0.9"
@@ -43,7 +43,11 @@ windows-sys = { version = "0.61", features = [
 rustix = { version = "1", features = ["fs", "process"] }
 x11rb = { version = "0.13", features = ["shape"] }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zstd = "0.13"
+signal-hook = "0.3"
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))'.dependencies]
 libloading = {version = "0.8", optional = true}
 
 [target.'cfg(target_os = "macos")'.dependencies]

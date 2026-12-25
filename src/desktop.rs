@@ -4,6 +4,8 @@ pub(crate) mod challenges;
 mod input;
 pub mod plugin;
 mod review;
+#[cfg(not(target_arch = "wasm32"))]
+mod report_index;
 mod source;
 mod view;
 #[cfg(windows)]
@@ -12,6 +14,7 @@ mod windows;
 use crate::{Result, library::Favorites, vault};
 use eframe::egui;
 use review::{Index, Run};
+use web_time::Instant;
 use source::Source;
 use std::{
     path::PathBuf,
@@ -20,7 +23,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 // Windowed Linux applies viewer_zoom (1.05 at this width).
@@ -65,6 +68,7 @@ fn library_source(value: Option<String>, check: bool) -> Result<(Source, Option<
     Ok((Source::new(value.as_deref())?, value))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn open(value: Option<String>, check: bool) -> Result<()> {
     let (source, value) = library_source(value, check)?;
     if check {
@@ -304,6 +308,9 @@ pub struct App {
     help: view::Help,
     icons: crate::hud::icons::Icons,
     textures: std::collections::HashMap<String, egui::TextureHandle>,
+    report_only: bool,
+    report_enabled: bool,
+    report_request: Option<Arc<Run>>,
 }
 impl App {
     fn new(
@@ -316,6 +323,9 @@ impl App {
     ) -> Self {
         let (send, receive) = worker(src.clone());
         let _ = send.send(Request::Scan);
+        Self::with_channels(game_mode, src, value, controls, stop, send, receive)
+    }
+    fn with_channels(game_mode: bool, src: Source, value: Option<String>, controls: input::Controls, stop: Arc<AtomicBool>, send: mpsc::Sender<Request>, receive: mpsc::Receiver<Reply>) -> Self {
         Self {
             #[cfg(windows)]
             integration: windows::Integration::new(),
@@ -354,6 +364,9 @@ impl App {
             help: Default::default(),
             icons: Default::default(),
             textures: Default::default(),
+            report_only: false,
+            report_enabled: false,
+            report_request: None,
         }
     }
     fn remember(&mut self) {

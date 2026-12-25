@@ -14,7 +14,8 @@ use super::{
 use crate::{coach::Row, combat, items};
 use eframe::egui::{Frame, *};
 use serde_json::Value;
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
+use web_time::Instant;
 
 const SECTION_SIZE: f32 = 20.;
 const BG: Color32 = Color32::from_rgb(19, 19, 25);
@@ -164,6 +165,9 @@ pub(crate) fn add_fonts(fonts: &mut FontDefinitions) {
 }
 
 pub(crate) fn theme(ctx: &Context) {
+    ctx.style_mut(review_theme);
+}
+fn review_theme(style: &mut Style) {
     let mut v = Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = INK;
@@ -175,12 +179,10 @@ pub(crate) fn theme(ctx: &Context) {
     v.widgets.hovered.weak_bg_fill = EDGE;
     v.widgets.active.weak_bg_fill = EDGE;
     v.widgets.hovered.bg_stroke = Stroke::new(1_f32, GOLD);
-    ctx.set_visuals(v);
-    ctx.style_mut(|s| {
-        s.spacing.item_spacing = vec2(9., 7.);
-        s.spacing.button_padding = vec2(11., 6.);
-        s.animation_time = 0.1;
-    });
+    style.visuals = v;
+    style.spacing.item_spacing = vec2(9., 7.);
+    style.spacing.button_padding = vec2(11., 6.);
+    style.animation_time = 0.1;
 }
 
 fn recovery_badge(p: &Painter, c: Pos2, tint: Color32) {
@@ -586,7 +588,18 @@ impl App {
         }
         key
     }
-    fn detail(&mut self, ui: &mut Ui, r: &Arc<Run>, input: &Input) {
+    pub(super) fn report_detail(&mut self, ui: &mut Ui, r: &Arc<Run>) {
+        let ctx = ui.ctx().clone();
+        ui.scope(|ui| {
+            review_theme(ui.style_mut());
+            Frame::new().fill(BG).inner_margin(if compact(&ctx) { 10 } else { 18 }).show(ui, |ui| {
+                if compact(&ctx) { ui.spacing_mut().item_spacing.y = 4.; }
+                let input = self.controls.read(&ctx, false);
+                self.detail(ui, r, &input);
+            });
+        });
+    }
+    pub(super) fn detail(&mut self, ui: &mut Ui, r: &Arc<Run>, input: &Input) {
         let saved = r.save.is_some();
         let star = r.favorite(&self.settings);
         let can_restore = self.ready && self.pending == 0;
@@ -616,7 +629,12 @@ impl App {
                         .color(GOLD),
                 )
                 .min_size(vec2(34., 32.));
-                if ui
+                if !self.report_only && self.report_enabled && !saved && r.archived {
+                    if ui.small_button("↗").on_hover_text("Upload finished recording to Report Server").clicked() {
+                        self.report_request = Some(r.clone());
+                    }
+                }
+                if !self.report_only && (ui
                     .add(favorite)
                     .on_hover_text(if self.src.all_devices {
                         "Viewer favorite for All Devices"
@@ -624,7 +642,7 @@ impl App {
                         "Favorite · protected from cleanup"
                     })
                     .clicked()
-                    || input.star
+                    || input.star)
                 {
                     self.favorite(r);
                 }

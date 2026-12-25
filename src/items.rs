@@ -5,7 +5,7 @@ mod synergy;
 use crate::inventory::Item;
 use crate::melodies::Melody;
 use crate::{Result, coach::Row};
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "report-index"))]
 pub(crate) use cards::source as card_source;
 pub(crate) use economy::{balance, sandman, shop_offers, slots};
 use std::collections::HashSet;

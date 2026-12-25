@@ -344,7 +344,7 @@ pub fn identify(row: &Row) -> Option<&'static Hero> {
 
 // Legacy recordings have no roster. Only use a complete, unambiguous
 // opening menu with a confirmed pick that also appears in the held list.
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "report-index"))]
 pub(crate) fn recorded_starter(row: &Row, offered: &[&str], picked: &str) -> Option<&'static str> {
     let cards: HashSet<_> = offered.iter().map(|s| key(s)).collect();
     if cards.len() != offered.len()

@@ -31,7 +31,7 @@ pub(super) fn load_pauses(run: &Run) -> Option<Vec<(u64, u64)>> {
         .then_some(log.pauses)
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Debug)]
+#[derive(Default, Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Timing {
     #[default]
     Recorded,
